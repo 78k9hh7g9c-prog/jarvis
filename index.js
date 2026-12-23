@@ -1,0 +1,68 @@
+// index.js
+// Lógica: ponto de partida. Liga conexao, leitor e orquestrador.
+// Comando no TedHost continua sendo node index.js, não muda.
+// Trava final: se qualquer erro escapar dos outros arquivos, ele mostra no Console e não derruba o bot.
+// Não tem definirInicio aqui, isso já está no leitor e no conexao.
+// Não tem aviso de token aqui, isso já está no llm e no orquestrador.
+
+const { conectar } = require('./whatsapp/conexao');
+const { lerMensagem } = require('./whatsapp/leitor');
+const { orquestrar } = require('./core/orquestrador');
+const { registrarErro } = require('./servicos/erros');
+const { enfileirar, jaProcessou } = require('./servicos/fila');
+
+// Erro que escapou de tudo: mostra na tela e continua ligado, não derruba
+process.on('uncaughtException', (e) => {
+  try { registrarErro('index-uncaughtException', e, {}); } catch (e2) { console.error(e); }
+});
+process.on('unhandledRejection', (e) => {
+  try { registrarErro('index-unhandledRejection', e, {}); } catch (e2) { console.error(e); }
+});
+
+async function onMensagem(sock, msg) {
+  try {
+    const dados = lerMensagem(sock, msg);
+    if (!dados) return;
+
+    // Não responde a mesma mensagem duas vezes, mesmo que o Baileys entregue duplicado.
+    if (jaProcessou(dados.messageId)) return;
+
+    // Só reagir: reação ou figurinha direcionada, só reage com 🫶 e volta, sem chamar o orquestrador e sem passar pela fila.
+    if (dados.soReagir) {
+      try {
+        const key = {
+          remoteJid: dados.chatId,
+          id: dados.messageId,
+          fromMe: false
+        };
+        if (dados.ehGrupo && dados.participant) {
+          key.participant = dados.participant;
+        }
+        await sock.sendMessage(dados.chatId, {
+          react: { text: dados.reagirCom || '🫶', key }
+        });
+      } catch (e) {
+        try { registrarErro('index-soReagir', e, { chatId: dados.chatId }); } catch (e2) { console.error(e); }
+      }
+      return;
+    }
+
+    // Fila por conversa: sequencial dentro da mesma conversa, paralelo entre conversas diferentes.
+    // Evita travar quando chegam 2 perguntas juntas.
+    enfileirar(dados.chatId, async () => {
+      try {
+        await orquestrar(sock, dados, msg);
+      } catch (e) {
+        try { registrarErro('index-onMensagem-fila', e, { chatId: dados.chatId }); } catch (e2) { console.error(e); }
+        // Não manda nada no WhatsApp aqui, o orquestrador já manda a frase genérica quando o erro é dele
+      }
+    });
+  } catch (e) {
+    try { registrarErro('index-onMensagem', e, {}); } catch (e2) { console.error(e); }
+    // Não manda nada no WhatsApp aqui, o orquestrador já manda a frase genérica quando o erro é dele
+  }
+}
+
+conectar(onMensagem, () => {
+  console.log('Bot pronto para receber mensagem.');
+});
