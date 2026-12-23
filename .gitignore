@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.*
+!.env.example
+auth/
+auth_info_baileys/
+memoria/*.json
+downloads/
+tmp/
+temp/
+*.log
+*.zip
+.DS_Store
