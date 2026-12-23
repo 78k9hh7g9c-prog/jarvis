@@ -1,0 +1,383 @@
+// apis/midia.js
+// Consulta APIs da RapidAPI para MP3 do YouTube, video do YouTube e midias sociais respeitando variaveis do .env.
+
+const { registrarErro } = require('../servicos/erros'); // Registra falhas de consulta de midia
+
+// Retorna chave da RapidAPI atualizada a partir do ambiente
+function obterRapidApiKey() {
+  return String(process.env.RAPIDAPI_KEY || '').trim(); // Evita valor vazio ou congelado
+}
+
+// Retorna o timeout configurado para downloads em milissegundos
+function obterTimeoutMs() {
+  const valor = Number(process.env.DOWNLOAD_TIMEOUT_MS); // Le limite do .env
+  return Number.isFinite(valor) && valor > 0 ? valor : 60000; // Usa 60s como padrao seguro
+}
+
+// Retorna o maximo de itens permitidos para album de midia
+function obterMaxAlbumItens() {
+  const valor = Number(process.env.MAX_ALBUM_ITEMS); // Le limite de itens do .env
+  return Number.isFinite(valor) && valor > 0 ? valor : 15; // Usa 15 itens como padrao
+}
+
+// Extrai o ID de 11 caracteres de um link ou texto do YouTube
+function extrairIdYouTube(entrada = '') {
+  const texto = String(entrada || '').trim(); // Remove espacos nas pontas
+  if (/^[a-zA-Z0-9_-]{11}$/.test(texto)) return texto; // Retorna se ja for ID direto
+  const padroes = [
+    /(?:youtube\.com\/watch\?v=|youtube\.com\/shorts\/|youtube\.com\/live\/)([a-zA-Z0-9_-]{11})/i,
+    /youtu\.be\/([a-zA-Z0-9_-]{11})/i,
+    /youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/i
+  ]; // Formatos usuais de URL do YouTube
+  for (const regex of padroes) {
+    const match = texto.match(regex); // Procura padrao correspondente
+    if (match && match[1]) return match[1]; // Devolve ID encontrado
+  }
+  return ''; // Retorna vazio quando nao ha ID valido
+}
+
+// Limpa parametros de rastreamento ou consulta de URLs de midia
+function limparLinkSocial(link) {
+  const l = String(link || '').trim(); // Limpa espacos do link
+  const insta = l.match(/https?:\/\/(www\.)?instagram\.com\/(reel|p|reels)\/[^/?#]+/i); // Padrao de post/reel do Instagram
+  if (insta) return insta[0] + '/'; // Mantem caminho canonico sem query
+  const idYt = extrairIdYouTube(l); // Verifica se e link do YouTube
+  if (idYt) return 'https://www.youtube.com/watch?v=' + idYt; // Padroniza link do YouTube
+  return l.split('?')[0]; // Remove query string de TikTok e demais links
+}
+
+// Resolve host, URL e formato da RapidAPI conforme a plataforma do link e variaveis do .env
+function resolverDestinoSocial(urlLimpa, preferenciaTipo = '') {
+  const u = String(urlLimpa || '').toLowerCase(); // Normaliza URL para deteccao
+  const hostGenerico = String(process.env.RAPIDAPI_HOST_SOCIAL || '').trim(); // Host social generico opcional
+  const urlGenerica = String(process.env.RAPIDAPI_URL_SOCIAL || '').trim(); // URL social generica opcional
+
+  if (u.includes('instagram.com')) {
+    return {
+      host: String(process.env.RAPIDAPI_HOST_INSTAGRAM || hostGenerico || 'instagram-downloader-v2-scraper-reels-igtv-posts-stories.p.rapidapi.com').trim(),
+      url: String(process.env.RAPIDAPI_URL_INSTAGRAM || urlGenerica || 'https://instagram-downloader-v2-scraper-reels-igtv-posts-stories.p.rapidapi.com/get-post').trim()
+    };
+  }
+  if (u.includes('tiktok.com')) {
+    return {
+      host: String(process.env.RAPIDAPI_HOST_TIKTOK || hostGenerico || 'tiktok-video-audio-downloader-api.p.rapidapi.com').trim(),
+      url: String(process.env.RAPIDAPI_URL_TIKTOK || urlGenerica || 'https://tiktok-video-audio-downloader-api.p.rapidapi.com/json').trim()
+    };
+  }
+  if (u.includes('youtube.com') || u.includes('youtu.be')) {
+    const formatoConfig = String(process.env.RAPIDAPI_YT_FORMAT || '').trim(); // Qualidade configurada no .env
+    const formatoPadrao = preferenciaTipo === 'musica' ? 'mp3' : (formatoConfig || '1080p'); // Define formato do YouTube
+    return {
+      host: String(process.env.RAPIDAPI_HOST_YT_VIDEO || 'instagram-tiktok-youtube-downloader.p.rapidapi.com').trim(),
+      url: String(process.env.RAPIDAPI_URL_YT_VIDEO || 'https://instagram-tiktok-youtube-downloader.p.rapidapi.com/youtube/download').trim(),
+      formatoYouTube: formatoPadrao
+    };
+  }
+  return {
+    host: hostGenerico || 'auto-download-all-in-one.p.rapidapi.com',
+    url: urlGenerica || 'https://auto-download-all-in-one.p.rapidapi.com/v1/social/autolink'
+  }; // Fallback padrao quando plataforma nao e identificada
+}
+
+// Normaliza o tipo de midia (gif, image, musica ou video) a partir do tipo bruto e URL
+function normalizarTipoMidia(tipoBruto = '', url = '') {
+  const t = String(tipoBruto || '').toLowerCase(); // Tipo informado pela API
+  const limpaUrl = String(url || '').split('?')[0].toLowerCase(); // URL sem query string
+  if (t.includes('gif') || limpaUrl.endsWith('.gif')) return 'gif'; // Identifica GIF
+  if (
+    t.includes('image') ||
+    t.includes('photo') ||
+    t.includes('img') ||
+    /\.(jpg|jpeg|png|webp)$/i.test(limpaUrl)
+  ) {
+    return 'image'; // Identifica imagem estatica
+  }
+  if (
+    t.includes('audio') ||
+    t.includes('mp3') ||
+    t.includes('music') ||
+    /\.(mp3|m4a|ogg|aac|wav)$/i.test(limpaUrl)
+  ) {
+    return 'musica'; // Identifica audio ou musica
+  }
+  return 'video'; // Padrao para conteudo em video
+}
+
+// Monta objeto padronizado de item de midia quando houver URL valida
+function criarItemMidia(url, tipoBruto, titulo, extensao = '') {
+  const urlFinal = String(url || '').trim(); // Garante string limpa
+  if (!urlFinal) return null; // Ignora item sem URL
+  const item = {
+    tipo: normalizarTipoMidia(tipoBruto, urlFinal),
+    url: urlFinal,
+    titulo: String(titulo || 'midia').trim()
+  };
+  if (extensao) item.extensao = extensao; // Inclui extensao quando explicita
+  return item; // Devolve item estruturado
+}
+
+// Consulta endpoint de conversao para MP3 de um video do YouTube
+async function consultarMp3YouTube(idOuLink) {
+  const videoId = extrairIdYouTube(idOuLink); // Extrai ID de 11 caracteres
+  if (!videoId) {
+    throw new Error('ID ou link do YouTube invalido para MP3.'); // Rejeita entrada sem ID valido
+  }
+  const apiKey = obterRapidApiKey(); // Le chave da RapidAPI
+  if (!apiKey) {
+    throw new Error('RAPIDAPI_KEY nao configurada no .env.'); // Bloqueia chamada sem credencial
+  }
+
+  const hostMp3 = String(process.env.RAPIDAPI_HOST_MP3 || 'youtube-mp36.p.rapidapi.com').trim(); // Host do servico MP3
+  const urlMp3 = String(process.env.RAPIDAPI_URL_MP3 || 'https://youtube-mp36.p.rapidapi.com/dl').trim(); // URL do servico MP3
+  const endpoint = new URL(urlMp3); // Monta URL de requisicao
+  endpoint.searchParams.set('id', videoId); // Passa ID do video na query
+
+  const resp = await fetch(endpoint.toString(), {
+    method: 'GET',
+    headers: {
+      'x-rapidapi-key': apiKey,
+      'x-rapidapi-host': hostMp3
+    },
+    signal: AbortSignal.timeout(obterTimeoutMs())
+  }); // Executa chamada HTTP com timeout
+
+  if (!resp.ok) {
+    throw new Error('API MP3 retornou HTTP ' + resp.status); // Sinaliza falha HTTP
+  }
+
+  const dados = await resp.json(); // Decodifica resposta JSON
+  const urlDownload = dados && (dados.link || dados.url || dados.dlink); // Busca link direto do audio
+  if (!urlDownload) {
+    throw new Error((dados && dados.msg) || 'API MP3 nao retornou link de audio.'); // Falha quando nao ha link
+  }
+
+  const titulo = (dados && (dados.title || dados.ti)) || ('audio-' + videoId); // Define titulo do arquivo
+  const item = criarItemMidia(urlDownload, 'musica', titulo, 'mp3'); // Cria item de audio padronizado
+
+  return {
+    tipo: 'musica',
+    titulo,
+    itens: item ? [item] : []
+  }; // Devolve estrutura padrao de retorno
+}
+
+// Extrai candidatos de midia quando a resposta vier no formato { result: { video, audio, music_info } }
+function extrairCandidatosTikTokResult(dados, preferenciaTipo = '') {
+  const res = dados && dados.result && typeof dados.result === 'object' ? dados.result : null; // Objeto result do TikTok
+  if (!res) return null; // Retorna nulo se nao houver objeto result
+
+  const videoObj = res.video && typeof res.video === 'object' ? res.video : null; // Detalhes do video
+  const audioObj = res.audio && typeof res.audio === 'object' ? res.audio : null; // Detalhes do audio
+  const musicObj = res.music_info && typeof res.music_info === 'object' ? res.music_info : null; // Detalhes da musica
+
+  const urlVideo = videoObj ? (videoObj.url || videoObj.download_url || videoObj.link) : ''; // Link direto do video
+  const urlAudio = (audioObj && (audioObj.url || audioObj.download_url || audioObj.link))
+    || (musicObj && (musicObj.audio_link || musicObj.url || musicObj.link))
+    || ''; // Link direto do audio/musica
+
+  const tituloBase = (videoObj && videoObj.title)
+    || (audioObj && audioObj.title)
+    || (musicObj && musicObj.title)
+    || res.title
+    || (dados && dados.title)
+    || 'tiktok-midia'; // Titulo principal disponivel
+
+  const candidatos = []; // Itens montados para retorno
+  if (preferenciaTipo === 'musica') {
+    if (urlAudio) candidatos.push(criarItemMidia(urlAudio, 'musica', tituloBase, 'mp3'));
+    if (urlVideo) candidatos.push(criarItemMidia(urlVideo, 'video', tituloBase));
+  } else {
+    if (urlVideo) candidatos.push(criarItemMidia(urlVideo, 'video', tituloBase));
+    if (urlAudio) candidatos.push(criarItemMidia(urlAudio, 'musica', tituloBase, 'mp3'));
+  }
+
+  const filtrados = candidatos.filter(Boolean); // Remove itens nulos
+  return filtrados.length ? { titulo: tituloBase, itens: filtrados } : null; // Devolve se encontrou midia
+}
+
+// Extrai titulo e lista limitada de itens de midia de respostas variadas da API social e YouTube
+function extrairItensDeRespostaSocial(dados, preferenciaTipo = '') {
+  const tiktokExtraido = extrairCandidatosTikTokResult(dados, preferenciaTipo); // Tenta formato result.video / result.audio
+  if (tiktokExtraido) return tiktokExtraido; // Retorna imediatamente se encontrou no formato TikTok
+
+  const origem = (dados && dados.data && typeof dados.data === 'object') ? dados.data : (dados || {}); // Acessa objeto data quando existir
+  const titulo = origem.title || origem.caption || (dados && dados.title) || (dados && dados.caption) || 'midia-social'; // Define titulo geral
+  const limiteAlbum = obterMaxAlbumItens(); // Respeita MAX_ALBUM_ITEMS do .env
+  let listaBruta = []; // Candidatos encontrados na resposta
+
+  if (Array.isArray(origem.medias)) listaBruta = origem.medias;
+  else if (Array.isArray(dados && dados.medias)) listaBruta = dados.medias;
+  else if (Array.isArray(origem.media)) listaBruta = origem.media;
+  else if (Array.isArray(dados && dados.media)) listaBruta = dados.media;
+  else if (Array.isArray(origem.items)) listaBruta = origem.items;
+  else if (Array.isArray(origem.urls)) listaBruta = origem.urls;
+  else if (origem.medias && typeof origem.medias === 'object') listaBruta = Object.values(origem.medias);
+  else if (origem.media && typeof origem.media === 'object') listaBruta = [origem.media];
+  else if (dados && dados.media && typeof dados.media === 'object') listaBruta = [dados.media];
+
+  const itens = []; // Lista final de itens validos
+  for (const item of listaBruta) {
+    if (itens.length >= limiteAlbum) break; // Limita quantidade de itens no album
+    const urlItem = typeof item === 'string'
+      ? item
+      : item && (item.download_url || item.url || item.link || item.video_url || item.image_url); // Extrai URL do item
+    const tipoItem = item && typeof item === 'object' ? (item.type || item.ext || origem.type || (dados && dados.type)) : (origem.type || (dados && dados.type)); // Extrai tipo bruto
+    const tituloItem = (item && typeof item === 'object' && (item.title || item.caption)) || titulo; // Titulo do item
+    const criado = criarItemMidia(urlItem, tipoItem, tituloItem); // Normaliza item
+    if (criado) itens.push(criado); // Adiciona item valido
+  }
+
+  if (!itens.length) {
+    const urlUnica = origem.download_url || origem.url || origem.video_url || origem.image_url || origem.downloadUrl || (dados && (dados.download_url || dados.url)); // Busca URL unica no payload
+    const tipoUnico = origem.type || (dados && dados.type) || (preferenciaTipo === 'musica' ? 'musica' : 'video'); // Tipo do item unico
+    const criadoUnico = criarItemMidia(urlUnica, tipoUnico, titulo); // Normaliza item unico
+    if (criadoUnico) itens.push(criadoUnico); // Adiciona item unico quando disponivel
+  }
+
+  return { titulo, itens }; // Retorna titulo e itens normalizados
+}
+
+// Prepara URL de GET aplicando placeholder de ID ou query string conforme a plataforma
+function montarUrlGetSocial(urlBase, urlLimpa, videoIdYt = '') {
+  let urlPreparada = String(urlBase || '').trim(); // Copia URL configurada
+  if (videoIdYt) {
+    urlPreparada = urlPreparada.replace(/\{id\}|:id/gi, encodeURIComponent(videoIdYt)); // Substitui marcador de ID quando existir
+  }
+  const separador = urlPreparada.includes('?') ? '&' : '?'; // Define separador de parametros
+  const params = new URLSearchParams(); // Colecao de parametros de consulta
+  params.set('url', urlLimpa); // Envia URL canonica
+  if (videoIdYt) {
+    params.set('id', videoIdYt); // Envia tambem ID caso a rota espere esse parametro
+  }
+  return urlPreparada + separador + params.toString(); // Retorna URL completa pronta para GET
+}
+
+// Monta tentativas de requisicao mantendo TikTok em GET e aplicando POST com url + format apenas no YouTube video
+function montarTentativasRequisicao(destino, urlLimpa, videoIdYt) {
+  const hostLower = String(destino.host || '').toLowerCase(); // Host em minusculo
+  const urlLower = String(destino.url || '').toLowerCase(); // URL em minusculo
+
+  const ehTikTokApi = hostLower.includes('tiktok-video-audio-downloader-api'); // Host do TikTok exige GET com ?url=
+  if (ehTikTokApi) {
+    const urlGetSomenteUrl = destino.url + (destino.url.includes('?') ? '&' : '?') + 'url=' + encodeURIComponent(urlLimpa); // Monta GET simples com parametro url
+    return [{ metodo: 'GET', urlComQuery: urlGetSomenteUrl }];
+  }
+
+  const ehYoutubeDownloadTudoEmUm = Boolean(videoIdYt) && (
+    urlLower.includes('/youtube/download') ||
+    hostLower.includes('instagram-tiktok-youtube-downloader')
+  ); // Envia POST com url + format apenas para video do YouTube
+  if (ehYoutubeDownloadTudoEmUm) {
+    const formatoPrincipal = destino.formatoYouTube || '1080p'; // Formato principal configurado
+    const formatosFallback = ['1080p', '720p', 'mp3']; // Fallbacks caso a qualidade escolhida nao exista
+    const formatosUnicos = [formatoPrincipal, ...formatosFallback.filter((f) => f !== formatoPrincipal)]; // Evita duplicar formato
+    return formatosUnicos.map((fmt) => ({
+      metodo: 'POST',
+      corpo: { url: urlLimpa, format: fmt }
+    }));
+  }
+
+  const urlGetPadrao = montarUrlGetSocial(destino.url, urlLimpa, videoIdYt); // Monta URL de consulta GET
+  return [
+    { metodo: 'POST', corpo: { url: urlLimpa } },
+    { metodo: 'POST', corpo: { link: urlLimpa } },
+    { metodo: 'GET', urlComQuery: urlGetPadrao }
+  ]; // Mantem fluxo padrao para Instagram e demais rotas
+}
+
+// Consulta endpoint social ou de video tentando formatos adequados ao host e registrando respostas no console
+async function consultarMidiaSocial(link, preferenciaTipo = '') {
+  const urlLimpa = limparLinkSocial(link); // Remove parametros desnecessarios da URL
+  if (!/^https?:\/\//i.test(urlLimpa)) {
+    throw new Error('URL invalida para midia social.'); // Rejeita URL fora do padrao HTTP/HTTPS
+  }
+  const apiKey = obterRapidApiKey(); // Le chave da RapidAPI
+  if (!apiKey) {
+    throw new Error('RAPIDAPI_KEY nao configurada no .env.'); // Bloqueia chamada sem chave
+  }
+
+  const destino = resolverDestinoSocial(urlLimpa, preferenciaTipo); // Resolve host, URL e formato
+  const videoIdYt = extrairIdYouTube(urlLimpa); // Extrai ID caso o link seja do YouTube
+  console.log('[MIDIA] social link limpo=' + urlLimpa + ' host=' + destino.host); // Loga link e host usados
+
+  const tentativas = montarTentativasRequisicao(destino, urlLimpa, videoIdYt); // Monta tentativas adequadas
+
+  let ultimoErro = null; // Guarda ultimo erro ocorrido entre as tentativas
+  for (let i = 0; i < tentativas.length; i++) {
+    try {
+      const t = tentativas[i]; // Seleciona tentativa atual
+      const opcoesFetch = {
+        method: t.metodo,
+        headers: {
+          'x-rapidapi-key': apiKey,
+          'x-rapidapi-host': destino.host
+        },
+        signal: AbortSignal.timeout(obterTimeoutMs())
+      }; // Configura requisicao base
+      if (t.corpo) {
+        opcoesFetch.headers['Content-Type'] = 'application/json'; // Define tipo JSON apenas em POST com corpo
+        opcoesFetch.body = JSON.stringify(t.corpo); // Serializa payload do POST
+      }
+      const resp = await fetch(t.urlComQuery || destino.url, opcoesFetch); // Envia requisicao com timeout
+
+      const textoResp = await resp.text(); // Le corpo textual da resposta
+      console.log('[MIDIA] social tentativa ' + (i + 1) + ' HTTP ' + resp.status + ' resposta=' + textoResp.slice(0, 300)); // Loga status e trecho inicial
+
+      if (!resp.ok) {
+        ultimoErro = new Error('API social retornou HTTP ' + resp.status); // Registra falha HTTP
+        continue; // Tenta proximo formato
+      }
+
+      let dados = {}; // Payload JSON parseado
+      try {
+        dados = JSON.parse(textoResp); // Converte resposta para JSON
+      } catch {
+        ultimoErro = new Error('API social devolveu resposta que nao e JSON'); // Falha de formato JSON
+        continue; // Tenta proximo formato
+      }
+
+      const { titulo, itens } = extrairItensDeRespostaSocial(dados, preferenciaTipo); // Extrai midias da resposta
+      if (!itens.length) {
+        ultimoErro = new Error('Nenhuma midia encontrada na resposta da API social.'); // Sem itens uteis
+        continue; // Tenta proximo formato
+      }
+
+      const tipoGeral = itens.length > 1 ? 'album' : itens[0].tipo; // Define album quando houver multiplos itens
+      return { tipo: tipoGeral, titulo, itens }; // Retorna resultado consolidado
+    } catch (e) {
+      console.log('[MIDIA] social tentativa ' + (i + 1) + ' erro=' + String((e && e.message) || e)); // Loga erro da tentativa
+      ultimoErro = e; // Atualiza ultimo erro
+      continue; // Segue para proxima tentativa
+    }
+  }
+
+  throw ultimoErro || new Error('API social nao devolveu midia.'); // Propaga erro caso todas falhem
+}
+
+// Roteia consulta de midia para MP3 do YouTube ou midia social com log de erro padronizado
+async function buscarMidia(entrada, preferenciaTipo = '') {
+  const videoId = extrairIdYouTube(entrada); // Verifica se entrada e video do YouTube
+  if (videoId && preferenciaTipo === 'musica') {
+    try {
+      return await consultarMp3YouTube(videoId); // Busca audio MP3 quando pedido explicitamente
+    } catch (e) {
+      registrarErro('midia-mp3', e, { videoId }); // Registra falha no servico de erros
+      throw e; // Repassa erro para camada chamadora
+    }
+  }
+
+  try {
+    return await consultarMidiaSocial(entrada, preferenciaTipo); // Busca midia via endpoint social/plataforma
+  } catch (eSocial) {
+    registrarErro('midia-social', eSocial, { url: entrada, preferenciaTipo }); // Registra falha no servico de erros
+    throw eSocial; // Repassa erro para camada chamadora
+  }
+}
+
+module.exports = {
+  extrairIdYouTube,
+  normalizarTipoMidia,
+  consultarMp3YouTube,
+  consultarMidiaSocial,
+  buscarMidia
+};
