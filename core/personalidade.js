@@ -1,4 +1,4 @@
-Core// personalidade.js
+//Core// personalidade.js
 // Define a identidade, o tom de conversa e a postura de raciocinio do Jarves para o llm.js.
 
 const PROMPT_SISTEMA = `
