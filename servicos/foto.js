@@ -1,0 +1,116 @@
+// servicos/foto.js
+// Lógica: baixar foto com o sock, descrever com modelo de visão e apagar logo depois.
+// Nada fica salvo. O orquestrador só chama, não baixa.
+// CORRIGIDO: Baileys novo devolve stream (Transform), não Buffer. Agora junta o stream em Buffer antes de salvar.
+// Se for 429, joga para o orquestrador avisar no grupo que acabou o token.
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const config = require('../config/config');
+const { registrarErro } = require('./erros');
+
+function apagarArquivo(caminho) {
+  try {
+    if (caminho && fs.existsSync(caminho)) fs.unlinkSync(caminho);
+  } catch (e) {}
+}
+
+async function juntarStreamEmBuffer(dado) {
+  if (!dado) return null;
+  if (Buffer.isBuffer(dado)) return dado;
+  if (typeof dado === 'string') return Buffer.from(dado, 'base64');
+  // Stream do Baileys: tem .on ou é async iterable
+  if (typeof dado.on === 'function' || typeof dado[Symbol.asyncIterator] === 'function') {
+    const partes = [];
+    for await (const pedaco of dado) {
+      partes.push(Buffer.isBuffer(pedaco) ? pedaco : Buffer.from(pedaco));
+    }
+    return Buffer.concat(partes);
+  }
+  if (dado.data && Buffer.isBuffer(dado.data)) return dado.data;
+  return null;
+}
+
+async function baixarFoto(sock, msg) {
+  if (!sock || !sock.downloadMediaMessage) throw new Error('sock sem downloadMediaMessage');
+  const bruto = await sock.downloadMediaMessage(msg);
+  const buffer = await juntarStreamEmBuffer(bruto);
+  if (!buffer || !buffer.length) throw new Error('buffer vazio da foto');
+  const caminho = path.join(os.tmpdir(), `jarves-foto-${Date.now()}.jpg`);
+  fs.writeFileSync(caminho, buffer);
+  return caminho;
+}
+
+async function descreverFoto(caminho, pergunta) {
+  const base64 = fs.readFileSync(caminho).toString('base64');
+  const textoPergunta = pergunta && pergunta.trim()
+    ? pergunta
+    : 'Descreva esta foto de forma literal e direta, sem inventar detalhe.';
+  const chaves = config.groqKeys && config.groqKeys.length ? config.groqKeys : [config.groqKey].filter(Boolean);
+  let ultimoErro = null;
+  for (const chave of chaves) {
+    try {
+      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + chave,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: process.env.GROQ_VISION_MODEL || process.env.VISION_MODEL || 'qwen/qwen3.8-27b',
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: textoPergunta },
+                { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64}` } }
+              ]
+            }
+          ],
+          max_tokens: 500
+        })
+      });
+      if (resp.status === 401 || resp.status === 429) {
+        ultimoErro = new Error('Groq visão chave falhou: ' + resp.status);
+        continue;
+      }
+      if (!resp.ok) {
+        ultimoErro = new Error('Groq visão erro: ' + resp.status);
+        continue;
+      }
+      const dados = await resp.json();
+      const saida = dados.choices && dados.choices[0] && dados.choices[0].message && dados.choices[0].message.content;
+      return (saida || 'Não consegui descrever a foto.').trim();
+    } catch (e) {
+      registrarErro('foto-descreverFoto', e, {});
+      ultimoErro = e;
+      continue;
+    }
+  }
+  throw ultimoErro || new Error('Groq visão sem resposta');
+}
+
+async function processarFoto(sock, msg, pergunta) {
+  let caminho = '';
+  try {
+    caminho = await baixarFoto(sock, msg);
+    const descricao = await descreverFoto(caminho, pergunta);
+    return descricao;
+  } catch (e) {
+    registrarErro('foto-processarFoto', e, {});
+    if (String(e && e.message || '').includes('429')) {
+      throw e;
+    }
+    return 'Não consegui ler a foto. Pede para minha dona checar o que houve.';
+  } finally {
+    apagarArquivo(caminho);
+  }
+}
+
+module.exports = {
+  baixarFoto,
+  descreverFoto,
+  processarFoto,
+  apagarArquivo
+};
