@@ -18,3 +18,17 @@ function detectarMatematica(texto) {
     ) || /[±×÷√∑∫∧∨¬→↔∀∃∈∉⊂∪∩ℝℕℤℚℂ]/.test(t)
   );
 }
+
+function posAjuste(texto) {
+  let t = converterLatexParaWhatsapp(texto);
+  t = t.replace(/:\s*\n([^\n])/g, ':\n\n$1');
+  t = t.replace(/([a-zA-ZÀ-ÿ)\]])\.\s+([A-Za-z0-9α-ωΑ-Ωℝℕℤℚℂ√(][^.\n]{0,70}=[^\n]+)/g, '$1.\n\n$2');
+  return t.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+module.exports = {
+  nome: 'matematica',
+  instrucao: INSTRUCAO_MATEMATICA,
+  detectar: detectarMatematica,
+  posAjuste
+};
