@@ -1,0 +1,408 @@
+// whatsapp/leitor.js
+// Le a mensagem crua do WhatsApp, aplica filtros iniciais e devolve objeto padronizado.
+
+let INICIO = Date.now(); // Marca o instante de inicializacao para ignorar mensagens antigas
+
+// Define o timestamp inicial de referencia para filtrar mensagens anteriores ao arranque
+function definirInicio(tempo) {
+  INICIO = Number(tempo) || Date.now(); // Atualiza marco de tempo com fallback seguro
+}
+
+// Remove acentos e converte texto para minusculas para comparacoes internas
+function normalizarTexto(t) {
+  return String(t || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase(); // Padroniza sem acentos e em caixa baixa
+}
+
+// Verifica se uma palavra limpa comeca com o prefixo "jarv"
+function palavraComecaComJarv(palavra) {
+  const p = normalizarTexto(palavra)
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/[^a-z0-9]+$/, ''); // Remove pontuacao nas extremidades
+  return p.startsWith('jarv'); // Checa prefixo do nome do bot
+}
+
+// Verifica se alguma palavra do texto chama pelo nome comecando com "jarv"
+function chamouJarv(texto) {
+  const palavras = String(texto || '').split(/\s+/).filter(Boolean); // Divide texto em palavras
+  return palavras.some((p) => palavraComecaComJarv(p)); // Retorna verdadeiro se houver chamada ao bot
+}
+
+// Identifica se o texto e apenas uma reacao curta apos remover mencoes a "jarv"
+function ehReacaoCurta(texto) {
+  const semJarv = normalizarTexto(texto)
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((p) => !palavraComecaComJarv(p))
+    .join(' ')
+    .trim(); // Remove pontuacao e palavras comecando com jarv
+
+  const reacoes = [
+    '', 'ok', 'beleza', 'blz', 'ta bom', 'valeu', 'obrigado', 'obrigada',
+    'entendi', 'kkk', 'kkkk', 'kkkkk', 'sim', 'nao', 'oi', 'opa'
+  ]; // Lista original de reacoes curtas
+  return reacoes.includes(semJarv); // Confere correspondencia na lista
+}
+
+// Extrai contextInfo de diferentes tipos de mensagem do Baileys
+function pegarContextoDeObjeto(obj) {
+  if (!obj) return null; // Objeto vazio nao possui contexto
+  if (obj.extendedTextMessage && obj.extendedTextMessage.contextInfo) return obj.extendedTextMessage.contextInfo; // Contexto de texto estendido
+  if (obj.imageMessage && obj.imageMessage.contextInfo) return obj.imageMessage.contextInfo; // Contexto de imagem
+  if (obj.videoMessage && obj.videoMessage.contextInfo) return obj.videoMessage.contextInfo; // Contexto de video
+  if (obj.documentMessage && obj.documentMessage.contextInfo) return obj.documentMessage.contextInfo; // Contexto de documento
+  if (obj.audioMessage && obj.audioMessage.contextInfo) return obj.audioMessage.contextInfo; // Contexto de audio
+  if (obj.stickerMessage && obj.stickerMessage.contextInfo) return obj.stickerMessage.contextInfo; // Contexto de figurinha
+  if (obj.contextInfo) return obj.contextInfo; // Contexto direto no nivel atual
+  return null; // Nenhum contextInfo encontrado
+}
+
+// Reaplica contextInfo salvo caso o desembrulhamento perca o contexto interno
+function colocarContextoSeFaltar(obj, ctxSalvo) {
+  if (!obj || !ctxSalvo) return obj; // Nada a reaplicar
+  const copia = { ...obj }; // Evita mutacao direta do objeto original
+  if (obj.extendedTextMessage && !obj.extendedTextMessage.contextInfo) {
+    copia.extendedTextMessage = { ...obj.extendedTextMessage, contextInfo: ctxSalvo }; // Preserva contexto em texto estendido
+  }
+  if (obj.imageMessage && !obj.imageMessage.contextInfo) {
+    copia.imageMessage = { ...obj.imageMessage, contextInfo: ctxSalvo }; // Preserva contexto em imagem
+  }
+  if (obj.videoMessage && !obj.videoMessage.contextInfo) {
+    copia.videoMessage = { ...obj.videoMessage, contextInfo: ctxSalvo }; // Preserva contexto em video
+  }
+  if (obj.documentMessage && !obj.documentMessage.contextInfo) {
+    copia.documentMessage = { ...obj.documentMessage, contextInfo: ctxSalvo }; // Preserva contexto em documento
+  }
+  if (obj.audioMessage && !obj.audioMessage.contextInfo) {
+    copia.audioMessage = { ...obj.audioMessage, contextInfo: ctxSalvo }; // Preserva contexto em audio
+  }
+  if (obj.stickerMessage && !obj.stickerMessage.contextInfo) {
+    copia.stickerMessage = { ...obj.stickerMessage, contextInfo: ctxSalvo }; // Preserva contexto em figurinha
+  }
+  return copia; // Retorna estrutura com contexto preservado
+}
+
+// Desembrulha camadas de visualizacao unica, efemeras e documentos com legenda preservando o contexto
+function desembruhar(m) {
+  let atual = m || {}; // Mensagem em analise
+  let ctxSalvo = pegarContextoDeObjeto(atual); // Guarda primeiro contexto encontrado
+  let volta = 0; // Contador de camadas para evitar loop
+
+  while (volta < 5) {
+    const ctxAntes = pegarContextoDeObjeto(atual); // Contexto na camada atual
+    if (!ctxSalvo && ctxAntes) ctxSalvo = ctxAntes; // Salva contexto caso ainda nao exista
+
+    if (atual.viewOnceMessage && atual.viewOnceMessage.message) {
+      atual = atual.viewOnceMessage.message; // Abre mensagem de visualizacao unica v1
+    } else if (atual.viewOnceMessageV2 && atual.viewOnceMessageV2.message) {
+      atual = atual.viewOnceMessageV2.message; // Abre mensagem de visualizacao unica v2
+    } else if (atual.ephemeralMessage && atual.ephemeralMessage.message) {
+      atual = atual.ephemeralMessage.message; // Abre mensagem temporaria
+    } else if (atual.documentWithCaptionMessage && atual.documentWithCaptionMessage.message) {
+      const legendaExterna = atual.documentWithCaptionMessage.caption || ''; // Captura legenda externa se houver
+      const ctxExterno = atual.documentWithCaptionMessage.contextInfo || null; // Captura contexto externo se houver
+      if (!ctxSalvo && ctxExterno) ctxSalvo = ctxExterno; // Preserva contexto externo
+      const original = atual.documentWithCaptionMessage.message || {}; // Mensagem interna do documento
+      const interno = { ...original }; // Copia segura do objeto interno
+      if (original.documentMessage) interno.documentMessage = { ...original.documentMessage }; // Copia metadados do documento
+      if (legendaExterna && interno.documentMessage && !interno.documentMessage.caption) {
+        interno.documentMessage.caption = legendaExterna; // Transfere legenda externa para o documento
+      }
+      atual = interno; // Avanca para camada interna
+    } else {
+      break; // Sai quando nao ha mais wrappers conhecidos
+    }
+    volta++; // Incrementa iteracao
+  }
+
+  return colocarContextoSeFaltar(atual, ctxSalvo); // Devolve mensagem desembrulhada com contexto
+}
+
+// Recupera o contextInfo da mensagem ja desembrulhada
+function pegarContexto(m) {
+  if (!m) return null; // Sem mensagem
+  if (m.extendedTextMessage && m.extendedTextMessage.contextInfo) return m.extendedTextMessage.contextInfo; // Texto estendido
+  if (m.imageMessage && m.imageMessage.contextInfo) return m.imageMessage.contextInfo; // Imagem
+  if (m.videoMessage && m.videoMessage.contextInfo) return m.videoMessage.contextInfo; // Video
+  if (m.documentMessage && m.documentMessage.contextInfo) return m.documentMessage.contextInfo; // Documento
+  if (m.audioMessage && m.audioMessage.contextInfo) return m.audioMessage.contextInfo; // Audio
+  if (m.stickerMessage && m.stickerMessage.contextInfo) return m.stickerMessage.contextInfo; // Figurinha
+  return null; // Sem contexto
+}
+
+// Extrai apenas os digitos numericos de um JID ou LID do WhatsApp
+function normalizarNumero(jid) {
+  if (!jid) return ''; // JID vazio
+  let parte = String(jid).split('@')[0]; // Remove sufixo de dominio
+  parte = parte.split(':')[0]; // Remove sufixo de dispositivo
+  return parte.replace(/\D/g, ''); // Mantem apenas digitos
+}
+
+// Retorna os 4 primeiros digitos de um numero para checagem de mencao numerica
+function primeirosDigitos(numero) {
+  return String(numero || '').replace(/\D/g, '').slice(0, 4); // Extrai prefixo de 4 digitos
+}
+
+// Extrai o texto principal ou legenda de diferentes formatos de mensagem
+function extrairTextoDeConteudo(m) {
+  if (!m) return ''; // Sem conteudo
+  if (m.conversation) return m.conversation; // Texto simples
+  if (m.extendedTextMessage && m.extendedTextMessage.text) return m.extendedTextMessage.text; // Texto formatado/citado
+  if (m.imageMessage && m.imageMessage.caption) return m.imageMessage.caption; // Legenda de foto
+  if (m.videoMessage && m.videoMessage.caption) return m.videoMessage.caption; // Legenda de video
+  if (m.documentMessage && m.documentMessage.caption) return m.documentMessage.caption; // Legenda de documento
+  return ''; // Sem texto legivel
+}
+
+// Extrai o texto da mensagem citada quando houver resposta marcada
+function extrairTextoCitado(m) {
+  const ctx = pegarContexto(m); // Busca contexto da mensagem
+  if (!ctx || !ctx.quotedMessage) return ''; // Sem mensagem citada
+  const q = desembruhar(ctx.quotedMessage); // Desembrulha mensagem citada
+  return extrairTextoDeConteudo(q); // Retorna texto da mensagem citada
+}
+
+// Infere o tamanho desejado da resposta a partir do texto e da duracao do audio
+function detectarTamanho(texto, temAudio, duracaoAudio) {
+  const t = normalizarTexto(texto); // Normaliza texto para busca de comandos
+  if (
+    t.includes('resumido') ||
+    t.includes('bem resumido') ||
+    t.includes('so o basico') ||
+    t.includes('curto') ||
+    t.includes('rapido') ||
+    t.includes('o que e') ||
+    t.includes('qual e o preco') ||
+    t.includes('que horas')
+  ) {
+    return 'curto'; // Resposta direta/curta
+  }
+  if (
+    t.includes('detalha') ||
+    t.includes('detalhado') ||
+    t.includes('explica bem') ||
+    t.includes('explica a estrutura') ||
+    t.includes('completo') ||
+    t.includes('faz sinopse') ||
+    t.includes('le o primeiro capitulo')
+  ) {
+    return 'longo'; // Resposta mais extensa
+  }
+  if (temAudio) {
+    if (duracaoAudio && duracaoAudio <= 5) return 'curto'; // Audio muito curto tende a pedido objetivo
+    if (duracaoAudio && duracaoAudio >= 25) return 'longo'; // Audio longo tende a pedido mais completo
+  }
+  return 'medio'; // Tamanho padrao
+}
+
+// Le uma mensagem bruta do Baileys, aplica filtros e retorna objeto estruturado para o orquestrador
+function lerMensagem(sock, msg) {
+  if (!msg || !msg.key) return null; // Ignora estrutura invalida
+  if (msg.key.fromMe) return null; // Ignora mensagens enviadas pelo proprio bot
+
+  const chatId = msg.key.remoteJid || ''; // Identificador do chat
+  if (
+    !chatId ||
+    chatId === 'status@broadcast' ||
+    chatId.endsWith('@newsletter') ||
+    chatId.endsWith('@broadcast')
+  ) {
+    return null; // Ignora status, canais e transmissao
+  }
+
+  const ts = Number(msg.messageTimestamp || 0) * 1000; // Timestamp em milissegundos
+  if (INICIO && ts && ts < INICIO - 5000) return null; // Ignora mensagens anteriores ao inicio do bot
+
+  const messageId = msg.key.id || ''; // ID da mensagem
+  const ehGrupo = chatId.endsWith('@g.us'); // Identifica grupo
+  const participant = msg.key.participant || ''; // Participante no grupo
+  const remetente = participant || chatId; // Remetente efetivo
+  const m = desembruhar(msg.message || {}); // Conteudo desembrulhado
+  const texto = extrairTextoDeConteudo(m); // Texto principal
+  const textoCitado = extrairTextoCitado(m); // Texto citado
+
+  const temFigurinha = !!m.stickerMessage; // Indica presenca de figurinha
+
+  const ctx = pegarContexto(m); // Contexto de mencao/citacao
+  const mencionados = (ctx && ctx.mentionedJid) || []; // Lista de JIDs mencionados
+  const meuJid = sock && sock.user && sock.user.id ? sock.user.id : ''; // JID do bot
+  const meuLid = sock && sock.user && sock.user.lid ? sock.user.lid : ''; // LID do bot
+  const meuNumero = normalizarNumero(meuJid); // Numero do JID do bot
+  const meuLidNumero = normalizarNumero(meuLid); // Numero do LID do bot
+  const numeroEnv = normalizarNumero(process.env.BOT_NUMERO || ''); // Numero opcional via ambiente
+
+  const primeirosMeu = primeirosDigitos(meuNumero); // Prefixo do numero principal
+  const primeirosLid = primeirosDigitos(meuLidNumero); // Prefixo do LID
+  const primeirosEnv = primeirosDigitos(numeroEnv); // Prefixo da variavel de ambiente
+
+  const foiMarcado =
+    mencionados.some((j) => {
+      const n = normalizarNumero(j); // Numero mencionado
+      return (meuNumero && n === meuNumero) || (meuLidNumero && n === meuLidNumero); // Confere mencao ao bot
+    }) ||
+    (primeirosMeu && texto.includes(primeirosMeu)) ||
+    (primeirosLid && primeirosLid !== primeirosMeu && texto.includes(primeirosLid)) ||
+    (primeirosEnv && primeirosEnv !== primeirosMeu && primeirosEnv !== primeirosLid && texto.includes(primeirosEnv)); // Fallback por sequencia numerica
+
+  const ehRespostaMarcada = !!(ctx && ctx.quotedMessage); // Indica se ha mensagem citada
+  const idMensagemCitada = (ctx && ctx.stanzaId) || ''; // ID da mensagem citada
+  const participanteCitado = (ctx && ctx.participant) || ''; // Autor da mensagem citada
+  const numeroCitado = normalizarNumero(participanteCitado); // Numero do autor citado
+  const numeroRemetente = normalizarNumero(remetente); // Numero do remetente atual
+
+  const respondeuBotGrupo = !!(
+    ehRespostaMarcada &&
+    participanteCitado &&
+    ((meuNumero && numeroCitado === meuNumero) ||
+      (meuLidNumero && numeroCitado === meuLidNumero) ||
+      participanteCitado === meuJid ||
+      participanteCitado === meuLid)
+  ); // Respondeu diretamente ao bot em grupo
+  const respondeuBotPV = !!(
+    !ehGrupo &&
+    ehRespostaMarcada &&
+    !(participanteCitado && numeroCitado === numeroRemetente)
+  ); // Logica original de resposta marcada no privado
+  const respondeuBot = respondeuBotGrupo || respondeuBotPV; // Marca resposta direcionada ao bot
+
+  const temFoto = !!m.imageMessage; // Indica foto
+  const temVideo = !!m.videoMessage; // Indica video
+  const temAudio = !!m.audioMessage; // Indica audio
+  const temDocumento = !!m.documentMessage; // Indica documento
+
+  const msgCitada = ctx && ctx.quotedMessage ? desembruhar(ctx.quotedMessage) : null; // Mensagem citada desembrulhada
+  const temFotoCitada = !!(msgCitada && msgCitada.imageMessage); // Indica foto na mensagem citada
+  const temVideoCitada = !!(msgCitada && msgCitada.videoMessage); // Indica video na mensagem citada
+
+  if (temAudio && ehGrupo && !foiMarcado && !respondeuBot) {
+    return null; // Em grupo, ignora audio que nao marca nem responde ao bot
+  }
+
+  const foiChamadoPorNome = chamouJarv(texto); // Verifica chamada pelo nome
+  const chamouJarvFlag = foiChamadoPorNome || foiMarcado; // Marca chamada explicita ao bot
+  const ehReacaoCurtaFlag = ehReacaoCurta(texto); // Marca reacao curta
+  const foiDirecionado = !ehGrupo || chamouJarvFlag || foiMarcado || respondeuBot; // Indica direcionamento ao bot
+
+  if (temFigurinha && !texto) {
+    if (!foiDirecionado) return null; // Ignora figurinha sem texto fora de contexto direcionado
+    return {
+      chatId, messageId, remetente, participant, quem: remetente, timestamp: ts || Date.now(),
+      texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
+      ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
+      marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: true,
+      soReagir: true, reagirCom: '🫶', motivoReacao: 'figurinha',
+      temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temFigurinha,
+      duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
+      tamanhoDesejado: 'curto', querContinuar: false, querVoz: false, querTexto: false, usarAudio: false,
+      formatoIncerto: false, perguntarSeContinuaEmAudio: false
+    }; // Retorna instrucao de apenas reagir com coracao
+  }
+
+  if (ehReacaoCurtaFlag && foiDirecionado) {
+    return {
+      chatId, messageId, remetente, participant, quem: remetente, timestamp: ts || Date.now(),
+      texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
+      ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
+      marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: true,
+      soReagir: true, reagirCom: '🫶', motivoReacao: 'reacao',
+      temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temFigurinha,
+      duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
+      tamanhoDesejado: 'curto', querContinuar: false, querVoz: false, querTexto: false, usarAudio: false,
+      formatoIncerto: false, perguntarSeContinuaEmAudio: false
+    }; // Retorna instrucao de apenas reagir com coracao para reacao curta direcionada
+  }
+
+  const reacaoSemChamadaOuResposta = ehReacaoCurtaFlag && !foiMarcado && !respondeuBot; // Reacao curta sem @ ou resposta ao bot
+  const foiChamado = !ehGrupo ? true : (!reacaoSemChamadaOuResposta && (chamouJarvFlag || respondeuBot)); // Define se deve processar em grupo
+
+  if (ehGrupo && !foiChamado) {
+    return null; // Em grupo, ignora mensagens nao direcionadas ao bot
+  }
+
+  const duracaoAudio = (m.audioMessage && (m.audioMessage.seconds || m.audioMessage.duration)) || 0; // Duracao do audio em segundos
+  const temLink = /https?:\/\/[^\s]+/i.test(texto); // Indica URL no texto
+  const temLinkCitado = /https?:\/\/[^\s]+/i.test(textoCitado); // Indica URL no texto citado
+  const textoBaixo = normalizarTexto(texto); // Texto normalizado para flags de controle
+  const tamanhoDesejado = detectarTamanho(texto, temAudio, duracaoAudio); // Tamanho estimado da resposta
+
+  const querContinuar =
+    textoBaixo.includes('continua') ||
+    textoBaixo.includes('continuar') ||
+    textoBaixo.includes('proxima pagina'); // Detecta pedido de continuacao
+
+  const querTexto =
+    textoBaixo.includes('responda em texto') ||
+    textoBaixo.includes('manda em texto') ||
+    textoBaixo.includes('em texto'); // Detecta preferencia explicita por texto
+
+  const querVozBruto =
+    textoBaixo.includes('manda por voz') ||
+    textoBaixo.includes('por voz') ||
+    textoBaixo.includes('em voz') ||
+    textoBaixo.includes('manda em audio'); // Detecta pedido bruto por voz/audio
+
+  const negouVoz =
+    textoBaixo.includes('nao manda por voz') ||
+    textoBaixo.includes('nao por voz') ||
+    textoBaixo.includes('nao em voz'); // Detecta recusa explicita de voz
+
+  const querVoz = querVozBruto && !querTexto && !negouVoz; // Confirma pedido valido de voz
+  const formatoIncerto = !!temAudio && !querVoz && !querTexto; // Marca audio sem formato explicito
+  const perguntarSeContinuaEmAudio = formatoIncerto && tamanhoDesejado === 'longo'; // Sinaliza pergunta de formato em resposta longa de audio
+
+  const usarAudio = querTexto ? false : querVoz ? true : temAudio ? true : false; // Define uso final de audio
+
+  return {
+    chatId,
+    messageId,
+    remetente,
+    participant,
+    quem: remetente,
+    timestamp: ts || Date.now(),
+    texto,
+    textoCitado,
+    textoCitadoUso: textoCitado ? 'explicacao' : '',
+    ehGrupo,
+    foiMarcado,
+    foiChamado,
+    foiChamadoPorNome,
+    chamouJarv: chamouJarvFlag,
+    marcouBot: respondeuBot,
+    respondeuBot,
+    ehReacaoCurta: ehReacaoCurtaFlag,
+    soReagir: false,
+    reagirCom: '',
+    motivoReacao: '',
+    temFoto,
+    temFotoCitada,
+    temVideoCitada,
+    temVideo,
+    temAudio,
+    temDocumento,
+    temFigurinha,
+    duracaoAudio,
+    temLink,
+    temLinkCitado,
+    ehRespostaMarcada,
+    idMensagemCitada,
+    participanteCitado,
+    tamanhoDesejado,
+    querContinuar,
+    querVoz,
+    querTexto,
+    usarAudio,
+    formatoIncerto,
+    perguntarSeContinuaEmAudio
+  }; // Retorna objeto completo para o orquestrador
+}
+
+module.exports = {
+  lerMensagem,
+  definirInicio,
+  chamouJarv,
+  palavraComecaComJarv,
+  ehReacaoCurta
+};
