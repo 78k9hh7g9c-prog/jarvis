@@ -1,0 +1,111 @@
+// core/texto.js
+// Texto compartilhado: normalizar, palavras-chave, opiniao e contradicao.
+// Uma versao so para memoria, travas e refinador nao divergirem.
+
+function tirarAcento(t) {
+  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+// Minusculas, sem acento, sem simbolo e sem espacos extras.
+function normalizar(texto) {
+  return tirarAcento(String(texto || '').toLowerCase())
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Minusculas e sem acento, preservando pontuacao (uso do refinador).
+function normalizarTexto(texto) {
+  return tirarAcento(String(texto || '')).toLowerCase().trim();
+}
+
+const PALAVRAS_COMUNS = new Set([
+  'a', 'o', 'as', 'os', 'um', 'uma', 'uns', 'umas',
+  'de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas',
+  'por', 'para', 'pra', 'com', 'sem', 'sob', 'sobre', 'entre',
+  'que', 'qual', 'quais', 'quem', 'onde', 'quando', 'como', 'porque',
+  'e', 'ou', 'mas', 'se', 'ja', 'isso', 'isto', 'aquilo', 'esse', 'essa',
+  'este', 'esta', 'ele', 'ela', 'eles', 'elas', 'seu', 'sua', 'meu', 'minha',
+  'ano', 'anos', 'dia', 'dias', 'mes', 'meses', 'tempo', 'idade', 'ciclo', 'vida',
+  'pode', 'podem', 'ter', 'tem', 'tinha', 'sao', 'era', 'foi', 'ser', 'estar',
+  'dependendo', 'especie', 'especies', 'tipo', 'tipos', 'parte', 'partes', 'forma',
+  'geral', 'maioria', 'media', 'fonte', 'fontes', 'contexto', 'local', 'locais',
+  'muito', 'mais', 'menos', 'tambem', 'assim', 'entao', 'aqui', 'ali', 'la'
+]);
+
+// Palavras relevantes do texto, sem repeticao e sem palavras comuns.
+function palavrasChave(texto) {
+  const tokens = normalizar(texto).split(' ').filter(Boolean);
+  return [...new Set(tokens.filter((p) => p.length >= 3 && !PALAVRAS_COMUNS.has(p)))];
+}
+
+// Quantas palavras relevantes coincidem entre dois textos.
+function contarPalavrasComuns(textoA, textoB) {
+  const b = new Set(palavrasChave(textoB));
+  return palavrasChave(textoA).filter((p) => b.has(p)).length;
+}
+
+const SINAIS_OPINIAO = [
+  'eu acho', 'na minha opiniao', 'eu sinto', 'pra mim',
+  'eu prefiro', 'eu odeio', 'eu amo', 'eu gosto'
+];
+
+function eOpiniao(texto) {
+  const t = normalizar(texto);
+  return SINAIS_OPINIAO.some((p) => t.includes(p));
+}
+
+// Opiniao sem justificativa nem fonte. Opiniao COM justificativa continua
+// sendo opiniao: so vira fato com embasamento de pesquisa e logica (fatos.js).
+function opiniaoSemBase(texto) {
+  const t = normalizar(texto);
+  return eOpiniao(texto) && !t.includes('porque') && !t.includes('fonte');
+}
+
+function temJustificativa(texto) {
+  const t = normalizar(texto);
+  return t.includes('porque') || t.includes('por exemplo') || t.includes('exemplo') ||
+    t.includes('fonte') || t.includes('livro') || /https?:\/\//i.test(String(texto || ''));
+}
+
+// Detecta possivel contradicao entre um fato salvo e um texto novo.
+// Heuristica por palavra: sinal para questionar, nao prova de verdade.
+function temContradicao(fatoAntigo, textoNovo) {
+  const a = normalizar(fatoAntigo);
+  const n = normalizar(textoNovo);
+  if (!a || !n || a === n) return false;
+  if (n.includes('na verdade') && (n.includes(' nao ') || n.startsWith('nao ') || n.includes('errado'))) return true;
+  const iguais = contarPalavrasComuns(a, n);
+  const aTemNao = (' ' + a + ' ').includes(' nao ');
+  const nTemNao = (' ' + n + ' ').includes(' nao ');
+  if (iguais >= 2 && aTemNao !== nTemNao) return true;
+  if (iguais >= 3 && (n.includes('errado') || n.includes('nao e'))) return true;
+  return false;
+}
+
+// Sinais de conteudo de estudo (tipo de conteudo, nao lista de area).
+// Conservador de proposito: conversa comum nao vira fato permanente.
+const SINAIS_ESTUDO = [
+  'teoria', 'conceito', 'definicao', 'filosofia', 'filosofo', 'autor',
+  'livro', 'capitulo', 'artigo', 'estudo', 'analise', 'argumento',
+  'premissa', 'conclusao', 'logica', 'etica', 'metafisica', 'epistemologia'
+];
+
+function temSinalEstudo(texto) {
+  const t = normalizar(texto);
+  return SINAIS_ESTUDO.some((p) => (' ' + t + ' ').includes(' ' + p));
+}
+
+module.exports = {
+  tirarAcento,
+  normalizar,
+  normalizarTexto,
+  palavrasChave,
+  contarPalavrasComuns,
+  SINAIS_OPINIAO,
+  eOpiniao,
+  opiniaoSemBase,
+  temJustificativa,
+  temContradicao,
+  temSinalEstudo
+};
