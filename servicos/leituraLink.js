@@ -11,7 +11,8 @@ const { validarUrlPublica, criarLookupFixo } = require('./urlSegura');
 
 const LIMITE_BYTES = 20 * 1024 * 1024; // Teto do download (PDF de TCC cabe; gigante nao trava)
 const LIMITE_TEXTO = 60000;
-const TIMEOUT_PADRAO_MS = 120000; // PDF grande: ate 2 min (pedido da Bun)
+const TIMEOUT_PADRAO_MS = 120000; // Download: ate 2 min (pedido da Bun)
+const TIMEOUT_CONEXAO_MS = 20000; // Conectar+esperar headers: servidor morto nao segura 2 min
 
 function htmlParaTexto(html) {
   return String(html || '')
@@ -228,42 +229,105 @@ function extrairTextoPdf(buffer) {
 
 // --- Download seguro com redirect revalidado ---
 
-function baixarUmaVez(urlObj, validacao, timeoutMs, limiteBytes, transporte) {
+// Pedido como navegador comum. A 2a tentativa e diferente de verdade:
+// outro UA, sem compressao e Range cobrindo o limite, pra repositorio
+// que segura o pedido "de robo" responder de outro jeito.
+function montarHeadersLeitura(tentativa, limiteBytes) {
+  if (tentativa >= 2) {
+    return {
+      'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0',
+      Accept: 'application/pdf,text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
+      'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.5',
+      'Accept-Encoding': 'identity',
+      Range: 'bytes=0-' + Math.max(0, (limiteBytes || LIMITE_BYTES) - 1),
+      'Cache-Control': 'no-cache',
+      Connection: 'close'
+    };
+  }
+  return {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+    Accept: 'text/html,application/xhtml+xml,application/pdf,text/plain;q=0.9,*/*;q=0.5',
+    'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.5',
+    'Accept-Encoding': 'gzip, deflate, br'
+  };
+}
+
+function baixarUmaVez(urlObj, validacao, timeoutMs, limiteBytes, transporte, contexto = {}) {
+  const tentativa = contexto.tentativa || 1;
+  const headers = montarHeadersLeitura(tentativa, limiteBytes);
+  const timeoutConexaoMs = Math.min(
+    contexto.timeoutConexaoMs || TIMEOUT_CONEXAO_MS, timeoutMs);
+  const logFase = typeof contexto.logFase === 'function' ? contexto.logFase : () => {};
   if (typeof transporte === 'function') {
-    return Promise.resolve(transporte(urlObj.toString(), validacao));
+    logFase('conectando');
+    return Promise.resolve(transporte(urlObj.toString(), validacao, {
+      tentativa, headers, timeoutMs, timeoutConexaoMs, logFase
+    }));
   }
   return new Promise((resolve) => {
     const cliente = urlObj.protocol === 'http:' ? http : https;
+    let resolvido = false;
+    let fase = 'conectando';
+    let timerConexao = null;
+    let timerDownload = null;
+    const concluir = (resultado) => {
+      if (resolvido) return;
+      resolvido = true;
+      clearTimeout(timerConexao);
+      clearTimeout(timerDownload);
+      resolve({ ...resultado, faseFinal: fase });
+    };
+    logFase(fase);
     const req = cliente.get(urlObj, {
       lookup: criarLookupFixo(validacao.enderecos),
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; JarvesLeituraBot/1.0)',
-        Accept: 'text/html,application/xhtml+xml,text/plain,application/pdf;q=0.9,*/*;q=0.5'
-      },
-      timeout: timeoutMs
+      headers
     }, (res) => {
+      fase = 'baixando';
+      clearTimeout(timerConexao);
+      logFase(fase, { status: res.statusCode || 0 });
+      // Download tem ate timeoutMs (2 min) a partir dos headers.
+      timerDownload = setTimeout(() => {
+        req.destroy();
+        concluir({ status: 0, headers: {}, corpo: Buffer.alloc(0), timeout: true });
+      }, timeoutMs);
+      const codificacao = String((res.headers || {})['content-encoding'] || '').toLowerCase();
+      let fluxo = res;
+      if (codificacao.includes('gzip')) fluxo = res.pipe(zlib.createGunzip());
+      else if (codificacao.includes('deflate')) fluxo = res.pipe(zlib.createInflate());
+      else if (codificacao.includes('br')) fluxo = res.pipe(zlib.createBrotliDecompress());
       const pedacos = [];
       let total = 0;
-      let estourou = false;
-      res.on('data', (chunk) => {
+      fluxo.on('data', (chunk) => {
         total += chunk.length;
         if (total > limiteBytes) {
-          estourou = true;
           req.destroy();
-          resolve({ status: res.statusCode || 0, headers: res.headers || {}, corpo: Buffer.alloc(0), grandeDemais: true });
+          concluir({ status: res.statusCode || 0, headers: res.headers || {}, corpo: Buffer.alloc(0), grandeDemais: true, bytes: total });
           return;
         }
         pedacos.push(chunk);
       });
-      res.on('end', () => {
-        if (!estourou) {
-          resolve({ status: res.statusCode || 0, headers: res.headers || {}, corpo: Buffer.concat(pedacos) });
-        }
-      });
-      res.on('error', () => resolve({ status: 0, headers: {}, corpo: Buffer.alloc(0), erroRede: true }));
+      fluxo.on('end', () => concluir({
+        status: res.statusCode || 0, headers: res.headers || {},
+        corpo: Buffer.concat(pedacos), bytes: total
+      }));
+      fluxo.on('error', () => concluir({ status: 0, headers: {}, corpo: Buffer.alloc(0), erroRede: true, bytes: total }));
+      res.on('error', () => concluir({ status: 0, headers: {}, corpo: Buffer.alloc(0), erroRede: true, bytes: total }));
     });
-    req.on('timeout', () => { req.destroy(); resolve({ status: 0, headers: {}, corpo: Buffer.alloc(0), timeout: true }); });
-    req.on('error', () => resolve({ status: 0, headers: {}, corpo: Buffer.alloc(0), erroRede: true }));
+    // Conectar + esperar headers tem teto curto: se o servidor nao
+    // responde nada, nao segura os 2 min do download.
+    timerConexao = setTimeout(() => {
+      req.destroy();
+      concluir({ status: 0, headers: {}, corpo: Buffer.alloc(0), timeout: true, bytes: 0 });
+    }, timeoutConexaoMs);
+    req.on('socket', (socket) => {
+      const conectado = () => {
+        if (fase === 'conectando') { fase = 'esperando'; logFase(fase); }
+      };
+      if (socket.connecting) {
+        socket.once(urlObj.protocol === 'https:' ? 'secureConnect' : 'connect', conectado);
+      } else conectado();
+    });
+    req.on('error', () => concluir({ status: 0, headers: {}, corpo: Buffer.alloc(0), erroRede: true, bytes: 0 }));
   });
 }
 
@@ -306,7 +370,7 @@ async function lerLinkUmaVez(link, opcoes = {}) {
   while (true) {
     const validacao = await validarUrlPublica(atual, { resolver: opcoes.resolver });
     if (!validacao.ok) return { ok: false, texto: '', tipo: '', urlFinal: atual, motivo: validacao.motivo };
-    const resposta = await baixarUmaVez(validacao.url, validacao, timeoutMs, limiteBytes, opcoes.transporte);
+    const resposta = await baixarUmaVez(validacao.url, validacao, timeoutMs, limiteBytes, opcoes.transporte, opcoes);
     const status = resposta.status || 0;
     const headers = resposta.headers || {};
     if (status >= 300 && status < 400 && headers.location) {
@@ -320,10 +384,10 @@ async function lerLinkUmaVez(link, opcoes = {}) {
       continue;
     }
     if (resposta.grandeDemais || (resposta.corpo && resposta.corpo.length > limiteBytes)) return { ok: false, texto: '', tipo: '', urlFinal: atual, motivo: 'arquivo_grande_demais' };
-    if (resposta.timeout) return { ok: false, texto: '', tipo: '', urlFinal: atual, motivo: 'timeout' };
-    if (resposta.erroRede || !status) return { ok: false, texto: '', tipo: '', urlFinal: atual, motivo: 'erro_rede' };
+    if (resposta.timeout) return { ok: false, texto: '', tipo: '', urlFinal: atual, motivo: 'timeout', faseFinal: resposta.faseFinal || '', bytes: resposta.bytes || 0 };
+    if (resposta.erroRede || !status) return { ok: false, texto: '', tipo: '', urlFinal: atual, motivo: 'erro_rede', faseFinal: resposta.faseFinal || '', bytes: resposta.bytes || 0 };
     if (status === 401 || status === 403) return { ok: false, texto: '', tipo: '', urlFinal: atual, motivo: 'conteudo_bloqueado' };
-    if (status < 200 || status >= 300) return { ok: false, texto: '', tipo: '', urlFinal: atual, motivo: 'http_' + status };
+    if ((status < 200 || status >= 300) && status !== 206) return { ok: false, texto: '', tipo: '', urlFinal: atual, motivo: 'http_' + status };
     const interpretado = interpretarConteudo(resposta.corpo, headers['content-type'], atual);
     return { ...interpretado, urlFinal: atual };
   }
@@ -333,16 +397,26 @@ async function lerLinkUmaVez(link, opcoes = {}) {
 // Log por tentativa: host, status, tamanho e tempo, sem URL/query.
 async function lerLink(link, opcoes = {}) {
   const tentativas = opcoes.tentativas === undefined ? 2 : Math.max(1, opcoes.tentativas);
+  let host = '';
+  try { host = new URL(String(link || '')).hostname; } catch {}
   let resultado = null;
   for (let tentativa = 1; tentativa <= tentativas; tentativa++) {
     const inicio = Date.now();
-    resultado = await lerLinkUmaVez(link, opcoes);
-    let host = '';
+    const logFase = (fase, extra = {}) => {
+      console.log('[LEITURA] tentativa=' + tentativa + ' fase=' + fase + ' host=' + host +
+        (extra.status ? ' status=' + extra.status : ''));
+    };
+    resultado = await lerLinkUmaVez(link, { ...opcoes, tentativa, logFase });
     try { host = new URL(resultado.urlFinal || link).hostname; } catch {}
-    console.log('[LEITURA] tentativa=' + tentativa + ' host=' + host +
+    console.log('[LEITURA] tentativa=' + tentativa + ' fase=fim host=' + host +
       ' ok=' + Boolean(resultado.ok) + ' motivo=' + (resultado.motivo || '') +
-      ' tipo=' + (resultado.tipo || '') + ' ms=' + (Date.now() - inicio));
-    if (resultado.motivo !== 'timeout') break;
+      ' tipo=' + (resultado.tipo || '') +
+      (resultado.faseFinal ? ' parou=' + resultado.faseFinal : '') +
+      (resultado.bytes ? ' bytes=' + resultado.bytes : '') +
+      ' ms=' + (Date.now() - inicio));
+    // 2a tentativa diferente so pra servidor que nao respondeu;
+    // erro de conteudo (403, escaneado, grande) nao repete.
+    if (resultado.motivo !== 'timeout' && resultado.motivo !== 'erro_rede') break;
   }
   return resultado;
 }
@@ -355,7 +429,7 @@ function mensagemFalhaLeitura(motivo) {
     conteudo_bloqueado: 'Esse link esta bloqueado pra mim (login, paywall ou protecao do site), entao nao consigo ler sem inventar. Cola o texto aqui que eu resumo. 🙄',
     conteudo_insuficiente: 'Esse link quase nao tem texto legivel, entao nao consigo resumir sem inventar. Cola o trecho aqui. 🙄',
     tipo_nao_textual: 'Esse link nao e texto (parece imagem, video ou arquivo), entao nao tem o que resumir dele. 🙄',
-    timeout: 'Esse link demorou demais pra abrir. Tenta de novo daqui a pouco. 🙄',
+    timeout: 'Esse link demorou demais pra abrir e o servidor nao respondeu. Se for PDF, manda o arquivo aqui como documento que eu resumo. 🙄',
     redirects_demais: 'Esse link fica redirecionando sem parar e eu nao cheguei no conteudo. Manda o link direto. 🙄'
   };
   return mensagens[motivo] ||
@@ -366,6 +440,8 @@ module.exports = {
   LIMITE_BYTES,
   LIMITE_TEXTO,
   TIMEOUT_PADRAO_MS,
+  TIMEOUT_CONEXAO_MS,
+  montarHeadersLeitura,
   htmlParaTexto,
   extrairTextoPdf,
   interpretarConteudo,
