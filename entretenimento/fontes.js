@@ -1,9 +1,11 @@
 // entretenimento/fontes.js
-// Fontes de obra sem inventar: series no TVMaze (gratis, sem chave),
-// anime/manga na AniList (gratis, sem chave, dados publicos) e filmes no
-// TMDB somente se TMDB_API_KEY existir no env da hospedagem. Sem fonte
-// ou sem resultado, devolve null e quem chama cai na busca factual
-// (Wikipedia na cadeia) — nunca completa elenco/trama da cabeca.
+// Fontes de obra sem inventar, em cascata: primeiro a fonte principal do
+// tipo pedido, depois as outras sucessivamente ate achar titulo compativel
+// (pediu "filme" mas era serie: TMDB -> TVMaze -> AniList -> busca factual
+// de quem chama). Series no TVMaze (gratis, sem chave), anime/manga na
+// AniList (gratis, sem chave) e filmes no TMDB somente se TMDB_API_KEY
+// existir no env. Sem resultado compativel, devolve null — nunca completa
+// elenco/trama da cabeca.
 
 const TIMEOUT_MS = 15000;
 
@@ -21,14 +23,35 @@ async function fetchJson(fetchImpl, url, opcoes = {}) {
   return resp.json();
 }
 
-function blocoObra({ fonte, titulo, anos, generos, sinopse, elenco, link }) {
+function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], anos, generos, sinopse, elenco, link }) {
   const linhas = [`Fonte: ${fonte}`, `Titulo: ${titulo}`];
+  if (tipoEncontrado) linhas.push(`Tipo: ${tipoEncontrado}`);
   if (anos) linhas.push(`Anos: ${anos}`);
   if (generos && generos.length) linhas.push(`Generos: ${generos.join(', ')}`);
   if (elenco && elenco.length) linhas.push(`Elenco: ${elenco.join(', ')}`);
   if (sinopse) linhas.push(`Sinopse da fonte: ${sinopse}`);
   if (link) linhas.push(`Link: ${link}`);
-  return { blocoRefinado: linhas.join('\n'), semBase: false, contradicoes: [], linksPermitidos: link ? [link] : [], fonte, titulo };
+  return {
+    blocoRefinado: linhas.join('\n'), semBase: false, contradicoes: [],
+    linksPermitidos: link ? [link] : [], fonte, titulo, tipoEncontrado,
+    titulosAlternativos: titulosAlternativos.filter(Boolean)
+  };
+}
+
+function normalizarTitulo(texto) {
+  return String(texto || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// Resultado so vale se o titulo da fonte combina com o pedido; obra
+// diferente com nome parecido nao encerra a cascata nem vira sinopse.
+function tituloCompativel(pedido, resultado) {
+  const alvo = normalizarTitulo(pedido);
+  if (!alvo || !resultado) return false;
+  const candidatos = [resultado.titulo, ...(resultado.titulosAlternativos || [])]
+    .map(normalizarTitulo).filter(Boolean);
+  return candidatos.some((c) => c === alvo || c.startsWith(alvo + ' ') || alvo.startsWith(c + ' '));
 }
 
 // Serie: TVMaze singlesearch + elenco embutido.
@@ -48,7 +71,7 @@ async function buscarSerieTVMaze(titulo, fetchImpl = fetch) {
   const anos = [String(dados.premiered || '').slice(0, 4), String(dados.ended || '').slice(0, 4)]
     .filter(Boolean).join('-');
   return blocoObra({
-    fonte: 'TVMaze', titulo: dados.name, anos,
+    fonte: 'TVMaze', titulo: dados.name, tipoEncontrado: 'serie', anos,
     generos: dados.genres || [], sinopse: limparHtml(dados.summary),
     elenco, link: dados.url || ''
   });
@@ -77,7 +100,8 @@ async function buscarAniList(titulo, tipo, fetchImpl = fetch) {
   const elenco = (((media.characters || {}).nodes) || [])
     .map((n) => n && n.name && n.name.full).filter(Boolean);
   return blocoObra({
-    fonte: 'AniList', titulo: nome, anos, generos: media.genres || [],
+    fonte: 'AniList', titulo: nome, tipoEncontrado: tipo === 'manga' ? 'manga' : 'anime',
+    titulosAlternativos: media.title ? [media.title.romaji, media.title.english, media.title.native] : [], anos, generos: media.genres || [],
     sinopse: limparHtml(media.description), elenco, link: media.siteUrl || ''
   });
 }
@@ -99,7 +123,8 @@ async function buscarFilmeTMDB(titulo, fetchImpl = fetch, chave = process.env.TM
     .map((c) => c.character ? `${c.name} como ${c.character}` : c.name)
     .filter(Boolean);
   return blocoObra({
-    fonte: 'TMDB', titulo: base.title || filme.title,
+    fonte: 'TMDB', titulo: base.title || filme.title, tipoEncontrado: 'filme',
+    titulosAlternativos: [filme.title, filme.original_title, base.original_title],
     anos: String(base.release_date || filme.release_date || '').slice(0, 4),
     generos: (base.genres || []).map((g) => g.name).filter(Boolean),
     sinopse: base.overview || filme.overview || '', elenco,
@@ -107,18 +132,59 @@ async function buscarFilmeTMDB(titulo, fetchImpl = fetch, chave = process.env.TM
   });
 }
 
-// Roteia pela fonte certa; qualquer falha vira null pro fallback factual.
+// Cascata: principal do tipo pedido primeiro, depois as outras fontes
+// sucessivamente ate o primeiro titulo compativel. Erro/nao-achou numa
+// fonte nao desiste: pula pra proxima. Log so com fonte/tipo/resultado,
+// sem titulo, chave nem numero.
+function ordemCascata(tipo) {
+  const tmdb = { fonte: 'TMDB', tipo: 'filme' };
+  const tvmaze = { fonte: 'TVMaze', tipo: 'serie' };
+  const anime = { fonte: 'AniList', tipo: 'anime' };
+  const manga = { fonte: 'AniList', tipo: 'manga' };
+  if (tipo === 'filme') return [tmdb, tvmaze, anime, manga];
+  if (tipo === 'anime') return [anime, tvmaze, tmdb, manga];
+  if (tipo === 'manga') return [manga, anime, tvmaze, tmdb];
+  if (tipo === 'serie') return [tvmaze, tmdb, anime, manga];
+  return [];
+}
+
 async function buscarObra({ titulo, tipo = 'serie' } = {}, opcoes = {}) {
   const nome = String(titulo || '').trim();
   if (!nome) return null;
   const fetchImpl = opcoes.fetchImpl || fetch;
-  try {
-    if (tipo === 'anime' || tipo === 'manga') return await buscarAniList(nome, tipo, fetchImpl);
-    if (tipo === 'filme') return await buscarFilmeTMDB(nome, fetchImpl, opcoes.tmdbKey);
-    return await buscarSerieTVMaze(nome, fetchImpl);
-  } catch {
-    return null;
+  const log = typeof opcoes.log === 'function' ? opcoes.log : (linha) => console.log(linha);
+  const chaveTmdb = opcoes.tmdbKey !== undefined ? opcoes.tmdbKey : process.env.TMDB_API_KEY;
+  for (const passo of ordemCascata(tipo)) {
+    if (passo.fonte === 'TMDB' && !chaveTmdb) {
+      log(`[entretenimento] fonte=TMDB tipoPedido=${tipo} resultado=sem-chave`);
+      continue;
+    }
+    let resultado = null;
+    try {
+      if (passo.fonte === 'TMDB') resultado = await buscarFilmeTMDB(nome, fetchImpl, chaveTmdb);
+      else if (passo.fonte === 'TVMaze') resultado = await buscarSerieTVMaze(nome, fetchImpl);
+      else resultado = await buscarAniList(nome, passo.tipo, fetchImpl);
+    } catch {
+      log(`[entretenimento] fonte=${passo.fonte} tipo=${passo.tipo} tipoPedido=${tipo} resultado=erro`);
+      continue;
+    }
+    if (!resultado || !tituloCompativel(nome, resultado)) {
+      log(`[entretenimento] fonte=${passo.fonte} tipo=${passo.tipo} tipoPedido=${tipo} resultado=nao-achou`);
+      continue;
+    }
+    const tipoEncontrado = resultado.tipoEncontrado || passo.tipo;
+    log(`[entretenimento] fonte=${passo.fonte} tipo=${tipoEncontrado} tipoPedido=${tipo} resultado=achou`);
+    return {
+      ...resultado,
+      tipoPedido: tipo,
+      tipoEncontrado,
+      corrigiuTipo: tipoEncontrado !== tipo
+    };
   }
+  return null;
 }
 
-module.exports = { buscarObra, buscarSerieTVMaze, buscarAniList, buscarFilmeTMDB, limparHtml };
+module.exports = {
+  buscarObra, buscarSerieTVMaze, buscarAniList, buscarFilmeTMDB,
+  limparHtml, ordemCascata, tituloCompativel
+};

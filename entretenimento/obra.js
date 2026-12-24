@@ -72,6 +72,7 @@ function montarConsultaObra({ texto = '', descricaoFoto = '', textoCitado = '', 
   const tipo = /\bfilme\b/.test(limparPedido(texto)) ? 'filme'
     : /\blivro\b/.test(limparPedido(texto)) ? 'livro'
     : /\banime\b/.test(limparPedido(texto)) ? 'anime'
+    : /\bmanga\b/.test(limparPedido(texto)) ? 'manga'
     : 'serie';
   if (titulo) {
     return { titulo, tipo, consulta: `${titulo} ${tipo} sinopse elenco anos temporadas` };
@@ -90,15 +91,21 @@ function temBaseObra(baseFactual) {
 
 function respostaSemBaseObra(titulo) {
   return titulo
-    ? `Não consegui confirmar a sinopse de ${titulo} na busca agora, então não vou inventar elenco, trama nem datas. Manda o nome certinho ou tenta de novo daqui a pouco. 🙄`
-    : 'Não consegui confirmar qual é a obra nem achar base pra sinopse, então não vou inventar. Manda o nome certinho ou uma foto legível do pôster. 🙄';
+    ? `🎬 Não consegui confirmar a sinopse de ${titulo} nas fontes agora, então não vou inventar elenco, trama nem datas. Manda o nome certinho ou tenta de novo daqui a pouco. 🍿`
+    : '🎬 Não consegui confirmar qual é a obra nem achar base pra sinopse, então não vou inventar. Manda o nome certinho ou uma foto legível do pôster. 🍿';
 }
 
-function montarPromptObra({ texto = '', titulo = '', descricaoFoto = '', contextoFotoFala = '', baseFactual = null, continuacao = false } = {}) {
+const ROTULO_TIPO = { filme: 'filme', serie: 'série', anime: 'anime', manga: 'mangá', livro: 'livro' };
+
+function montarPromptObra({ texto = '', titulo = '', descricaoFoto = '', contextoFotoFala = '', baseFactual = null, continuacao = false, tipoPedido = '', tipoEncontrado = '' } = {}) {
+  const corrigiu = tipoPedido && tipoEncontrado && tipoPedido !== tipoEncontrado;
   return [
     continuacao
       ? 'A pessoa pediu pra falar mais da obra da conversa. Continue SOMENTE com o material de busca abaixo.'
       : 'A pessoa pediu a sinopse de uma obra. Responda SOMENTE com o material de busca abaixo.',
+    corrigiu
+      ? `A pessoa chamou de ${ROTULO_TIPO[tipoPedido] || tipoPedido}, mas a fonte confirma que e ${ROTULO_TIPO[tipoEncontrado] || tipoEncontrado}: abra corrigindo o tipo com naturalidade (ex.: "Achei como ${ROTULO_TIPO[tipoEncontrado] || tipoEncontrado}, nao ${ROTULO_TIPO[tipoPedido] || tipoPedido}:") e siga com a sinopse da fonte.`
+      : '',
     'Use o titulo exato da obra como aparece no material/foto; palavra traduzida no pedido (ex.: "feliz" para Happy!) nao e outro titulo.',
     'Nao invente elenco, personagens, trama, anos, temporadas nem onde assistir: o que nao estiver no material, diga que nao confirmou.',
     titulo ? `\nObra identificada: ${titulo}` : '',

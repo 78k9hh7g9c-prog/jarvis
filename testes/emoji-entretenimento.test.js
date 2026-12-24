@@ -73,7 +73,7 @@ test('fontes: TVMaze, AniList e TMDB so com chave no env', async () => {
     }
     if (String(url).includes('graphql.anilist.co')) {
       const corpo = JSON.parse(opcoes.body);
-      assert.strictEqual(corpo.variables.type, 'ANIME');
+      assert.ok(['ANIME', 'MANGA'].includes(corpo.variables.type), corpo.variables.type);
       return { ok: true, json: async () => ({ data: { Media: {
         title: { english: 'Cowboy Bebop', romaji: 'Cowboy Bebop' },
         startDate: { year: 1998 }, endDate: { year: 1999 },
@@ -103,10 +103,15 @@ test('fontes: TVMaze, AniList e TMDB so com chave no env', async () => {
   assert.match(anime.blocoRefinado, /AniList/);
   assert.match(anime.blocoRefinado, /Spike Spiegel/);
 
-  // Filme sem chave: null, fallback factual de quem chama. Nem chama TMDB.
+  // Filme sem chave: pula o TMDB e tenta as outras fontes em cascata;
+  // titulos incompativeis nao encerram, devolve null pro fallback factual.
   const antes = chamadas.length;
-  assert.strictEqual(await ent.buscarObra({ titulo: 'Filme X', tipo: 'filme' }, { fetchImpl: fetchMock, tmdbKey: '' }), null);
-  assert.strictEqual(chamadas.length, antes);
+  assert.strictEqual(await ent.buscarObra(
+    { titulo: 'Filme X', tipo: 'filme' },
+    { fetchImpl: fetchMock, tmdbKey: '', log: () => {} }
+  ), null);
+  assert.ok(chamadas.length > antes, chamadas.join('|'));
+  assert.ok(!chamadas.slice(antes).some((u) => u.includes('api.themoviedb.org')), chamadas.join('|'));
   const filme = await ent.buscarObra({ titulo: 'Filme X', tipo: 'filme' }, { fetchImpl: fetchMock, tmdbKey: 'chave-teste' });
   assert.match(filme.blocoRefinado, /Atriz Y como Heroina/);
 });
@@ -235,7 +240,7 @@ test('ponta a ponta: foto citada + fala curta ambigua, fala citada, fala mais', 
       }
     }, 'o2');
     assert.ok(e2.some((t) => t.includes('Christopher Meloni')), e2.join('|'));
-    assert.ok(prompts.some((p) => /falar mais da obra/.test(p) && p.includes('HAPPY!')), prompts.join('\n---\n'));
+    assert.ok(prompts.some((p) => /falar mais da obra/.test(p) && /happy!/i.test(p)), prompts.join('\n---\n'));
   } finally {
     global.fetch = fetchOriginal;
   }

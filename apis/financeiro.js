@@ -110,7 +110,9 @@ const SINAIS_PRECO = [
 const SINAIS_VARIACAO = [
   'subiu', 'caiu', 'despencou', 'disparou', 'valorizou', 'desvalorizou',
   'variacao', 'variou', 'alta', 'queda', 'cresceu', 'recuperou', 'derreteu',
-  'rendeu', 'rendimento', 'acumulado', 'acumulada', 'caro', 'barato', 'carissimo'
+  'rendeu', 'rendimento', 'acumulado', 'acumulada', 'caro', 'barato', 'carissimo',
+  'valorizacao', 'desvalorizacao', 'perdeu valor', 'ganhou valor', 'frente ao',
+  'frente a', 'em relacao ao', 'em relacao a', 'cambio', 'moeda'
 ];
 const SINAIS_PERIODO = [
   'hoje', 'ontem', 'semana', 'mes', 'ano', '24h', '24 horas', 'ultimos dias',
@@ -237,6 +239,10 @@ function candidatosNoTexto(texto) {
     if (cercado.includes(' ' + nome + ' ')) {
       adicionar({ tipo: 'cambio', par: cambio.par, moeda: cambio.moeda, nome: cambio.nome });
     }
+  }
+  // "real frente ao dolar", "real e dolar": par de cambio, nao adjetivo.
+  if (/\breal\b/.test(t) && /\b(dolar|euro|libra|moeda|cambio)\b/.test(t)) {
+    adicionar({ tipo: 'cambio', par: 'USD-BRL', moeda: 'USD', nome: 'dólar' });
   }
   if (/\bptax\b/.test(t)) {
     adicionar({ tipo: 'cambio', par: 'USD-BRL', moeda: 'USD', nome: 'dólar PTAX', ptax: true });
@@ -894,9 +900,11 @@ function criarFinanceiro(opcoes = {}) {
     const linhas = consulta.resultados.map((r) => linhaResultado(r, consulta.agora));
     for (const f of consulta.falhas) linhas.push(linhaFalha(f));
     if (!linhas.length) {
-      return 'Não consegui consultar a fonte financeira agora, então não vou chutar número.' + DEBOCHE;
+      return '💰 Não consegui consultar a fonte financeira agora, então não vou chutar número. 📈';
     }
-    return linhas.join('\n');
+    // Emoji financeiro nas pontas, tambem na resposta deterministica
+    // que nao passa pelo pos-ajuste de linguagem.
+    return '💰 ' + linhas.join('\n') + ' 📈';
   }
 
   // Evidencia estruturada para o LLM raciocinar (analise/noticia/comparacao).

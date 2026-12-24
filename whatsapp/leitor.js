@@ -330,6 +330,10 @@ function lerMensagem(sock, msg, opcoes = {}) {
     !(participanteCitado && numeroCitado === numeroRemetente)
   ); // Logica original de resposta marcada no privado
   const respondeuBot = respondeuBotGrupo || respondeuBotPV; // Marca resposta direcionada ao bot
+  const pessoaCitada = pessoasUtil.acharPorNumero(pessoas, numeroCitado);
+  const nomeAutorCitado = !ehRespostaMarcada ? ''
+    : respondeuBot ? 'Jarves'
+    : ((pessoaCitada && pessoaCitada.nome) || 'participante'); // Autor da citada, sem JID cru
 
   const temFoto = !!m.imageMessage; // Indica foto
   const temVideo = !!m.videoMessage; // Indica video
@@ -423,7 +427,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       nivelChamada, motivoChamada, encaminhada,
       soReagir: true, reagirCom: '🙂', motivoReacao: 'citado-terceira-pessoa',
       temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temDocumentoCitado, temFigurinha,
-      duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
+      duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado, nomeAutorCitado,
       tamanhoDesejado: 'curto', querContinuar: false, mandaNoPV: false, querVoz: false, querTexto: false, usarAudio: false,
       formatoIncerto: false, perguntarSeContinuaEmAudio: false
     }; // Retorna instrucao de apenas reagir 🙂 ao ser citado
@@ -440,7 +444,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       nivelChamada, motivoChamada, encaminhada,
       soReagir: true, reagirCom: '🫶', motivoReacao: 'figurinha',
       temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temDocumentoCitado, temFigurinha,
-      duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
+      duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado, nomeAutorCitado,
       tamanhoDesejado: 'curto', querContinuar: false, mandaNoPV: false, querVoz: false, querTexto: false, usarAudio: false,
       formatoIncerto: false, perguntarSeContinuaEmAudio: false
     }; // Retorna instrucao de apenas reagir com coracao
@@ -462,7 +466,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       nivelChamada, motivoChamada, encaminhada,
       soReagir: true, reagirCom: '🫶', motivoReacao: 'reacao',
       temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temDocumentoCitado, temFigurinha,
-      duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
+      duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado, nomeAutorCitado,
       tamanhoDesejado: 'curto', querContinuar: false, mandaNoPV: false, querVoz: false, querTexto: false, usarAudio: false,
       formatoIncerto: false, perguntarSeContinuaEmAudio: false
     }; // Retorna instrucao de apenas reagir com coracao para reacao curta direcionada
@@ -561,6 +565,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
     ehRespostaMarcada,
     idMensagemCitada,
     participanteCitado,
+    nomeAutorCitado,
     tamanhoDesejado,
     querContinuar,
     mandaNoPV,

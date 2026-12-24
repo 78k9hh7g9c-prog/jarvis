@@ -47,7 +47,7 @@ const CATEGORIAS = [
   { nome: 'entretenimento', abertura: '🎬', fechamento: '🍿', re: /sinopse|serie|filme|cinema|temporada|episodio|elenco|ator|atriz|netflix|streaming|anime|manga|quadrinhos|livro|romance|novela/ },
   { nome: 'musica', abertura: '🎶', fechamento: '🎧', re: /musica|cancao|album|banda|cantor|cantora|letra da|melodia|ritmo|show/ },
   { nome: 'ciencia', abertura: '🔭', fechamento: '🧪', re: /ciencia|cientifico|fisica|quimica|biologia|astronomia|planeta|universo|experimento|pesquisa cientifica|evolucao/ },
-  { nome: 'financeiro', abertura: '💰', fechamento: '📈', re: /dinheiro|preco|cotacao|acao|acoes|bolsa|investimento|juros|inflacao|banco central|credito|ativo|cripto|bitcoin|selic|ipca/ },
+  { nome: 'financeiro', abertura: '💰', fechamento: '📈', re: /dinheiro|preco|cotacao|acao|acoes|bolsa|investimento|juros|inflacao|banco central|credito|ativo|cripto|bitcoin|selic|ipca|dolar|euro|cambio|moeda|real frente|ptax/ },
   { nome: 'humor', abertura: '😆', fechamento: '🤣', re: /piada|engracado|humor|zoeira|meme|kkkk|haha/ },
   { nome: 'aviso', abertura: '⚠️', fechamento: '🚨', re: /aviso|alerta|risco|perigo|cuidado|urgente|atencao/ },
   { nome: 'tecnologia', abertura: '💻', fechamento: '⚙️', re: /programacao|codigo|software|computador|internet|aplicativo|bug|erro de sistema|inteligencia artificial|\bia\b/ },
