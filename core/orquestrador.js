@@ -366,22 +366,17 @@ function ehPedidoResumoEstudo(dados) {
   return false;
 }
 
-// Busca opcoes de midia por nome usando as funcoes disponiveis no modulo de busca
+// Busca midia por nome: devolve o resultado completo (certeza/opcoes/erro).
+// Musica: a busca so descobre o videoId; o MP3 quem gera e a API MP3 do env.
 async function buscarOpcoesMidiaPorNome(nome, tipo) {
-  if (!busca || !nome) return []; // Sem modulo ou nome retorna vazio
-  if (typeof busca.buscarPorNome === 'function') {
-    const r = await busca.buscarPorNome(nome); // Usa funcao direta se existir no projeto
-    return Array.isArray(r && r.opcoes) ? r.opcoes : []; // Normaliza lista de opcoes
-  }
+  if (!busca || !nome) return { opcoes: [] };
   if (tipo === 'musica' && typeof busca.buscarMusica === 'function') {
-    const r = await busca.buscarMusica(nome); // Busca opcoes de musica no YouTube
-    return Array.isArray(r && r.opcoes) ? r.opcoes : []; // Normaliza lista de opcoes
+    return await busca.buscarMusica(nome);
   }
   if (typeof busca.buscarVideo === 'function') {
-    const r = await busca.buscarVideo(nome); // Busca opcoes de video no YouTube
-    return Array.isArray(r && r.opcoes) ? r.opcoes : []; // Normaliza lista de opcoes
+    return await busca.buscarVideo(nome);
   }
-  return []; // Nenhum buscador compativel encontrado
+  return { opcoes: [] };
 }
 
 // Normaliza os itens crus retornados por apis/busca.js em { titulo, trecho, link }
@@ -1090,42 +1085,47 @@ async function orquestrar(sock, dados, msgOriginal) {
       }
     }
 
-    // Escolha numerica de download (1, 2 ou 3) quando houver lista de opcoes pendente
-    if (pendDl && Array.isArray(pendDl.opcoes) && eSoNumero(dados.texto)) {
-      const idx = Number(String(dados.texto).trim()) - 1; // Converte numero para indice base zero
-      const escolhida = pendDl.opcoes[idx]; // Recupera opcao escolhida
-      apagarPendente(pendentesDownload, chave); // Consome pendente atual
-      if (!escolhida) {
-        await responder(sock, dados, 'Nao achei essa opcao. Manda de novo o nome que eu busco.', msgOriginal); // Avisa indice fora da faixa
-        await concluirAmpulheta(); // Finaliza ampulheta
+    // Escolha de download pendente: 1/2/3, primeira/segunda ou nenhuma.
+    // Pendente e por chat+remetente: outra pessoa nao rouba a escolha.
+    if (pendDl && Array.isArray(pendDl.opcoes) && pendDl.opcoes.length) {
+      const textoCurto = String(dados.texto || '').trim().split(/\s+/).filter(Boolean).length <= 4;
+      const interpretada = textoCurto && busca && typeof busca.escolherOpcao === 'function'
+        ? busca.escolherOpcao(pendDl.opcoes, dados.texto, true)
+        : null;
+      if (interpretada && interpretada.precisaNovaBusca) {
+        apagarPendente(pendentesDownload, chave);
+        await responder(sock, dados, 'Beleza. Manda o nome certinho, com o artista se souber. 🙄', msgOriginal);
+        await concluirAmpulheta();
         return;
       }
-      try {
-        const tipo = pendDl.tipo || 'video'; // Tipo escolhido originalmente
-        const textoParaBaixar = 'baixa ' + tipo + ' ' + escolhida.link; // Monta comando de download com link verificado
-        const resDl = downloads ? await downloads.processarDownload(textoParaBaixar, '') : null; // Executa download
-        if (resDl && resDl.caminho) {
-          await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal); // Envia cada arquivo no tipo certo (album inteiro)
-          await concluirAmpulheta(); // Finaliza ampulheta
+      const escolhida = interpretada && interpretada.escolha;
+      if (escolhida || eSoNumero(dados.texto)) {
+        apagarPendente(pendentesDownload, chave);
+        if (!escolhida) {
+          await responder(sock, dados, 'Nao achei essa opcao. Manda de novo o nome que eu busco. 🙄', msgOriginal);
+          await concluirAmpulheta();
           return;
         }
-        await responder(sock, dados, (resDl && resDl.erro) || 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal); // Informa falha no download
-        await concluirAmpulheta(); // Finaliza ampulheta
-        return;
-      } catch (e) {
-        if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-download-escolha', e, { chatId: dados.chatId }); // Registra erro no log
-        await responder(sock, dados, 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal); // Responde erro amigavel
-        await concluirAmpulheta(); // Finaliza ampulheta
-        return;
+        try {
+          const tipo = pendDl.tipo || 'musica';
+          // Mesmo canal de sempre: musica vai pra API MP3 do env.
+          const textoParaBaixar = 'baixa ' + tipo + ' ' + escolhida.link;
+          const resDl = downloads ? await downloads.processarDownload(textoParaBaixar, '') : null;
+          if (resDl && resDl.caminho) {
+            await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal);
+            await concluirAmpulheta();
+            return;
+          }
+          await responder(sock, dados, (resDl && resDl.erro) || 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal);
+          await concluirAmpulheta();
+          return;
+        } catch (e) {
+          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-download-escolha', e, { chatId: dados.chatId });
+          await responder(sock, dados, 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal);
+          await concluirAmpulheta();
+          return;
+        }
       }
-    }
-
-    // Se indicou nenhuma ou outra opcao no pendente de lista, limpa pendente e pede nova busca
-    if (pendDl && Array.isArray(pendDl.opcoes) && /nenhuma|outra|nenhum/i.test(String(dados.texto || ''))) {
-      apagarPendente(pendentesDownload, chave); // Limpa pendente anterior
-      await responder(sock, dados, 'Beleza. Manda o nome certinho de novo que eu busco.', msgOriginal); // Pede novo termo
-      await concluirAmpulheta(); // Finaliza ampulheta
-      return;
     }
 
     // Continua resposta longa anterior quando solicitado
@@ -1346,34 +1346,65 @@ async function orquestrar(sock, dados, msgOriginal) {
         } else {
           const nome = busca && typeof busca.limparNome === 'function'
             ? busca.limparNome(dados.texto)
-            : String(dados.texto || '').trim(); // Limpa nome para busca
-          const tipo = busca && typeof busca.decidirTipoPorTexto === 'function'
-            ? busca.decidirTipoPorTexto(dados.texto, '')
-            : 'video'; // Define tipo de midia
+            : String(dados.texto || '').trim();
+          const tipo = downloads.ehPedidoMusicaPorNome && downloads.ehPedidoMusicaPorNome(dados.texto)
+            ? 'musica'
+            : (busca && typeof busca.decidirTipoPorTexto === 'function'
+              ? busca.decidirTipoPorTexto(dados.texto, '')
+              : 'video');
 
           if (tipo === 'ambiguo') {
-            await responder(sock, dados, 'Quer como musica ou como video? Responde musica ou video que eu baixo.', msgOriginal); // Pede esclarecimento de formato
-            await concluirAmpulheta(); // Finaliza ampulheta
+            await responder(sock, dados, 'Quer como musica ou como video? Responde musica ou video que eu baixo.', msgOriginal);
+            await concluirAmpulheta();
             return;
           }
           if (!nome) {
-            await responder(sock, dados, 'Manda o nome da musica ou do video que eu busco.', msgOriginal); // Solicita nome ausente
-            await concluirAmpulheta(); // Finaliza ampulheta
+            await responder(sock, dados, tipo === 'musica'
+              ? 'Manda o nome da música que eu busco. 🙄'
+              : 'Manda o nome da musica ou do video que eu busco.', msgOriginal);
+            await concluirAmpulheta();
             return;
           }
 
-          const opcoesEncontradas = await buscarOpcoesMidiaPorNome(nome, tipo); // Busca ate 3 opcoes
+          const resultadoBusca = await buscarOpcoesMidiaPorNome(nome, tipo);
+          if (resultadoBusca.erroBusca) {
+            await responder(sock, dados, resultadoBusca.erro || 'A busca de musica falhou agora. Tenta de novo daqui a pouco. 🙄', msgOriginal);
+            await concluirAmpulheta();
+            return;
+          }
+
+          // Certeza: baixa direto pelo mesmo canal MP3 de sempre.
+          if (resultadoBusca.certeza && resultadoBusca.escolhida) {
+            const escolhida = resultadoBusca.escolhida;
+            await responder(sock, dados, 'Achei: ' + escolhida.titulo + ' 🙄', msgOriginal);
+            const resDl = await downloads.processarDownload('baixa ' + tipo + ' ' + escolhida.link, '');
+            if (resDl && resDl.caminho) {
+              await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal);
+            } else {
+              await responder(sock, dados, (resDl && resDl.erro) || 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal);
+            }
+            await concluirAmpulheta();
+            return;
+          }
+
+          const opcoesEncontradas = Array.isArray(resultadoBusca.opcoes) ? resultadoBusca.opcoes : [];
           if (!opcoesEncontradas.length) {
-            await responder(sock, dados, 'Nao achei por esse nome. Manda o nome certinho ou manda o link.', msgOriginal); // Informa ausencia de resultados
-            await concluirAmpulheta(); // Finaliza ampulheta
+            await responder(sock, dados, tipo === 'musica'
+              ? 'Não achei por esse nome. Manda o nome certinho, com o artista se souber. 🙄'
+              : 'Nao achei por esse nome. Manda o nome certinho ou manda o link.', msgOriginal);
+            await concluirAmpulheta();
             return;
           }
 
-          const tresOpcoes = opcoesEncontradas.slice(0, 3); // Garante teto de 3 opcoes
-          definirPendente(pendentesDownload, chave, { opcoes: tresOpcoes, tipo, criadoEm: Date.now() }); // Salva pendente para escolha
-          const lista = tresOpcoes.map((o, i) => (i + 1) + '. ' + o.titulo).join('\n'); // Formata lista numerada
-          await responder(sock, dados, 'Achei essas. Qual tu quer?\n' + lista + '\nMarca essa mensagem e manda so o numero.', msgOriginal); // Envia opcoes
-          await concluirAmpulheta(); // Finaliza ampulheta
+          // Sem certeza: mostra ate 3 opcoes e espera o numero.
+          const tresOpcoes = opcoesEncontradas.slice(0, 3);
+          definirPendente(pendentesDownload, chave, { opcoes: tresOpcoes, tipo, criadoEm: Date.now() });
+          const lista = tresOpcoes.map((o, i) => {
+            const extras = [o.canal, o.duracaoTexto].filter(Boolean).join(' · ');
+            return (i + 1) + '. ' + o.titulo + (extras ? ' — ' + extras : '');
+          }).join('\n');
+          await responder(sock, dados, 'Achei essas. Qual tu quer? 🙄\n' + lista + '\nResponde só o número.', msgOriginal);
+          await concluirAmpulheta();
           return;
         }
       }

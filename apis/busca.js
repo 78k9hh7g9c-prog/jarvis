@@ -1,7 +1,7 @@
 // apis/busca.js
 // Modulo de busca de midia para download e busca factual em cadeia de fontes.
 
-const { execFile } = require('child_process'); // Executa binarios externos como yt-dlp sem abrir shell
+const midia = require('./midia'); // Busca no YouTube (so descobre o videoId; MP3 e da API MP3)
 const http = require('http'); // Cliente HTTP nativo do Node.js
 const https = require('https'); // Cliente HTTPS nativo do Node.js
 const { LIMITE_TRECHO, cortarTrecho, buscarNoTavily } = require('./fontes/tavily'); // Fonte primaria Tavily
@@ -60,8 +60,9 @@ function limparNome(texto) {
     nome = nome.replace(re, ' '); // Remove expressao
   }
   const parar = new Set([
-    'baixa', 'baixar', 'baixe', 'baixem', 'pega', 'pegar',
-    'essa', 'esse', 'esta', 'este', 'musica', 'video', 'clipe', 'pfv', 'aqui'
+    'baixa', 'baixar', 'baixe', 'baixem', 'pega', 'pegar', 'manda', 'mandar', 'mp3', 'audio', 'som', 'em',
+    'essa', 'esse', 'esta', 'este', 'musica', 'video', 'clipe', 'pfv', 'aqui',
+    'jarves', 'jarvis', 'jarv', 'a', 'o', 'de', 'do', 'da', 'dos', 'das', 'um', 'uma'
   ]); // Palavras soltas sem valor de busca
   const palavras = nome
     .replace(/[^a-z0-9\s-]/g, ' ') // Remove pontuacao/simbolos residuais mantendo letras, numeros e hifen
@@ -100,47 +101,6 @@ function decidirTipoPorTexto(texto, link) {
   if (l.includes('youtube') || l.includes('youtu.be')) return 'ambiguo'; // Link do YouTube sem tipo definido
   if (l.includes('tiktok') || l.includes('instagram')) return 'video'; // Padrao video para TikTok/Instagram
   return 'video'; // Fallback padrao
-}
-
-// Busca ate 3 resultados no YouTube via yt-dlp com nova tentativa apos 2s em caso de falha
-function buscarNoYoutube3(termo) {
-  return new Promise((resolve) => {
-    const tentar = (tentativa) => {
-      execFile('yt-dlp', ['ytsearch3:' + termo, '--print', '%(id)s|%(title)s'], { timeout: 30000 }, async (erro, saida, saidaErro) => {
-        if (!erro && saida) {
-          const linhas = String(saida).split('\n').map((l) => l.trim()).filter(Boolean); // Separa linhas da saida
-          const opcoes = linhas.slice(0, 3).map((linha) => {
-            const partes = linha.split('|'); // Separa id e titulo
-            const id = partes[0] || ''; // ID do video
-            const titulo = partes.slice(1).join('|') || ''; // Preserva possiveis pipes no titulo
-            return {
-              id,
-              titulo,
-              link: 'https://www.youtube.com/watch?v=' + id,
-              verificado: true
-            };
-          }).filter((o) => o.id); // Garante ID valido
-          if (!opcoes.length && tentativa === 1) {
-            await dormir(2000); // Aguarda 2 segundos antes de tentar de novo
-            return tentar(2);
-          }
-          return resolve({ opcoes }); // Retorna ate 3 opcoes
-        }
-        const textoErro = String(saidaErro || '') + String(erro || ''); // Junta mensagens de erro
-        const naoInstalado = textoErro.includes('ENOENT') || textoErro.includes('not found'); // Detecta ausencia do yt-dlp
-        const podeSerDesatualizado = textoErro.toLowerCase().includes('update') ||
-          textoErro.includes('nsig') ||
-          textoErro.includes('Unable to extract') ||
-          textoErro.includes('Unsupported'); // Detecta necessidade de atualizar yt-dlp
-        if (tentativa === 1) {
-          await dormir(2000); // Aguarda 2 segundos para segunda tentativa
-          return tentar(2);
-        }
-        resolve({ opcoes: [], precisaAtualizarYtDlp: podeSerDesatualizado, naoInstalado }); // Falha definitiva
-      });
-    };
-    tentar(1); // Inicia primeira tentativa
-  });
 }
 
 // Verifica se uma URL responde com sucesso ou bloqueio esperado de bot (403/429/405).
@@ -187,36 +147,124 @@ async function verificarLink(link) {
   });
 }
 
-// Busca opcoes de musica no YouTube a partir do nome informado
+// --- Musica por nome: pontuacao de certeza ---
+// Decisao da Bun: so mostra opcoes quando nao tem certeza de qual e.
+const PENALIDADES = [
+  { re: /\bcover\b/, pontos: 35, rotulo: 'cover' },
+  { re: /\b(live|ao vivo)\b/, pontos: 35, rotulo: 'live' },
+  { re: /\bremix\b/, pontos: 30, rotulo: 'remix' },
+  { re: /\b(slowed|sped up|nightcore|karaoke|instrumental|8d audio)\b/, pontos: 30, rotulo: 'versao' },
+  { re: /\b(loop|1 hour|uma hora|1 hora)\b/, pontos: 40, rotulo: 'loop' }
+];
+
+// Pontua resultados da busca contra o termo pedido. Retorna lista
+// ordenada com {pontos, excluido, canalOficial, fracao} por item.
+function pontuarResultados(termo, resultados) {
+  const termoNorm = normalizarTexto(termo);
+  const tokens = termoNorm.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+  const pontuados = (Array.isArray(resultados) ? resultados : []).map((r, indice) => {
+    const titulo = normalizarTexto(r.titulo);
+    const canal = normalizarTexto(r.canal);
+    const tituloCanal = titulo + ' ' + canal;
+    const presentes = tokens.filter((t) => tituloCanal.includes(t)).length;
+    const fracao = tokens.length ? presentes / tokens.length : 0;
+    let pontos = fracao * 50 - indice;
+    if (termoNorm && titulo.includes(termoNorm)) pontos += 20;
+    const canalTopic = /- topic$/.test(canal);
+    const canalVevo = /\bvevo\b/.test(canal);
+    const canalDoArtista = canal.length >= 3 && tokens.length > 1 &&
+      canal.split(/[^a-z0-9]+/).filter(Boolean).every((t) => tokens.includes(t));
+    const canalOficial = canalTopic || canalVevo || canalDoArtista;
+    if (canalTopic) pontos += 25;
+    else if (canalVevo) pontos += 20;
+    else if (canalDoArtista) pontos += 15;
+    const dur = Number(r.duracaoSeg) || 0;
+    let excluido = false;
+    if (dur > 600 && !/\b(live|ao vivo|loop|hora|longa)\b/.test(termoNorm)) excluido = true;
+    if (dur >= 90 && dur <= 480) pontos += 15;
+    else if (dur >= 60 && dur <= 600) pontos += 5;
+    else if (dur > 0 && dur < 60) pontos -= 20;
+    let penalidadeForte = false;
+    for (const pen of PENALIDADES) {
+      if (pen.re.test(titulo) && !pen.re.test(termoNorm)) {
+        pontos -= pen.pontos;
+        penalidadeForte = true;
+      }
+    }
+    if (r.views > 0) pontos += Math.min(10, Math.log10(r.views + 1));
+    return { ...r, pontos: Math.round(pontos * 10) / 10, excluido, canalOficial, fracao, penalidadeForte };
+  });
+  return pontuados.sort((a, b) => b.pontos - a.pontos);
+}
+
+// Decide: certeza (baixa direto) ou opcoes (pergunta). Margem clara
+// sobre o segundo + titulo/artista batendo ou canal oficial.
+function decidirMusica(termo, resultados) {
+  const pontuados = pontuarResultados(termo, resultados);
+  const validos = pontuados.filter((r) => !r.excluido);
+  const opcoes = validos.slice(0, 3);
+  const primeiro = validos[0] || null;
+  const segundo = validos[1] || null;
+  const margem = primeiro ? primeiro.pontos - (segundo ? segundo.pontos : 0) : 0;
+  const certeza = Boolean(primeiro &&
+    !primeiro.penalidadeForte &&
+    primeiro.fracao >= 0.8 &&
+    (primeiro.canalOficial || primeiro.fracao >= 1) &&
+    (!segundo || margem >= 12));
+  return { certeza, escolhida: certeza ? primeiro : null, opcoes, pontuados };
+}
+
+// Busca musica por nome: descobre o videoId; quem gera o MP3 e a API
+// MP3 do env (consultarMp3YouTube), nunca outro conversor.
 async function buscarMusica(nome) {
-  const limpo = limparNome(nome); // Limpa termo musical
-  if (!limpo) return { precisaNome: true, opcoes: [] }; // Solicita nome se vazio
-  return buscarNoYoutube3(limpo + ' musica'); // Consulta no YouTube
+  const limpo = limparNome(nome);
+  if (!limpo) return { precisaNome: true, opcoes: [] };
+  let resultados;
+  try {
+    ({ resultados } = await midia.buscarYoutubePorNome(limpo));
+  } catch (e) {
+    return { erroBusca: true, erro: 'A busca de musica falhou agora. Tenta de novo daqui a pouco. 🙄', opcoes: [] };
+  }
+  const decisao = decidirMusica(limpo, resultados);
+  return { ...decisao, termo: limpo };
 }
 
 // Busca opcoes de video no YouTube a partir do nome informado
 async function buscarVideo(nome) {
-  const limpo = limparNome(nome); // Limpa termo de video
-  if (!limpo) return { precisaNome: true, opcoes: [] }; // Solicita nome se vazio
-  return buscarNoYoutube3(limpo); // Consulta no YouTube
+  const limpo = limparNome(nome);
+  if (!limpo) return { precisaNome: true, opcoes: [] };
+  try {
+    const { resultados } = await midia.buscarYoutubePorNome(limpo);
+    return { opcoes: pontuarResultados(limpo, resultados).filter((r) => !r.excluido).slice(0, 3) };
+  } catch (e) {
+    return { erroBusca: true, opcoes: [] };
+  }
 }
 
-// Resolve o fluxo de busca para download: valida link direto ou busca ate 3 opcoes por nome
+// Resolve o fluxo de busca para download: valida link direto ou busca por nome
 async function buscarLinkParaDownload(texto) {
-  const link = extrairLink(texto); // Tenta extrair URL direta
+  const link = extrairLink(texto);
   if (link) {
-    const abre = await verificarLink(link); // Confirma acessibilidade do link
-    if (!abre) return { erro: 'Esse link nao abriu. Manda outro.' }; // Retorna erro se link falhar
-    return { link, tipo: decidirTipoPorTexto(texto, link), verificado: true }; // Retorna link validado
+    const abre = await verificarLink(link);
+    if (!abre) return { erro: 'Esse link nao abriu. Manda outro.' };
+    return { link, tipo: decidirTipoPorTexto(texto, link), verificado: true };
   }
-  const nome = limparNome(texto); // Extrai termo de busca
-  if (!nome) return { precisaNome: true }; // Solicita nome quando nao ha link nem termo
-  const tipo = decidirTipoPorTexto(texto, ''); // Identifica tipo desejado
-  const res = await buscarNoYoutube3(tipo === 'musica' ? nome + ' musica' : nome); // Busca ate 3 opcoes
-  if (res.naoInstalado) return { erro: 'yt-dlp nao instalado.' }; // Binario ausente
-  if (res.precisaAtualizarYtDlp) return { precisaAtualizarYtDlp: true }; // Binario desatualizado
-  if (!res.opcoes || !res.opcoes.length) return { erro: 'Nao achei.' }; // Nenhum resultado
-  return { precisaEscolha: true, opcoes: res.opcoes, tipo }; // Devolve opcoes para selecao
+  const nome = limparNome(texto);
+  if (!nome) return { precisaNome: true };
+  const tipo = decidirTipoPorTexto(texto, '');
+  if (tipo === 'musica') {
+    const res = await buscarMusica(nome);
+    if (res.erroBusca) return { erro: res.erro };
+    if (res.certeza && res.escolhida) {
+      return { link: res.escolhida.link, tipo, verificado: true, titulo: res.escolhida.titulo };
+    }
+    if (!res.opcoes.length) return { erro: 'Não achei por esse nome. Manda o nome certinho, com o artista se souber. 🙄' };
+    return { precisaEscolha: true, opcoes: res.opcoes, tipo };
+  }
+  const res = await buscarVideo(nome);
+  if (res.erroBusca) return { erro: 'A busca falhou agora. Tenta de novo daqui a pouco. 🙄' };
+  if (!res.opcoes.length) return { erro: 'Nao achei.' };
+  return { precisaEscolha: true, opcoes: res.opcoes, tipo };
 }
 
 // Coleta chaves TAVILY_API_KEY_1, TAVILY_API_KEY_2... em ordem sem duplicar
@@ -338,7 +386,6 @@ async function buscarLinksParaProvar(termo, limite = 2) {
 
 // Interpreta escolha numerada/ordinal (1, 2, 3) ou pedido de nova busca quando a mensagem cita a pergunta do bot
 function escolherOpcao(opcoes, resposta, ehRespostaMarcada) {
-  if (!ehRespostaMarcada) return null; // So considera se a pessoa marcou a pergunta do bot
   const t = normalizarTexto(resposta); // Normaliza resposta
   const m = t.match(/\b([123])\b|primeira|segunda|terceira|primeiro|segundo|terceiro/); // Busca primeira opcao citada
   if (m) {
@@ -372,6 +419,9 @@ module.exports = {
   cortarTrecho,
   limparNome,
   extrairLink,
+  decidirTipoPorTexto,
+  pontuarResultados,
+  decidirMusica,
   buscarMusica,
   buscarVideo,
   buscarLinkParaDownload,

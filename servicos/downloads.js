@@ -69,9 +69,22 @@ function ehPedidoDownload(texto, textoCitado) {
   if (!limpo && !textoCitado) return false; // Sem conteudo util, nao e pedido de download
   if (/^https?:\/\/[^\s\)\]>"]+$/i.test(limpo)) return true; // Mensagem contendo apenas link e aceita como pedido
   if (temPedidoBaixar(limpo)) {
-    return Boolean(acharLink(limpo) || acharLink(textoCitado)); // Exige algum link disponivel no texto ou citacao
+    if (acharLink(limpo) || acharLink(textoCitado)) return true; // Link no texto ou citacao
   }
+  if (ehPedidoMusicaPorNome(limpo)) return true; // Musica por nome, sem link
   return false; // Caso contrario, nao e pedido de download
+}
+
+// Pedido de musica por nome, sem link: "baixa a musica X",
+// "manda o mp3 de X", "baixa X em mp3/audio". Conversa comum
+// ("que musica boa") nao dispara: exige verbo de baixar/mandar.
+function ehPedidoMusicaPorNome(texto) {
+  const bruto = String(texto || '');
+  if (acharLink(bruto)) return false; // Com link, fluxo de link de sempre
+  const t = bruto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (/\b(baixa|baixar|baixe|baixem)\b/.test(t) && /\b(musica|mp3|audio|som)\b/.test(t)) return true;
+  if (/\b(manda|mandar|pega|pegar)\b/.test(t) && /\b(mp3|audio)\b/.test(t)) return true;
+  return false;
 }
 
 // Identifica se o usuario pediu audio/musica
@@ -297,6 +310,7 @@ async function processarDownload(texto, textoCitado) {
 module.exports = {
   extrairLink,
   ehPedidoDownload,
+  ehPedidoMusicaPorNome,
   temPedidoBaixar,
   ehMusica,
   ehVideo,

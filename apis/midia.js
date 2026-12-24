@@ -499,6 +499,146 @@ async function buscarMidia(entrada, preferenciaTipo = '') {
   }
 }
 
+// --- Busca no YouTube por nome (so descobre o videoId) ---
+// Quem gera o MP3 continua sendo exclusivamente a API MP3 do env
+// (consultarMp3YouTube). Esta busca usa a mesma conta RapidAPI e o
+// endpoint /youtube/search da API ja assinada.
+const HOST_BUSCA_PADRAO = 'instagram-tiktok-youtube-downloader.p.rapidapi.com';
+const URL_BUSCA_PADRAO = 'https://' + HOST_BUSCA_PADRAO + '/youtube/search';
+
+// Resolve o par SEARCH do env com a mesma blindagem dos outros pares.
+// Par desencontrado (host de uma API, URL de outra) ou caminho que nao
+// e /youtube/search cai pro padrao, em vez de repetir o 404 do YT.
+function resolverDestinoBusca() {
+  const host = normalizarHostRapidApi(process.env.RAPIDAPI_HOST_SEARCH, HOST_BUSCA_PADRAO, 'RAPIDAPI_HOST_SEARCH');
+  const url = normalizarUrlRapidApi(process.env.RAPIDAPI_URL_SEARCH, URL_BUSCA_PADRAO, 'RAPIDAPI_URL_SEARCH');
+  let parsed = null;
+  try { parsed = new URL(url); } catch { parsed = null; }
+  const caminhoOk = parsed && /\/youtube\/search\/?$/.test(parsed.pathname);
+  const hostOk = parsed && parsed.hostname.toLowerCase() === host;
+  if (!caminhoOk || !hostOk) {
+    console.log('[MIDIA] busca par SEARCH desencontrado no .env, usando padrao ' + descreverDestinoLog(HOST_BUSCA_PADRAO, URL_BUSCA_PADRAO));
+    return { host: HOST_BUSCA_PADRAO, url: URL_BUSCA_PADRAO };
+  }
+  return { host, url };
+}
+
+// Duracao em segundos a partir de numero, "3:45", "1:02:03" ou ISO8601 "PT3M45S"
+function parseDuracaoSeg(valor) {
+  if (typeof valor === 'number' && Number.isFinite(valor) && valor > 0) return Math.round(valor);
+  const t = String(valor || '').trim();
+  if (!t) return 0;
+  const iso = t.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+  if (iso) return (Number(iso[1] || 0) * 3600) + (Number(iso[2] || 0) * 60) + Number(iso[3] || 0);
+  const partes = t.match(/^(\d+):([0-5]\d)(?::([0-5]\d))?$/);
+  if (partes) {
+    return partes[3] !== undefined
+      ? Number(partes[1]) * 3600 + Number(partes[2]) * 60 + Number(partes[3])
+      : Number(partes[1]) * 60 + Number(partes[2]);
+  }
+  const numero = Number(t.replace(/[^\d.]/g, ''));
+  return Number.isFinite(numero) && numero > 0 ? Math.round(numero) : 0;
+}
+
+// Views a partir de numero ou texto tipo "1.2M views" / "1.234.567 visualizacoes"
+function parseViews(valor) {
+  if (typeof valor === 'number' && Number.isFinite(valor)) return valor;
+  const t = String(valor || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!t) return 0;
+  const m = t.match(/([\d.,]+)\s*(mil|k|mi|m|bi|b)?/);
+  if (!m) return 0;
+  let n = parseFloat(m[1].replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'));
+  if (!Number.isFinite(n)) return 0;
+  const sufixo = m[2] || '';
+  if (sufixo === 'mil' || sufixo === 'k') n *= 1e3;
+  else if (sufixo === 'mi' || sufixo === 'm') n *= 1e6;
+  else if (sufixo === 'bi' || sufixo === 'b') n *= 1e9;
+  return Math.round(n);
+}
+
+function textoDeCampo(v) {
+  if (typeof v === 'string') return v.trim();
+  if (v && typeof v === 'object') return String(v.name || v.title || v.nome || '').trim();
+  return '';
+}
+
+// Extrai resultados de variantes de resposta: listas em
+// data/results/items/videos/result/content, itens com id/videoId/url,
+// title/titulo, channel/author/..., duration/lengthSeconds, views/viewCount.
+function extrairResultadosBusca(dados) {
+  const achados = [];
+  const vistos = new Set();
+  const visitar = (no, profundidade) => {
+    if (!no || profundidade > 4 || achados.length >= 10) return;
+    if (Array.isArray(no)) { for (const item of no) visitar(item, profundidade + 1); return; }
+    if (typeof no !== 'object') return;
+    const idBruto = no.videoId || no.video_id || no.id || '';
+    const id = extrairIdYouTube(String(idBruto || '')) ||
+      extrairIdYouTube(String(no.url || no.link || no.href || ''));
+    const titulo = textoDeCampo(no.title || no.titulo || no.name);
+    if (id && titulo && !vistos.has(id)) {
+      vistos.add(id);
+      const duracaoSeg = parseDuracaoSeg(
+        no.durationSeconds ?? no.lengthSeconds ?? no.duration ?? no.length ?? no.durationText ?? no.duracao
+      );
+      achados.push({
+        id,
+        titulo,
+        canal: textoDeCampo(no.channelTitle || no.channel || no.author || no.uploader || no.channelName || no.canal),
+        duracaoSeg,
+        duracaoTexto: duracaoSeg ? formatarDuracao(duracaoSeg) : textoDeCampo(no.durationText || no.duration),
+        views: parseViews(no.views ?? no.viewCount ?? no.viewsText ?? no.visualizacoes),
+        link: 'https://www.youtube.com/watch?v=' + id
+      });
+      return;
+    }
+    for (const chave of ['data', 'results', 'items', 'videos', 'result', 'content', 'contents', 'list']) {
+      if (no[chave]) visitar(no[chave], profundidade + 1);
+    }
+  };
+  visitar(dados, 0);
+  return achados;
+}
+
+function formatarDuracao(seg) {
+  const s = Math.max(0, Math.round(Number(seg) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const mm = h ? String(m).padStart(2, '0') : String(m);
+  return (h ? h + ':' : '') + mm + ':' + String(r).padStart(2, '0');
+}
+
+// GET /youtube/search: devolve ate 10 resultados {id,titulo,canal,duracaoSeg,views,link}
+async function buscarYoutubePorNome(termo) {
+  const apiKey = obterRapidApiKey();
+  if (!apiKey) throw new Error('RAPIDAPI_KEY nao configurada no .env.');
+  const destino = resolverDestinoBusca();
+  const endpoint = new URL(destino.url);
+  endpoint.searchParams.set('query', String(termo || ''));
+  endpoint.searchParams.set('q', String(termo || ''));
+  const resp = await fetch(endpoint.toString(), {
+    method: 'GET',
+    headers: { 'x-rapidapi-key': apiKey, 'x-rapidapi-host': destino.host },
+    signal: AbortSignal.timeout(Math.min(obterTimeoutMs(), 60000))
+  });
+  console.log('[MIDIA] busca metodo=GET ' + descreverDestinoLog(destino.host, destino.url) + ' HTTP ' + resp.status);
+  if (!resp.ok) throw new Error('API de busca retornou HTTP ' + resp.status);
+  const dados = await resp.json();
+  const resultados = extrairResultadosBusca(dados);
+  if (!resultados.length && dados && typeof dados === 'object' && !Array.isArray(dados)) {
+    // 200 sem resultado reconhecivel: loga so as chaves (sem valores) pra diagnostico
+    const chaves = Object.keys(dados).slice(0, 10).join(',');
+    const algumaLista = ['data','results','items','videos','result','content'].some((k) => Array.isArray(dados[k]) && dados[k].length);
+    if (algumaLista) {
+      console.log('[MIDIA] busca formato nao reconhecido chaves=' + chaves);
+      throw new Error('API de busca respondeu em formato nao reconhecido.');
+    }
+  }
+  return { resultados };
+}
+
+
 module.exports = {
   extrairIdYouTube,
   normalizarTipoMidia,
@@ -508,5 +648,9 @@ module.exports = {
   limparMemoriaFormatos,
   consultarMp3YouTube,
   consultarMidiaSocial,
-  buscarMidia
+  buscarMidia,
+  buscarYoutubePorNome,
+  resolverDestinoBusca,
+  extrairResultadosBusca,
+  formatarDuracao
 };
