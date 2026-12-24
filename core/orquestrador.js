@@ -49,6 +49,8 @@ const pendentesPV = new Map(); // Ofertas de continuar no PV aguardando aceite, 
 const pendentesFinanceiro = new Map(); // Esclarecimento de ticker com typo aguardando sim/nao/codigo
 const ultimosPV = new Map(); // Ultima continuacao enviada no PV, por chat+remetente (pra responder "o que voce mandou no PV?")
 const EXPIRACAO_DOWNLOAD_MS = 5 * 60 * 60 * 1000; // Validade de 5 horas para escolha de download
+const documentosRecentes = new Map(); // Ultimo documento por chat+remetente (RAM): "resume pra mim" depois dele
+const EXPIRACAO_DOCUMENTO_MS = 2 * 60 * 60 * 1000;
 
 // Pendentes persistidos com a mesma base das memorias: restart nao apaga a
 // continuacao, e a varredura na subida limpa o que ja expirou.
@@ -232,6 +234,24 @@ async function enviarMidiasBaixadas(sock, dados, resDl, msgOriginal) {
 // Gera chave unica por chat e remetente para isolar estados pendentes
 function chavePendente(dados) {
   return dados.chatId + '|' + dados.remetente; // Combina chatId e remetente
+}
+
+// Documento recente: quem manda o PDF e depois diz "resume pra mim"
+// quer ESSE arquivo, nao um link antigo da janela. So RAM, 2h.
+function registrarDocumentoRecente(dados, msgOriginal) {
+  if (!dados || !msgOriginal) return;
+  documentosRecentes.set(chavePendente(dados), { msg: msgOriginal, criadoEm: Date.now() });
+}
+function pegarDocumentoRecente(dados) {
+  if (!dados) return null;
+  const chave = chavePendente(dados);
+  const doc = documentosRecentes.get(chave);
+  if (!doc) return null;
+  if (Date.now() - doc.criadoEm > EXPIRACAO_DOCUMENTO_MS) {
+    documentosRecentes.delete(chave);
+    return null;
+  }
+  return doc.msg;
 }
 
 // Verifica se um pendente de download ultrapassou o limite de 5 horas
@@ -1766,7 +1786,10 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
           .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
         // Documento PDF na mensagem ou citado: resume o arquivo mesmo.
         const msgDocCitada = !dados.temDocumento ? pegarMsgDocumentoCitada(msgOriginal) : null;
-        const msgDocumento = dados.temDocumento ? msgOriginal : msgDocCitada;
+        // Prioridade do alvo: documento na msg > citado > documento
+        // recente da mesma pessoa > link citado/janela (resolverAlvo).
+        const msgDocumento = dados.temDocumento ? msgOriginal
+          : (msgDocCitada || pegarDocumentoRecente(dados));
         const alvoResumo = msgDocumento ? { entrada: 'documento' } : resolverAlvoResumo(dados, janelaResumo);
         if (alvoResumo.ambiguo) {
           contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [] };
@@ -1775,7 +1798,10 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
         const entradaEstudo = alvoResumo.entrada;
         const gerarResumoEstudo = async (promptEstrito, meta) => {
             let baseFinal = promptEstrito; // Prompt estrito padrao
-            if (refinadorMod && typeof refinadorMod.refinarTrechos === 'function' && Array.isArray(meta.trechosBase)) {
+            // PDF/documento ja vem com base estruturada e teto pequeno:
+            // refinador duplicaria a base e estouraria token (413).
+            const ehPdfResumo = /pdf|documento/.test(String(meta.origem || ''));
+            if (!ehPdfResumo && refinadorMod && typeof refinadorMod.refinarTrechos === 'function' && Array.isArray(meta.trechosBase)) {
               const refinado = await refinadorMod.refinarTrechos(entradaEstudo, meta.trechosBase); // Refina base quando refinador existir
               contextoInvariantes.semBase = Boolean(refinado && refinado.semBase); // Registra falta de base se houver
               contextoInvariantes.contradicoes = Array.isArray(refinado && refinado.contradicoes) ? refinado.contradicoes : []; // Registra contradicoes se houver
@@ -1786,7 +1812,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
                 baseFinal = promptEstrito + '\n\nNotas refinadas:\n' + refinado.texto; // Acrescenta refinamento sem perder trava estrita
               }
             }
-            return llm.responder(baseFinal + instrucaoLinguagem, dados.textoCitado); // Gera resumo ancorado no material
+            return llm.responder(baseFinal + instrucaoLinguagem, '', { maxTokens: 900 }); // Resumo curto, sem citado duplicado
           };
         let resEstudo;
         if (msgDocumento && typeof resumoEstudoMod.resumirBuffer === 'function') {
@@ -1802,6 +1828,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
                 gerarResumo: gerarResumoEstudo
               })
             : { ok: false, aviso: 'Nao consegui baixar esse documento pra resumir. Manda de novo ou cola o texto. 🙄' };
+          bufferDoc = null; // bruto apagado, so o resumo fica
         } else {
           resEstudo = await resumoEstudoMod.lerEResumirEstudo(entradaEstudo, { gerarResumo: gerarResumoEstudo });
         }
@@ -1810,6 +1837,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
         // vai pra conversa/memoria curta.
         if (resEstudo) { resEstudo.trechosBase = []; resEstudo.promptEstrito = ''; }
         if (!resEstudo || !resEstudo.ok) {
+          logChamada.marcarErroFatal('resumo falhou: ' + ((resEstudo && resEstudo.motivo) || 'sem conteudo'));
           // Aviso honesto ja diz tudo: sem semBase, senao a trava final
           // cola um segundo aviso ("nao ha base suficiente...").
           contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [] };
@@ -1948,6 +1976,16 @@ function classificarTipoChamada(dados) {
     });
     if (avaliacao.barrar) return { tipo: 'burla barrada', recusado: true };
 
+    // "Resume" nunca e letra, mesmo com pendente de letra aberto.
+    if (ehPedidoResumoEstudo(dados)) {
+      if (dados.temDocumento || dados.temDocumentoCitado || pegarDocumentoRecente(dados)) {
+        return { tipo: 'resumo de documento (PDF)', recusado: false };
+      }
+      const alvoResumoLog = texto + ' ' + String(dados.textoCitado || '');
+      if (/\.pdf(\?|#|\s|$)/i.test(alvoResumoLog)) return { tipo: 'resumo de link (PDF)', recusado: false };
+      if (/https?:\/\//i.test(alvoResumoLog)) return { tipo: 'resumo de link', recusado: false };
+      return { tipo: 'resumo de texto', recusado: false };
+    }
     const chave = chavePendente(dados);
     const pendDl = pendentesDownload.get(chave);
     const textoCurto = texto.trim().split(/\s+/).filter(Boolean).length <= 4;
@@ -1991,15 +2029,6 @@ function classificarTipoChamada(dados) {
       return { tipo: downloads.ehMusica && downloads.ehMusica(texto) ? 'musica' : 'download', recusado: false };
     }
     if (ehPedidoVerificarLink(dados)) return { tipo: 'verificar link', recusado: false };
-    if (ehPedidoResumoEstudo(dados)) {
-      if (dados.temDocumento || dados.temDocumentoCitado) {
-        return { tipo: 'resumo de documento (PDF)', recusado: false };
-      }
-      const alvo = texto + ' ' + String(dados.textoCitado || '');
-      if (/\.pdf(\?|#|\s|$)/i.test(alvo)) return { tipo: 'resumo de link (PDF)', recusado: false };
-      if (/https?:\/\//i.test(alvo)) return { tipo: 'resumo de link', recusado: false };
-      return { tipo: 'resumo de texto', recusado: false };
-    }
     if (dados.temFoto || dados.temFotoCitada) return { tipo: 'foto', recusado: false };
     if (dados.temAudio && !texto.trim()) return { tipo: 'audio', recusado: false };
     if (dados.temDocumento || dados.temDocumentoCitado) return { tipo: 'documento', recusado: false };
@@ -2013,6 +2042,7 @@ function classificarTipoChamada(dados) {
 // meio e [FIM] sempre, na mesma tela e em ordem cronologica.
 async function orquestrar(sock, dados, msgOriginal) {
   if (!sock || !dados) return;
+  if (dados.temDocumento) registrarDocumentoRecente(dados, msgOriginal);
   const inicio = Date.now();
   const { tipo, recusado } = classificarTipoChamada(dados);
   const numero = logChamada.numeroDoRemetente(dados) || 'sem numero';
@@ -2035,4 +2065,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, classificarTipoChamada, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo };
+module.exports = { orquestrar, classificarTipoChamada, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo };

@@ -11,6 +11,7 @@ const { validarUrlPublica, criarLookupFixo } = require('./urlSegura');
 
 const LIMITE_BYTES = 20 * 1024 * 1024; // Teto do download (PDF de TCC cabe; gigante nao trava)
 const LIMITE_TEXTO = 60000;
+const LIMITE_TEXTO_PDF = 400000; // Extracao interna p/ achar sumario/titulos; amostra do resumo tem teto proprio
 const TIMEOUT_PADRAO_MS = 120000; // Download: ate 2 min (pedido da Bun)
 const TIMEOUT_CONEXAO_MS = 20000; // Conectar+esperar headers: servidor morto nao segura 2 min
 
@@ -139,7 +140,7 @@ function textoDoStreamConteudo(conteudo, mapas) {
   if (!/\b(BT|Tj|TJ)\b/.test(conteudo)) return '';
   let saida = '';
   // Tokeniza strings literais/hex e operadores, na ordem.
-  const re = /\((?:\\.|[^\\()])*\)|<([0-9A-Fa-f\s]+)>|\b(Tj|TJ|'|"|Td|TD|T\*|ET)\b|(-?\d+(?:\.\d+)?)/g;
+  const re = /\((?:\\.|[^\\()])*\)|<([0-9A-Fa-f\s]+)>|\b(Tj|TJ|'|"|Td|TD|ET)\b|(T\*)|(-?\d+(?:\.\d+)?)/g;
   let ultimoBytes = null;
   let dentroArray = false;
   let partesArray = [];
@@ -193,7 +194,7 @@ function textoDoStreamConteudo(conteudo, mapas) {
   return saida;
 }
 
-function extrairTextoPdf(buffer) {
+function extrairTextoPdf(buffer, limite = LIMITE_TEXTO_PDF) {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
   if (buf.slice(0, 5).toString('latin1') !== '%PDF-') return '';
   const bruto = buf.toString('latin1');
@@ -224,7 +225,29 @@ function extrairTextoPdf(buffer) {
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s*\n+/g, '\n')
     .trim()
-    .slice(0, LIMITE_TEXTO);
+    .slice(0, limite);
+}
+
+// Outline (marcadores) do PDF: /Title dos itens de sumario. O /Title
+// solto dos metadados nao basta: so vale com 3+ titulos distintos.
+function extrairOutlinePdf(buffer) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
+  if (buf.slice(0, 5).toString('latin1') !== '%PDF-') return [];
+  const bruto = buf.toString('latin1');
+  const titulos = [];
+  const vistos = new Set();
+  const re = /\/Title\s*(\((?:\\.|[^\\()])*\)|<([0-9A-Fa-f\s]+)>)/g;
+  let m;
+  while ((m = re.exec(bruto))) {
+    const titulo = (m[2] ? bytesPdfParaTexto(hexParaBytes(m[2])) : bytesPdfParaTexto(stringLiteralParaBytes(m[1].slice(1, -1))))
+      .replace(/\s+/g, ' ').trim();
+    const chave = titulo.toLowerCase();
+    if (titulo.length < 3 || titulo.length > 160 || vistos.has(chave)) continue;
+    vistos.add(chave);
+    titulos.push(titulo);
+    if (titulos.length >= 120) break;
+  }
+  return titulos.length >= 3 ? titulos : [];
 }
 
 // --- Download seguro com redirect revalidado ---
@@ -341,7 +364,7 @@ function interpretarConteudo(corpo, contentType, urlFinal) {
   if (ehPdf) {
     const texto = extrairTextoPdf(buf);
     if (texto.length < 180) return { ok: false, texto: '', tipo: 'pdf', motivo: 'pdf_sem_texto' };
-    return { ok: true, texto, tipo: 'pdf', motivo: 'ok' };
+    return { ok: true, texto, tipo: 'pdf', motivo: 'ok', outline: extrairOutlinePdf(buf) };
   }
   if (/^(image|video|audio|application\/(zip|octet-stream|x-))/.test(ct)) {
     return { ok: false, texto: '', tipo: 'binario', motivo: 'tipo_nao_textual' };
@@ -444,6 +467,8 @@ module.exports = {
   montarHeadersLeitura,
   htmlParaTexto,
   extrairTextoPdf,
+  extrairOutlinePdf,
+  LIMITE_TEXTO_PDF,
   interpretarConteudo,
   lerLink,
   mensagemFalhaLeitura

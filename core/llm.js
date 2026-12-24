@@ -68,7 +68,7 @@ async function chamarGroq(mensagens, opcoes = {}) {
           model: config.groqModel || 'openai/gpt-oss-120b',
           messages: mensagens,
           temperature: 0.7,
-          max_tokens: 3000
+          max_tokens: Number(opcoes.maxTokens) > 0 ? Number(opcoes.maxTokens) : 3000
         }),
         signal: AbortSignal.timeout(GROQ_TIMEOUT_MS) // Nao trava a conversa se a Groq pendurar
       }); // Envia requisicao ao endpoint da Groq
