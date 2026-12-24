@@ -294,3 +294,45 @@ test('latex casos reais: integral/Einstein sem fonte, literal sem inventar expoe
   assert.match(contrato.respostaMatematica(
     contrato.classificarContrato('simplifica (a² − b²)/(a − b)').conta), /a \+ b/);
 });
+
+test('memoria/meta-conversa: fonte interna, sem busca nem recusa de fonte', () => {
+  for (const t of [
+    '@BOTeFé consegue lembrar da conversa de ontem?',
+    'Jarves, lembra do que eu falei ontem?',
+    'Jarves, o que a gente falou ontem?',
+    'Jarves, do que a gente conversou antes?',
+    'Jarves, qual foi o assunto da conversa de ontem?'
+  ]) {
+    const c = contrato.classificarContrato(t);
+    assert.strictEqual(c.tipo, 'memoria', t);
+    assert.strictEqual(c.exigeFonte, false, t);
+    assert.strictEqual(c.orcamento.maxTokens, 550, t);
+  }
+  assert.match(contrato.instrucaoContrato(contrato.classificarContrato('lembra da conversa de ontem?')),
+    /24h \(ate 10 trocas\)/);
+  assert.match(contrato.RESPOSTA_MEMORIA_VAZIA, /últimas 24h \(até 10 trocas\)/);
+  assert.doesNotMatch(contrato.RESPOSTA_MEMORIA_VAZIA, /confirmei isso na fonte/);
+  // Memoria explicita vence assunto ativo/financeiro.
+  assert.strictEqual(contrato.classificarContrato('lembra da conversa de ontem?',
+    { assuntoAtivo: { assunto: 'dolar' } }).tipo, 'memoria');
+});
+
+test('meta-conversa: citada dele + comentario curto e leve, citada sozinha nao factualiza', () => {
+  const citadaDele = { respondeuBot: true, textoCitado: 'Não confirmei isso na fonte agora, então não vou inventar. 🙄' };
+  for (const t of ['Olha respondeu sem textao', 'boa essa', 'mandou bem', 'kkkk']) {
+    const c = contrato.classificarContrato(t, citadaDele);
+    assert.strictEqual(c.tipo, 'leve', t);
+    assert.strictEqual(c.motivo, 'meta-conversa', t);
+    assert.strictEqual(c.exigeFonte, false, t);
+  }
+  // Citada de terceiro + comentario curto: leve incerto, nao factual.
+  const terceiro = contrato.classificarContrato('comentario qualquer aqui',
+    { textoCitado: 'mensagem de outra pessoa sobre qualquer tema' });
+  assert.notStrictEqual(terceiro.tipo, 'factual');
+  // Regressoes: continuacao Happy! e factual explicito seguem fonte.
+  const ctxObra = { assuntoAtivo: { assunto: 'Happy!' }, respondeuBot: true, textoCitado: 'sinopse' };
+  assert.strictEqual(contrato.classificarContrato('e o elenco?', ctxObra).tipo, 'factual');
+  assert.strictEqual(contrato.classificarContrato(
+    'E ainda tem coisas sobre conspirações da alta sociedade né?', ctxObra).tipo, 'factual');
+  assert.strictEqual(contrato.classificarContrato('quem foi Marie Curie?', citadaDele).exigeFonte, true);
+});

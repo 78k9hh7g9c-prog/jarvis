@@ -8,7 +8,11 @@
 // (financeiro, obra, assunto factual). Contexto so entra em
 // continuacao ambigua ("fala mais", "e o elenco?", "e ainda tem...?").
 //
-// Tipos: generico | leve | conceito | factual | codigo | matematica | modulo
+// Tipos: generico | leve | conceito | factual | codigo | matematica | modulo | memoria
+// - memoria: meta-conversa sobre a propria memoria/conversa dele
+//   ("lembra da conversa de ontem?"): a fonte e a memoria interna
+//   (curta/janela das 10/fatos/temas), nunca busca web nem recusa
+//   de fonte. Comentario curto citando fala dele e leve/meta.
 // - generico: papo obvio, resposta pronta, zero token.
 // - leve: opiniao/conselho/criativo, sem fato novo.
 // - conceito: conceito estavel (promise, fotossintese, buraco negro):
@@ -41,6 +45,8 @@ const ORCAMENTOS = {
   'conceito-detalhado': { maxTokens: 1200, contextoChars: 1000 },
   codigo: { maxTokens: 900, contextoChars: 1000 },
   'codigo-detalhado': { maxTokens: 1400, contextoChars: 1200 },
+  memoria: { maxTokens: 550, contextoChars: 3500 },
+  'memoria-detalhado': { maxTokens: 900, contextoChars: 3500 },
   factual: { maxTokens: 450, contextoChars: 3500 },
   'factual-detalhado': { maxTokens: 1200, contextoChars: 3500 },
   modulo: { maxTokens: 0, contextoChars: 0 }
@@ -333,6 +339,11 @@ const RE_MODULO = [
   ['audio', /\b(transcreve|transcrever|traduz|resume) (esse|este|o) (audio|mp3)\b|que musica e essa\b/]
 ];
 const RE_CONTINUACAO = /^(e|e ai|ainda|mas|entao|fala mais|conta mais|continua|segue|mais|e o|e a|e os|e as|tem|quem|qual|quais|quantos|quantas|quando|onde|como|por que|porque)\b/;
+const RE_MEMORIA = /\b(lembra|lembrar|recorda|recordar)\b[^.?!]{0,40}\b(conversa|falamos|falei|falou|disse|dito|assunto|ontem|antes|de mim|da gente)\b|\b(consegue|conseguiria|voce|vc)\s+(lembrar|recordar)\b|\bo que (a gente|nos|eu|voce|vc|tu) (falou|falamos|conversou|conversamos|disse|discutiu|discutimos)\b|\bdo que (a gente|nos) (falou|falamos|conversou|conversamos)\b|\bconversa (de|do|da) (ontem|antes|outro dia)\b|\bqual (foi|era) o assunto\b|\b(sua|tua) memoria\b|\bo que voce (guarda|lembra|recorda)\b|\blembra de mim\b/;
+// Comentario avaliativo curto sobre a resposta dele (meta-conversa):
+// sem pergunta e sem sinal factual/referencial, e papo leve.
+const RE_META_COMENTARIO = /^(olha|opa|eita|boa|boa essa|boa demais|mandou bem|gostei|adorei|verdade|pois e|exatamente|isso ai|isso mesmo|kkk+|haha+|rsrs+|sem textao|textao hein|respondeu sem textao|respondeu curto|respondeu rapido|agora sim|ai sim|perfeito|show|top|massa|legal)\b/;
+const RE_REFERENCIAL = /\b(isso|disso|nisso|dele|dela|deles|delas|aquilo|daquilo|nele|nela)\b/;
 const RE_LEVE = /\b(o que (voce|vc|tu) acha|na sua opiniao|sua opiniao|voce prefere|me aconselha|conselho|o que (eu )?faco|devo|vale a pena eu|inventa|cria (uma? )?(historia|poema|piada|texto|frase|conto)|conta uma piada|me faz rir|estou (triste|cansad|feliz|ansios)|to (triste|cansad|feliz|ansios))\b/;
 
 function montarContrato(tipo, extras = {}) {
@@ -404,6 +415,23 @@ function classificarContrato(texto, opcoes = {}) {
       return montarContrato('modulo', { explicito: true, detalhado, modulo, motivo: 'modulo-' + modulo });
     }
   }
+  // 4b) Memoria/meta-conversa: pergunta sobre a propria conversa/
+  // memoria dele. A fonte e a memoria interna, nao a web; nunca
+  // recusa de fonte. Antes do fallback factual e da continuacao.
+  if (RE_MEMORIA.test(t)) {
+    return montarContrato('memoria', { explicito: true, detalhado, motivo: 'memoria-interna' });
+  }
+  // 4c) Citada DELE + comentario curto avaliativo ("Olha respondeu
+  // sem textao", "boa essa"): meta-conversa leve, sem fonte. So
+  // vale sem sinal factual/referencial/pergunta de continuacao.
+  const palavrasMeta = t.split(/\s+/).filter(Boolean);
+  if (opcoes.respondeuBot && palavrasMeta.length <= 8 &&
+      !t.includes('?') && !RE_ATUAL.test(t) && !RE_FACTUAL_EXPLICITO.test(t) &&
+      !RE_REFERENCIAL.test(t) &&
+      !/^(e|e ai|ainda|mas|entao|fala mais|conta mais|continua|tem|e o|e a|e os|e as)\b/.test(t) &&
+      RE_META_COMENTARIO.test(t)) {
+    return montarContrato('leve', { explicito: true, detalhado: false, motivo: 'meta-conversa' });
+  }
   // 5) Papo generico obvio.
   const pistaBase = pistas.classificarPista(bruto, opcoes);
   if (pistaBase.pista === 'generico') {
@@ -435,9 +463,10 @@ function classificarContrato(texto, opcoes = {}) {
     return montarContrato('leve', { explicito: true, detalhado, motivo: 'opiniao-criativo' });
   }
   // 9) Continuacao ambigua: so aqui o contexto ativo decide.
-  const palavras = t.split(/\s+/).filter(Boolean);
-  if ((contextoForte && (RE_CONTINUACAO.test(t) || palavras.length <= 10)) ||
-      (temContexto && RE_CONTINUACAO.test(t))) {
+  // Citada sozinha NAO torna texto curto continuacao factual: exige
+  // sinal de continuacao/referencial ou assunto ativo de verdade.
+  if ((temContexto && RE_CONTINUACAO.test(t)) ||
+      (opcoes.assuntoAtivo && opcoes.assuntoAtivo.assunto && RE_REFERENCIAL.test(t))) {
     return montarContrato('factual', {
       explicito: false, continuacao: true, incerto: true, detalhado,
       motivo: 'continuacao-contexto'
@@ -464,6 +493,11 @@ function instrucaoContrato(contrato) {
       return '\n[Matematica]: mostre a conta passo a passo em notacao legivel no WhatsApp (sem LaTeX cru com contrabarras), resultado claro no fim.';
     case 'leve':
       return '\n[Conversa leve]: responda curto e direto, sem afirmar fato novo verificavel (nome, data, numero, preco) de cabeca.';
+    case 'memoria':
+      return '\n[Memoria]: responda SO com a memoria interna acima (trocas guardadas, janela das 10, fatos e temas). ' +
+        'Se o periodo/assunto pedido nao estiver nela, diga honestamente que nao tem essa conversa guardada: ' +
+        'voce so guarda as trocas em que participou nas ultimas 24h (ate 10 trocas) e le as 10 ultimas mensagens pra se situar. ' +
+        'Nunca invente lembranca e nunca responda que nao confirmou na fonte.';
     case 'factual':
       return '\n[Factual]: responda somente com o material da busca; nome, data ou numero fora do material nao entra.';
     default:
@@ -579,8 +613,11 @@ function aplicarContratoSaida(texto, opcoes = {}) {
   return { texto: saida, porta };
 }
 
+const RESPOSTA_MEMORIA_VAZIA = 'Não tenho essa conversa guardada aqui. Só guardo as trocas comigo das últimas 24h (até 10 trocas) e leio as 10 últimas mensagens pra me situar; conversa em que não participei não fica. 🙄';
+
 module.exports = {
   ORCAMENTOS,
+  RESPOSTA_MEMORIA_VAZIA,
   classificarContrato,
   instrucaoContrato,
   extrairContaPura,

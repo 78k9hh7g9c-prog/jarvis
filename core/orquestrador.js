@@ -2199,12 +2199,14 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     const contratoAtual = contratoMod.classificarContrato(dados.texto, {
       assuntoAtivo: assuntoAtivoContrato,
       textoCitado: dados.textoCitado,
+      respondeuBot: Boolean(dados.respondeuBot),
+      nomeAutorCitado: dados.nomeAutorCitado || '',
       janela: janelaContrato
     });
     dados.contrato = contratoAtual;
     dados.pista = contratoAtual.pista;
     const explicitoForaModulo = contratoAtual.explicito &&
-      ['matematica', 'codigo', 'conceito', 'leve', 'generico'].includes(contratoAtual.tipo);
+      ['matematica', 'codigo', 'conceito', 'leve', 'generico', 'memoria'].includes(contratoAtual.tipo);
 
     // Financeiro hibrido: keyword levanta candidato, intencao pelo contexto
     // da frase + janela das 10 decide chamar API; numero vem da fonte.
@@ -2806,6 +2808,27 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
         textoResposta = contratoAtual.respostaPronta;
         dados.semBase = false; dados.comBase = false;
         contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
+      } else if (contratoAtual.tipo === 'memoria') {
+        // Meta-conversa: a fonte e a memoria interna (curta/janela
+        // das 10/fatos/temas via montarContextoMemoria completo),
+        // sem busca web e sem recusa de fonte. Sem troca guardada,
+        // honestidade deterministica com a retencao real (24h/10).
+        const trocasMemoria = memoriaSegura('curta-memoria',
+          () => (curta ? curta.buscar(dados.chatId) : []), []);
+        const janelaMemoria = memoriaSegura('janela-memoria',
+          () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
+          .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
+        contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
+        if (!trocasMemoria.length && !janelaMemoria.length) {
+          textoResposta = contratoMod.RESPOSTA_MEMORIA_VAZIA;
+          dados.semBase = false; dados.comBase = false;
+        } else {
+          dados.semBase = false; dados.comBase = Boolean(trocasMemoria.length);
+          const promptMemoria = dados.texto +
+            montarContextoMemoria(dados, contratoAtual).contexto +
+            instrucaoLinguagem; // ja traz instrucaoContrato(memoria)
+          textoResposta = await gerarComCompletude(promptMemoria, dados, contratoAtual);
+        }
       } else if (['leve', 'conceito', 'codigo', 'matematica'].includes(contratoAtual.tipo)) {
         // Leve/conceito/codigo/matematica: sem busca, sem memoria
         // despejada (so citada/trecho relevante), orcamento e
@@ -3048,7 +3071,7 @@ function classificarTipoChamada(dados) {
         if (decisao && decisao.eContinuacao) return { tipo: 'disputa', recusado: false };
       }
     }
-    const contratoLog = contratoMod.classificarContrato(texto, { textoCitado: dados.textoCitado });
+    const contratoLog = contratoMod.classificarContrato(texto, { textoCitado: dados.textoCitado, respondeuBot: Boolean(dados.respondeuBot), nomeAutorCitado: dados.nomeAutorCitado || '' });
     if (contratoLog.explicito &&
         ['matematica', 'codigo', 'conceito'].includes(contratoLog.tipo)) {
       return { tipo: contratoLog.tipo, recusado: false };
