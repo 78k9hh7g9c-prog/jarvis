@@ -39,6 +39,7 @@ const fatos = tentarCarregar('../ferramentas/memoria/fatos'); // Dono da verdade
 const temas = tentarCarregar('../ferramentas/memoria/temas'); // Apresentacao por tema de fatos aprovados
 const downloads = tentarCarregar('../servicos/downloads'); // Execucao e limpeza de downloads
 const letraMod = tentarCarregar('../servicos/letra'); // Letra por nome: transcreve internamente, manda so texto
+const identificarMod = tentarCarregar('../servicos/identificarMusica'); // "Que musica e essa?" no audio: Shazam + fallback pela letra
 const busca = tentarCarregar('../apis/busca'); // Busca de midia e busca factual em cadeia
 const financeiro = tentarCarregar('../apis/financeiro'); // Cotacao/economia estruturada (brapi, Twelve, CoinGecko, BCB)
 const linguagensMod = tentarCarregar('../linguagens'); // Resolucao e pos-ajuste de linguagem
@@ -311,6 +312,60 @@ function pegarMsgDocumentoCitada(msgOriginal) {
       (q.documentWithCaptionMessage && q.documentWithCaptionMessage.message &&
         q.documentWithCaptionMessage.message.documentMessage));
     if (doc) return { key: msgOriginal.key, message: { documentMessage: doc }, documento: doc };
+  } catch {}
+  return null;
+}
+
+// Documento que e audio (MP3 mandado como arquivo): mimetype ou extensao.
+function ehDocumentoAudio(doc) {
+  if (!doc) return false;
+  const mime = String(doc.mimetype || '').toLowerCase();
+  if (mime.startsWith('audio/')) return true;
+  return /\.(mp3|ogg|opus|wav|m4a|aac|flac)$/i.test(String(doc.fileName || ''));
+}
+
+function desembrulharDocumento(m) {
+  if (!m) return null;
+  if (m.documentMessage) return m.documentMessage;
+  const comLegenda = m.documentWithCaptionMessage;
+  if (comLegenda && comLegenda.message && comLegenda.message.documentMessage) {
+    return comLegenda.message.documentMessage;
+  }
+  return null;
+}
+
+// Audio alvo do "que musica e essa?": audio/documento-audio da propria
+// mensagem (legenda) ou citado (respondeu marcando o audio).
+function pegarMsgAudioAlvo(msgOriginal) {
+  try {
+    const m = (msgOriginal && msgOriginal.message) || {};
+    if (m.audioMessage) {
+      return { msg: msgOriginal, mimetype: m.audioMessage.mimetype || 'audio/ogg', nomeArquivo: 'audio.ogg' };
+    }
+    const docProprio = desembrulharDocumento(m);
+    if (docProprio && ehDocumentoAudio(docProprio)) {
+      return {
+        msg: { key: msgOriginal.key, message: { documentMessage: docProprio } },
+        mimetype: docProprio.mimetype || '',
+        nomeArquivo: docProprio.fileName || 'musica.mp3'
+      };
+    }
+    const ctx = (m.extendedTextMessage && m.extendedTextMessage.contextInfo) ||
+      (m.documentMessage && m.documentMessage.contextInfo) ||
+      (m.imageMessage && m.imageMessage.contextInfo) ||
+      (m.audioMessage && m.audioMessage.contextInfo) || null;
+    const q = ctx && ctx.quotedMessage ? ctx.quotedMessage : null;
+    if (q && q.audioMessage) {
+      return { msg: { key: msgOriginal.key, message: q }, mimetype: q.audioMessage.mimetype || 'audio/ogg', nomeArquivo: 'audio.ogg' };
+    }
+    const docCitado = desembrulharDocumento(q);
+    if (docCitado && ehDocumentoAudio(docCitado)) {
+      return {
+        msg: { key: msgOriginal.key, message: { documentMessage: docCitado } },
+        mimetype: docCitado.mimetype || '',
+        nomeArquivo: docCitado.fileName || 'musica.mp3'
+      };
+    }
   } catch {}
   return null;
 }
@@ -1581,6 +1636,89 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
 
     let textoResposta = ''; // Resposta final a ser enviada
 
+    // "Que musica e essa?" citando audio/MP3 ou na legenda: Shazam
+    // reconhece pela melodia; nao achou, tenta pela letra transcrita.
+    try {
+      if (identificarMod && identificarMod.ehPedidoIdentificar(dados.texto)) {
+        const alvoAudio = pegarMsgAudioAlvo(msgOriginal);
+        if (!alvoAudio) {
+          await responder(sock, dados,
+            'Manda o áudio ou responde marcando ele que eu identifico a música. 🤨', msgOriginal);
+          await concluirAmpulheta();
+          return;
+        }
+        let bufferAudio = null;
+        try { bufferAudio = await baixarBufferDocumento(sock, alvoAudio.msg); } catch (e) {
+          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-identificar-download', e, { fatal: true });
+        }
+        if (!bufferAudio || !bufferAudio.length) {
+          logChamada.marcarErroFatal('nao consegui baixar o audio pra identificar');
+          await responder(sock, dados,
+            'Não consegui baixar esse áudio pra identificar. Manda de novo. 🤨', msgOriginal);
+          await concluirAmpulheta();
+          return;
+        }
+        const identificado = await identificarMod.identificarPorAudio(bufferAudio, {
+          mimetype: alvoAudio.mimetype,
+          nomeArquivo: alvoAudio.nomeArquivo
+        });
+        if (identificado && identificado.ok) {
+          const respostaId = 'É *' + identificado.titulo + '*' +
+            (identificado.artista ? ' — ' + identificado.artista : '') + ' 🤨';
+          salvarTrocaCurta(dados, respostaId);
+          bufferAudio = null;
+          await responder(sock, dados, respostaId, msgOriginal);
+          await concluirAmpulheta();
+          return;
+        }
+        // Fallback pela letra: transcreve e busca o trecho ouvido.
+        let trechoOuvido = '';
+        let provavel = null;
+        try {
+          if (letraMod && typeof letraMod.transcreverAudio === 'function' &&
+              busca && typeof busca.buscarMusica === 'function') {
+            const transcricao = await letraMod.transcreverAudio(bufferAudio, alvoAudio.nomeArquivo);
+            trechoOuvido = identificarMod.extrairTrechoLetra(transcricao && transcricao.texto);
+            if (trechoOuvido) {
+              const achada = await busca.buscarMusica(trechoOuvido);
+              const opcoes = (achada && Array.isArray(achada.opcoes)) ? achada.opcoes : [];
+              if (achada && achada.certeza && achada.escolhida) provavel = achada.escolhida;
+              else if (opcoes.length && !opcoes[0].penalidadeForte && Number(opcoes[0].pontos) >= 15) {
+                provavel = opcoes[0];
+              }
+            }
+          }
+        } catch (e) {
+          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-identificar-letra', e, {});
+        }
+        bufferAudio = null; // bruto nao fica guardado
+        logChamada.marcarErroFatal('nao identifiquei a musica: ' +
+          ((identificado && identificado.motivo) || 'sem-match'));
+        let respostaFalha;
+        if (provavel) {
+          respostaFalha = 'Não reconheci direto, mas pela letra que ouvi ("' + trechoOuvido +
+            '") parece ser: *' + provavel.titulo + '*' +
+            (provavel.canal ? ' — ' + provavel.canal : '') + ' 🤨';
+        } else if (identificado && identificado.motivo === 'sem-assinatura') {
+          respostaFalha = 'O reconhecimento de música não está ativo: falta assinar o plano ' +
+            'grátis da Shazam na RapidAPI. Pede pra minha dona. 🤨';
+        } else if (trechoOuvido) {
+          respostaFalha = 'Não consegui identificar essa. O que ouvi foi: "' + trechoOuvido + '" 🤨';
+        } else {
+          respostaFalha = 'Não consegui identificar essa música. Tenta um trecho mais longo ou com a parte cantada. 🤨';
+        }
+        salvarTrocaCurta(dados, respostaFalha);
+        await responder(sock, dados, respostaFalha, msgOriginal);
+        await concluirAmpulheta();
+        return;
+      }
+    } catch (e) {
+      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-identificar', e, { chatId: dados.chatId, fatal: true });
+      await responder(sock, dados, 'Não consegui identificar essa música agora. Tenta de novo daqui a pouco. 🤨', msgOriginal);
+      await concluirAmpulheta();
+      return;
+    }
+
     // Letra por nome antes do download/LLM: mesmo esquema de busca,
     // certeza e opcoes do MP3, mas o usuario recebe so o texto.
     try {
@@ -2032,6 +2170,9 @@ function classificarTipoChamada(dados) {
         return { tipo: 'financeiro', recusado: Boolean(classFin.escopoCompraVenda) };
       }
     }
+    if (identificarMod && identificarMod.ehPedidoIdentificar(texto)) {
+      return { tipo: 'identificar musica', recusado: false };
+    }
     if (letraMod && typeof letraMod.analisarPedidoLetra === 'function' &&
         letraMod.analisarPedidoLetra(texto)) {
       return { tipo: 'letra', recusado: false };
@@ -2079,4 +2220,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, classificarTipoChamada, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, REGRA_PRECISAO_TERMOS };
+module.exports = { orquestrar, classificarTipoChamada, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS };

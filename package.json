@@ -10,6 +10,8 @@
   "dependencies": {
     "@whiskeysockets/baileys": "^7.0.2",
     "dotenv": "^16.4.5",
+    "mpg123-decoder": "^1.0.3",
+    "ogg-opus-decoder": "^1.7.5",
     "pino": "^9.3.2"
   }
 }
