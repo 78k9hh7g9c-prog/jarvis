@@ -610,9 +610,10 @@ function formatarDuracao(seg) {
 }
 
 // Memoria em RAM do parametro de busca que funcionou, por host+caminho.
-// Ao vivo (2026-12-24) query+q juntos deram HTTP 422 (parametro
-// obrigatorio faltando), entao o nome certo e descoberto tentando
-// variantes so em 422/400 — chamada rejeitada assim nao e cobrada.
+// Ao vivo (2026-12-24 04:08) o log provou: /youtube/search exige
+// query+page juntos (sem page = HTTP 422 "missing page"; query+page =
+// HTTP 200). Entao query+page=1 e a primeira tentativa; as variantes
+// ficam so como reserva em 422/400 — chamada rejeitada nao e cobrada.
 const parametroBuscaQueFuncionou = new Map();
 const PARAMETROS_BUSCA = ['query', 'q', 'search', 'keyword', 'keywords', 'term', 'text', 'name', 'title', 'search_query'];
 
@@ -641,8 +642,9 @@ async function buscarYoutubePorNome(termo) {
   const destino = resolverDestinoBusca();
   const chave = chaveMemoriaFormato(destino);
   const lembrado = parametroBuscaQueFuncionou.get(chave);
-  // Tentativas: lembrado primeiro; variantes sozinhas; por fim as mais
-  // provaveis com page=1, caso a API exija pagina junto.
+  // Tentativas: lembrado primeiro; depois query+page=1, o formato que
+  // o log ao vivo provou ser o certo; variantes sozinhas e search+page
+  // so como reserva, se um dia a API mudar o parametro exigido.
   const tentativas = [];
   const vistos = new Set();
   const adicionar = (parametro, comPagina) => {
@@ -650,8 +652,8 @@ async function buscarYoutubePorNome(termo) {
     if (!vistos.has(id)) { vistos.add(id); tentativas.push({ parametro, comPagina }); }
   };
   if (lembrado) adicionar(lembrado.parametro, lembrado.comPagina);
-  for (const p of PARAMETROS_BUSCA) adicionar(p, false);
   adicionar('query', true);
+  for (const p of PARAMETROS_BUSCA) adicionar(p, false);
   adicionar('search', true);
 
   let ultimoStatus = 0;
