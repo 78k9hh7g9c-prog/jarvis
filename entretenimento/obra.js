@@ -49,11 +49,19 @@ function extrairTituloDaFoto(descricao) {
   }
   const entreAspas = texto.match(/["“]([^"”]{2,60})["”]/);
   if (entreAspas && /[A-Za-zÀ-ÿ]/.test(entreAspas[1])) return entreAspas[1].trim();
-  const caixaAlta = texto.match(/\b([A-Z][A-Z0-9]{2,}(?:\s+[A-Z][A-Z0-9]+){0,3}[!?:]?)(?![A-Z0-9])/);
-  if (caixaAlta && !/^(OFF|ON|TV|HD|SD|NETFLIX|SYFY)$/.test(caixaAlta[1].replace(/[!?:]+$/, ''))) {
-    return caixaAlta[1].trim();
-  }
-  return '';
+  // Todos os trechos em caixa alta, nao so o primeiro: poster pode ter
+  // palavra solta antes do titulo (o "OFF" na arma do poster de HAPPY!).
+  // Palavra de selo/canal nao e titulo; entre os restantes, titulo com
+  // "!" vence, depois o mais longo.
+  const EXCLUIDAS = new Set(['OFF', 'ON', 'TV', 'HD', 'SD', 'NETFLIX', 'SYFY', 'HBO', 'MAX']);
+  const candidatos = [...texto.matchAll(/\b([A-Z][A-Z0-9]{2,}(?:\s+[A-Z][A-Z0-9]+){0,3}[!?:]?)(?![A-Z0-9])/g)]
+    .map((m) => m[1].trim())
+    .map((c) => c.split(/\s+/).filter((p) => !EXCLUIDAS.has(p.replace(/[!?:]+$/, ''))).join(' '))
+    .filter((c) => c.replace(/[!?:]+$/, '').length >= 3);
+  if (!candidatos.length) return '';
+  candidatos.sort((a, b) =>
+    ((/[!]$/.test(b) ? 1 : 0) - (/[!]$/.test(a) ? 1 : 0)) || (b.length - a.length));
+  return candidatos[0];
 }
 
 const PALAVRAS_PEDIDO = new Set([
@@ -107,12 +115,51 @@ function montarPromptObra({ texto = '', titulo = '', descricaoFoto = '', context
       ? `A pessoa chamou de ${ROTULO_TIPO[tipoPedido] || tipoPedido}, mas a fonte confirma que e ${ROTULO_TIPO[tipoEncontrado] || tipoEncontrado}: abra corrigindo o tipo com naturalidade (ex.: "Achei como ${ROTULO_TIPO[tipoEncontrado] || tipoEncontrado}, nao ${ROTULO_TIPO[tipoPedido] || tipoPedido}:") e siga com a sinopse da fonte.`
       : '',
     'Use o titulo exato da obra como aparece no material/foto; palavra traduzida no pedido (ex.: "feliz" para Happy!) nao e outro titulo.',
+    'Se o material falar de OUTRA obra (titulo diferente do identificado), ignore esse material e diga que nao confirmou a sinopse — nunca entregue a sinopse da obra errada.',
+    'Sinopse em portugues brasileiro: traduza e resuma a sinopse da fonte com suas palavras, nunca cole o texto em ingles da fonte.',
     'Nao invente elenco, personagens, trama, anos, temporadas nem onde assistir: o que nao estiver no material, diga que nao confirmou.',
     titulo ? `\nObra identificada: ${titulo}` : '',
     contextoFotoFala ? `\nContexto foto + fala:\n${contextoFotoFala}` : (descricaoFoto ? `\nDescricao da foto citada/mandada: ${String(descricaoFoto).slice(0, 1200)}` : ''),
     `\nPedido: ${texto}`,
     `\nMaterial refinado da busca:\n${(baseFactual && baseFactual.blocoRefinado) || ''}`
   ].filter(Boolean).join('\n');
+}
+
+// Emoji de entretenimento deterministico, sem depender do LLM nem do
+// pos-ajuste: abre com 🎬 e fecha com 🍿, tirando emoji solto das pontas.
+function aplicarEmojiObra(texto) {
+  const limpo = String(texto || '').trim()
+    .replace(/^[🎬🍿🙄💡✨\s]+/u, '')
+    .replace(/[🎬🍿🙄💡✨\s]+$/u, '')
+    .trim();
+  if (!limpo) return limpo;
+  return `🎬 ${limpo} 🍿`;
+}
+
+// Busca factual generica (fallback da cascata) so vale se algum trecho
+// for da obra do titulo exato: titulo do trecho precisa conter o titulo
+// pedido como frase inteira. Trecho de outra obra (Off Campus numa
+// busca por Happy!) e descartado; sem trecho da obra, sem base.
+function filtrarBaseFactualPorTitulo(base, titulo) {
+  if (!base || !titulo) return null;
+  const alvo = limparPedido(titulo).replace(/^(the|a|an|o|os|as|um|uma)\s+/, '');
+  if (!alvo) return null;
+  const trechos = Array.isArray(base.trechos) ? base.trechos : [];
+  const daObra = trechos.filter((t) => {
+    const tituloTrecho = ' ' + limparPedido(t && t.titulo) + ' ';
+    return tituloTrecho.includes(' ' + alvo + ' ') ||
+      tituloTrecho.trim() === alvo;
+  });
+  if (!daObra.length) return null;
+  return {
+    ...base,
+    trechos: daObra,
+    blocoRefinado: daObra.slice(0, 3)
+      .map((t, i) => (i + 1) + '. ' + t.titulo + (t.link ? ' [' + t.link + ']' : '') + ': ' + (t.trecho || ''))
+      .join('\n'),
+    linksPermitidos: daObra.map((t) => t.link).filter(Boolean),
+    semBase: false
+  };
 }
 
 module.exports = {
@@ -122,5 +169,7 @@ module.exports = {
   montarConsultaObra,
   temBaseObra,
   respostaSemBaseObra,
-  montarPromptObra
+  montarPromptObra,
+  aplicarEmojiObra,
+  filtrarBaseFactualPorTitulo
 };

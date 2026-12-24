@@ -388,9 +388,16 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
   // Cascata de entretenimento: principal do tipo pedido, depois as outras
   // fontes sucessivamente; so sem resultado compativel em nenhuma cai na
   // busca factual anti-invencao (Wikipedia na cadeia).
-  let baseFactual = await obraMod.buscarObra({ titulo, tipo });
+  let baseFactual = await obraMod.buscarObra({
+    titulo, tipo,
+    contexto: [descricaoFoto, dados.textoCitado, texto].filter(Boolean).join('\n')
+  });
   if (!obraMod.temBaseObra(baseFactual)) {
-    baseFactual = await prepararBaseFactual(consulta);
+    // Fallback generico so com trecho da obra do titulo exato: busca que
+    // devolve outra obra nao vira sinopse (HAPPY! nao vira Off Campus).
+    const generica = await prepararBaseFactual(consulta);
+    baseFactual = obraMod.filtrarBaseFactualPorTitulo(generica, titulo) ||
+      { blocoRefinado: '', semBase: true, contradicoes: [], linksPermitidos: [] };
     console.log(`[entretenimento] fonte=busca-factual tipoPedido=${tipo} resultado=${obraMod.temBaseObra(baseFactual) ? 'achou' : 'nao-achou'}`);
   }
   if (!obraMod.temBaseObra(baseFactual)) {
@@ -408,7 +415,9 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
     texto, titulo, descricaoFoto, contextoFotoFala, baseFactual, continuacao,
     tipoPedido: tipo, tipoEncontrado
   }) + instrucaoLinguagem;
-  const textoResposta = await llm.responder(prompt, dados.textoCitado);
+  // 🎬...🍿 deterministico aqui, sem depender do LLM/pos-ajuste.
+  const textoResposta = obraMod.aplicarEmojiObra(
+    await llm.responder(prompt, dados.textoCitado));
   return {
     textoResposta,
     contextoInvariantes: {
