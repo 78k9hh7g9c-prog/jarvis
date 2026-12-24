@@ -6,6 +6,8 @@ const matematica = require('./matematica');
 const programacao = require('./programacao');
 const geral = require('./geral');
 const { detectarLatex } = require('./latex');
+const { ajustarFormatacao } = require('./formatacao');
+const { ajustarEmojis } = require('./emoji');
 
 function detectarDominiosNoTrecho(trecho) {
   const s = String(trecho || '').trim();
@@ -18,7 +20,7 @@ function detectarDominiosNoTrecho(trecho) {
   return ativos;
 }
 
-function comporPosAjuste(dominios) {
+function comporPosAjuste(dominios, nomeCombinado) {
   return (texto) => {
     let t = String(texto || '');
     for (const dominio of dominios) {
@@ -26,7 +28,8 @@ function comporPosAjuste(dominios) {
         t = dominio.posAjuste(t);
       }
     }
-    return t;
+    t = ajustarFormatacao(t);
+    return ajustarEmojis(t, nomeCombinado);
   };
 }
 
@@ -47,19 +50,24 @@ function resolverLinguagem(textoUsuario = '', textoCitado = '') {
   }
 
   if (ativos.length === 1) {
+    const unico = ativos[0];
     return {
-      nome: ativos[0].nome,
+      nome: unico.nome,
       dominios: ativos,
-      instrucao: ativos[0].instrucao,
-      posAjuste: ativos[0].posAjuste
+      instrucao: unico.instrucao,
+      posAjuste: (texto) => {
+        const base = typeof unico.posAjuste === 'function' ? unico.posAjuste(texto) : texto;
+        return ajustarEmojis(ajustarFormatacao(base), unico.nome);
+      }
     };
   }
 
+  const nomeCombinado = ativos.map((d) => d.nome).join('+');
   return {
-    nome: ativos.map((d) => d.nome).join('+'),
+    nome: nomeCombinado,
     dominios: ativos,
     instrucao: ativos.map((d) => d.instrucao).join('\n'),
-    posAjuste: comporPosAjuste(ativos)
+    posAjuste: comporPosAjuste(ativos, nomeCombinado)
   };
 }
 
