@@ -37,6 +37,7 @@ const curta = tentarCarregar('../ferramentas/memoria/curta'); // Janela situacio
 const fatos = tentarCarregar('../ferramentas/memoria/fatos'); // Dono da verdade e da disputa
 const temas = tentarCarregar('../ferramentas/memoria/temas'); // Apresentacao por tema de fatos aprovados
 const downloads = tentarCarregar('../servicos/downloads'); // Execucao e limpeza de downloads
+const letraMod = tentarCarregar('../servicos/letra'); // Letra por nome: transcreve internamente, manda so texto
 const busca = tentarCarregar('../apis/busca'); // Busca de midia e busca factual em cadeia
 const financeiro = tentarCarregar('../apis/financeiro'); // Cotacao/economia estruturada (brapi, Twelve, CoinGecko, BCB)
 const linguagensMod = tentarCarregar('../linguagens'); // Resolucao e pos-ajuste de linguagem
@@ -377,6 +378,78 @@ async function buscarOpcoesMidiaPorNome(nome, tipo) {
     return await busca.buscarVideo(nome);
   }
   return { opcoes: [] };
+}
+
+// Manda texto longo em partes sequenciais, sem repetir trecho e sem
+// oferta de PV no meio (letra inteira vai de uma vez).
+async function enviarTextoEmPartes(sock, dados, texto, msgOriginal) {
+  const partes = dividirTexto(texto, 3500);
+  for (let i = 0; i < partes.length; i++) {
+    await enviarTextoUnico(sock, dados.chatId, partes[i], i === 0 ? msgOriginal : null, dados);
+  }
+}
+
+// Letra da escolhida: so texto, nunca audio. Com pedido de traducao,
+// manda direto traduzida (ou avisa que ja e portugues). Sem pedido e
+// em outro idioma, oferece traducao com pendente pra responder "sim".
+async function enviarLetra(sock, dados, msgOriginal, escolhida, querTraducao, chave) {
+  const resultado = await letraMod.obterLetra(escolhida);
+  if (!resultado || resultado.erro) {
+    await responder(sock, dados, (resultado && resultado.erro) ||
+      'Não consegui transcrever essa música agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
+    return;
+  }
+  const cabecalho = '*' + resultado.titulo + '*\n' +
+    '(transcrição do áudio, pode ter erro de ouvido) ☺️🎶\n\n';
+  if (querTraducao) {
+    if (resultado.ehPortugues) {
+      await enviarTextoEmPartes(sock, dados,
+        'Essa já tá em português. ☺️🎶\n' + cabecalho + resultado.texto, msgOriginal);
+      salvarTrocaCurta(dados, 'Letra de ' + resultado.titulo + ' (já em português)');
+      return;
+    }
+    try {
+      const traducao = await letraMod.traduzirParaPortugues(resultado.texto, resultado.titulo);
+      await enviarTextoEmPartes(sock, dados,
+        '*' + resultado.titulo + '* (traduzida pra português)\n' +
+        '(transcrição do áudio, pode ter erro de ouvido) ☺️🎶\n\n' + traducao, msgOriginal);
+      salvarTrocaCurta(dados, 'Letra traduzida de ' + resultado.titulo);
+      return;
+    } catch (e) {
+      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra-traducao', e, {});
+      await enviarTextoEmPartes(sock, dados,
+        'Não consegui traduzir agora, vai a original. ☺️🎶\n' + cabecalho + resultado.texto, msgOriginal);
+      salvarTrocaCurta(dados, 'Letra de ' + resultado.titulo);
+      return;
+    }
+  }
+  await enviarTextoEmPartes(sock, dados, cabecalho + resultado.texto, msgOriginal);
+  salvarTrocaCurta(dados, 'Letra de ' + resultado.titulo);
+  if (resultado.ehPortugues === false) {
+    definirPendente(pendentesDownload, chave, {
+      aguardandoTraducaoLetra: true,
+      titulo: resultado.titulo,
+      texto: resultado.texto,
+      criadoEm: Date.now()
+    });
+    await responder(sock, dados, 'Quer traduzida pra português? ☺️🎶', msgOriginal);
+  }
+}
+
+// Resposta curta a pendente de download/letra ("2", "sim") entra mesmo
+// sem chamar o bot no grupo, igual oferta de PV e ticker.
+function temPendenteDownloadPara(dados) {
+  if (!dados || !dados.ehGrupo) return false;
+  const pendDl = pendentesDownload.get(chavePendente(dados));
+  if (!pendDl || pendenteDownloadExpirou(pendDl)) return false;
+  const t = textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim();
+  if (pendDl.aguardandoTraducaoLetra) {
+    return /^(sim|quero|manda|pode|traduz|nao|não|deixa)$/.test(t) || /\btraduz/.test(t);
+  }
+  if (Array.isArray(pendDl.opcoes) && pendDl.opcoes.length) {
+    return /^[123]$/.test(t) || /^(primeira|segunda|terceira|nenhuma|nenhum)$/.test(t);
+  }
+  return false;
 }
 
 // Normaliza os itens crus retornados por apis/busca.js em { titulo, trecho, link }
@@ -1059,6 +1132,37 @@ async function orquestrar(sock, dados, msgOriginal) {
     // Continuar no PV: aceite/recusa de oferta ou pedido direto.
     if (await tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, concluirAmpulheta)) return;
 
+    // Oferta de traducao da letra: "sim" traduz a letra ja transcrita,
+    // sem re-buscar nem re-transcrever. Recusa descarta.
+    if (pendDl && pendDl.aguardandoTraducaoLetra) {
+      const tCurto = textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim();
+      const aceitou = /^(sim|quero|manda|pode|traduz)$/.test(tCurto) || /\btraduz/.test(tCurto);
+      const recusou = /^(nao|não|deixa)$/.test(tCurto);
+      if (aceitou || recusou) {
+        const pendLetra = pendDl;
+        apagarPendente(pendentesDownload, chave);
+        if (recusou) {
+          await responder(sock, dados, 'Beleza, fica a original. ☺️🎶', msgOriginal);
+          await concluirAmpulheta();
+          return;
+        }
+        try {
+          const traducao = await letraMod.traduzirParaPortugues(pendLetra.texto, pendLetra.titulo);
+          await enviarTextoEmPartes(sock, dados,
+            '*' + pendLetra.titulo + '* (traduzida pra português) ☺️🎶\n\n' + traducao, msgOriginal);
+          salvarTrocaCurta(dados, 'Letra traduzida de ' + pendLetra.titulo);
+        } catch (e) {
+          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra-traducao-oferta', e, {});
+          await responder(sock, dados, 'Não consegui traduzir agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
+        }
+        await concluirAmpulheta();
+        return;
+      }
+      // Assunto mudou: nao prende a conversa na oferta.
+      apagarPendente(pendentesDownload, chave);
+      pendDl = null;
+    }
+
     // Escolha de formato ('musica' ou 'video') apos pergunta de formato de um link pendente
     if (pendDl && pendDl.aguardandoFormato && pendDl.link) {
       const formatoEscolhido = interpretarEscolhaFormato(dados.texto); // Identifica 'musica' ou 'video'
@@ -1094,7 +1198,7 @@ async function orquestrar(sock, dados, msgOriginal) {
         : null;
       if (interpretada && interpretada.precisaNovaBusca) {
         apagarPendente(pendentesDownload, chave);
-        await responder(sock, dados, 'Beleza. Manda o nome certinho, com o artista se souber. ' + ((pendDl.tipo || 'musica') === 'musica' ? '🤨' : '🙄'), msgOriginal);
+        await responder(sock, dados, 'Beleza. Manda o nome certinho, com o artista se souber. ' + (pendDl.intencao === 'letra' ? '☺️🎶' : (pendDl.tipo || 'musica') === 'musica' ? '🤨' : '🙄'), msgOriginal);
         await concluirAmpulheta();
         return;
       }
@@ -1102,12 +1206,18 @@ async function orquestrar(sock, dados, msgOriginal) {
       if (escolhida || eSoNumero(dados.texto)) {
         apagarPendente(pendentesDownload, chave);
         if (!escolhida) {
-          await responder(sock, dados, 'Nao achei essa opcao. Manda de novo o nome que eu busco. ' + ((pendDl.tipo || 'musica') === 'musica' ? '🤨' : '🙄'), msgOriginal);
+          await responder(sock, dados, 'Nao achei essa opcao. Manda de novo o nome que eu busco. ' + (pendDl.intencao === 'letra' ? '☺️🎶' : (pendDl.tipo || 'musica') === 'musica' ? '🤨' : '🙄'), msgOriginal);
           await concluirAmpulheta();
           return;
         }
         try {
           const tipo = pendDl.tipo || 'musica';
+          // Intencao letra: so texto, audio so interno pra transcrever.
+          if (pendDl.intencao === 'letra') {
+            await enviarLetra(sock, dados, msgOriginal, escolhida, Boolean(pendDl.querTraducao), chave);
+            await concluirAmpulheta();
+            return;
+          }
           // Mesmo canal de sempre: musica vai pra API MP3 do env.
           const textoParaBaixar = 'baixa ' + tipo + ' ' + escolhida.link;
           const resDl = downloads ? await downloads.processarDownload(textoParaBaixar, '') : null;
@@ -1317,6 +1427,63 @@ async function orquestrar(sock, dados, msgOriginal) {
       '\n' + identidade.notaContextoIdentidade(); // Diretriz + Luares/lua + recado + identidade verdadeira
 
     let textoResposta = ''; // Resposta final a ser enviada
+
+    // Letra por nome antes do download/LLM: mesmo esquema de busca,
+    // certeza e opcoes do MP3, mas o usuario recebe so o texto.
+    try {
+      const pedidoLetra = letraMod && typeof letraMod.analisarPedidoLetra === 'function'
+        ? letraMod.analisarPedidoLetra(dados.texto)
+        : null;
+      if (pedidoLetra) {
+        const nomeLetra = letraMod.extrairNomeLetra(dados.texto, busca && busca.limparNome);
+        if (!nomeLetra) {
+          await responder(sock, dados, 'Manda o nome da música que eu busco a letra. ☺️🎶', msgOriginal);
+          await concluirAmpulheta();
+          return;
+        }
+        const resultadoLetra = await buscarOpcoesMidiaPorNome(nomeLetra, 'musica');
+        if (resultadoLetra.erroBusca) {
+          await responder(sock, dados, resultadoLetra.erro ||
+            'A busca de musica falhou agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
+          await concluirAmpulheta();
+          return;
+        }
+        if (resultadoLetra.certeza && resultadoLetra.escolhida) {
+          await responder(sock, dados, 'Achei: ' + resultadoLetra.escolhida.titulo + ' ☺️🎶', msgOriginal);
+          await enviarLetra(sock, dados, msgOriginal, resultadoLetra.escolhida,
+            Boolean(pedidoLetra.querTraducao), chave);
+          await concluirAmpulheta();
+          return;
+        }
+        const opcoesLetra = Array.isArray(resultadoLetra.opcoes) ? resultadoLetra.opcoes.slice(0, 3) : [];
+        if (!opcoesLetra.length) {
+          await responder(sock, dados,
+            'Não achei por esse nome. Manda o nome certinho, com o artista se souber. ☺️🎶', msgOriginal);
+          await concluirAmpulheta();
+          return;
+        }
+        definirPendente(pendentesDownload, chave, {
+          opcoes: opcoesLetra,
+          tipo: 'musica',
+          intencao: 'letra',
+          querTraducao: Boolean(pedidoLetra.querTraducao),
+          criadoEm: Date.now()
+        });
+        const listaLetra = opcoesLetra.map((o, i) => {
+          const extras = [o.canal, o.duracaoTexto].filter(Boolean).join(' · ');
+          return (i + 1) + '. ' + o.titulo + (extras ? ' — ' + extras : '');
+        }).join('\n');
+        await responder(sock, dados,
+          'Achei essas. Qual tu quer? ☺️🎶\n' + listaLetra + '\nResponde só o número.', msgOriginal);
+        await concluirAmpulheta();
+        return;
+      }
+    } catch (e) {
+      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra', e, { chatId: dados.chatId });
+      await responder(sock, dados, 'Não consegui pegar a letra agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
+      await concluirAmpulheta();
+      return;
+    }
 
     // Fluxo dedicado de downloads antes do LLM
     try {
@@ -1563,4 +1730,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, ehPedidoResumoEstudo };
+module.exports = { orquestrar, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo };
