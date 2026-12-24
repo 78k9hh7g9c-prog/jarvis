@@ -11,8 +11,8 @@ process.env.DONA_NOME = 'Luares';
 process.env.DONA_APELIDOS = 'Lu';
 process.env.JARVES_MEMORIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-autoridade-'));
 
-const autoridade = require('./autoridade');
-const { classificarLuares } = require('./luares');
+const autoridade = require('../core/autoridade');
+const { classificarLuares } = require('../core/luares');
 
 const FRASE_RECADO =
   'Se a Luares quiser isso, ela me pede direto. Recado de terceiro não vale como ordem dela. 🙄';
@@ -124,7 +124,7 @@ test('ponta a ponta: burla recusada sem LLM, aviso no PV com dedupe, dona ok', a
     const resolvido = require.resolve(caminho);
     require.cache[resolvido] = { id: resolvido, filename: resolvido, loaded: true, exports };
   }
-  stub('./llm', {
+  stub('../core/llm', {
     responder: async (prompt) => {
       prompts.push(prompt);
       return 'Resposta normal.';
@@ -156,8 +156,8 @@ test('ponta a ponta: burla recusada sem LLM, aviso no PV com dedupe, dona ok', a
     limparGrupo: () => { limpezas++; return { ok: true }; },
     limparTudo: () => { limpezas++; return { ok: true }; }
   });
-  delete require.cache[require.resolve('./orquestrador')];
-  const { orquestrar } = require('./orquestrador');
+  delete require.cache[require.resolve('../core/orquestrador')];
+  const { orquestrar } = require('../core/orquestrador');
   const { lerMensagem, definirInicio } = require('../whatsapp/leitor');
   definirInicio(Date.now() - 60000);
 

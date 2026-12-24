@@ -5,10 +5,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { criarCurta } = require('./curta');
-const { criarFatos } = require('./fatos');
-const { criarTemas } = require('./temas');
-const textoUtil = require('./texto');
+const { criarCurta } = require('../ferramentas/memoria/curta');
+const { criarFatos } = require('../ferramentas/memoria/fatos');
+const { criarTemas } = require('../ferramentas/memoria/temas');
+const textoUtil = require('../ferramentas/memoria/texto');
 
 function pastaTemp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-memoria-'));

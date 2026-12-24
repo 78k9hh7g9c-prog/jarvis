@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { classificarLuares } = require('./luares');
+const { classificarLuares } = require('../core/luares');
 
 test('dona clara: vocativo, acao de pessoa e pedido direcionado', () => {
   for (const frase of [

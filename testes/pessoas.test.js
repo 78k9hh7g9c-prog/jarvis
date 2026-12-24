@@ -6,9 +6,9 @@ const assert = require('node:assert');
 process.env.DONA_NUMERO = '5511999990002'; // ficticio, so para o teste
 process.env.DONA_NOME = 'Luares';
 
-const pessoasUtil = require('./pessoas');
-const { lerMensagem, definirInicio } = require('./leitor');
-const { enviarTextoUnico } = require('./responder');
+const pessoasUtil = require('../whatsapp/pessoas');
+const { lerMensagem, definirInicio } = require('../whatsapp/leitor');
+const { enviarTextoUnico } = require('../whatsapp/responder');
 
 definirInicio(Date.now() - 60000);
 

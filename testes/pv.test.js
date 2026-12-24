@@ -10,7 +10,7 @@ process.env.DONA_NUMERO = '5511999990002'; // ficticio
 process.env.DONA_NOME = 'Luares';
 process.env.JARVES_MEMORIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-pv-'));
 
-const pvMod = require('./pv');
+const pvMod = require('../core/pv');
 
 test('pedido direto, aceite, recusa e oferta do LLM', () => {
   for (const frase of ['Jarves, manda no PV', 'continua no privado', 'me chama no PV', 'segue no pv']) {
@@ -43,7 +43,7 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
     const resolvido = require.resolve(caminho);
     require.cache[resolvido] = { id: resolvido, filename: resolvido, loaded: true, exports };
   }
-  stub('./llm', {
+  stub('../core/llm', {
     responder: async (prompt) => {
       if (prompt.includes('explica tudo')) {
         return 'Comeco da explicacao. ' + 'detalhe '.repeat(160) +
@@ -81,8 +81,8 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
     limparGrupo: () => ({ ok: true }),
     limparTudo: () => ({ ok: true })
   });
-  delete require.cache[require.resolve('./orquestrador')];
-  const { orquestrar, temOfertaPVPara } = require('./orquestrador');
+  delete require.cache[require.resolve('../core/orquestrador')];
+  const { orquestrar, temOfertaPVPara } = require('../core/orquestrador');
   const { lerMensagem, definirInicio } = require('../whatsapp/leitor');
   definirInicio(Date.now() - 60000);
 
