@@ -10,7 +10,14 @@ const { buscarMidia, extrairIdYouTube } = require('../apis/midia'); // Consulta 
 const { registrarErro } = require('./erros'); // Registra erros no console sem salvar em disco
 const { validarUrlPublica } = require('./urlSegura'); // Bloqueia SSRF (rede interna/localhost)
 
-const TIMEOUT_MS = Number(process.env.DOWNLOAD_TIMEOUT_MS || 30000); // Tempo limite de download por item em ms
+const TIMEOUT_MINIMO_ARQUIVO_MS = 120000; // Minimo de 2 min para baixar o arquivo (1080p estourou 30s)
+
+// Tempo efetivo para baixar o arquivo de midia: DOWNLOAD_TIMEOUT_MS ausente,
+// invalido ou menor que o minimo usa 120000; maior que o minimo e respeitado.
+function obterTimeoutArquivoMs(valorBruto = process.env.DOWNLOAD_TIMEOUT_MS) {
+  const valor = Number(valorBruto);
+  return Number.isFinite(valor) && valor > TIMEOUT_MINIMO_ARQUIVO_MS ? valor : TIMEOUT_MINIMO_ARQUIVO_MS;
+}
 const MAX_ALBUM_ITEMS = Number(process.env.MAX_ALBUM_ITEMS || 15); // Limite maximo de itens baixados em album/carrossel
 const LIMPAR_TEMP = String(process.env.TEMP_CLEANUP_ENABLED || 'true').toLowerCase() !== 'false'; // Controla se arquivos temporarios serao apagados
 const BASE_TEMP = path.join(os.tmpdir(), 'jarves-midia'); // Pasta base temporaria usada pelos downloads
@@ -187,13 +194,15 @@ function detectarTipoArquivo(buffer, dicas = {}) {
 // Baixa uma URL de midia validando o destino (anti-SSRF) e revalidando cada
 // redirecionamento (max. 5), sem quebrar CDN assinada publica.
 async function baixarUrlMidia(urlInicial) {
+  const timeoutMs = obterTimeoutArquivoMs(); // Tempo efetivo desta etapa (minimo 120s)
+  console.log('[DOWNLOAD] baixando arquivo timeoutMs=' + timeoutMs); // Log sem URL assinada
   let atual = String(urlInicial || '');
   for (let salto = 0; salto <= 5; salto++) {
     const validacao = await validarUrlPublica(atual); // Confere esquema, host e IPs resolvidos
     if (!validacao.ok) throw new Error('URL de midia bloqueada (' + validacao.motivo + ')');
     const resp = await fetch(validacao.url, {
       redirect: 'manual', // Redirecionamento e tratado aqui para revalidar o destino
-      signal: AbortSignal.timeout(TIMEOUT_MS) // Aplica timeout na requisicao de download do arquivo
+      signal: AbortSignal.timeout(timeoutMs) // Aplica timeout na requisicao de download do arquivo
     });
     if (resp.status >= 300 && resp.status < 400 && resp.headers.get('location')) {
       if (salto === 5) throw new Error('Redirecionamentos demais ao baixar midia');
@@ -294,6 +303,8 @@ module.exports = {
   decidirTipo,
   detectarExtensao,
   detectarTipoArquivo,
+  obterTimeoutArquivoMs,
+  baixarUrlMidia,
   processarDownload,
   apagarArquivo,
   apagarPasta
