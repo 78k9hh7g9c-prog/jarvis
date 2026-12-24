@@ -11,3 +11,7 @@ temp/
 *.log
 *.zip
 .DS_Store
+ferramentas/memoria/*.json
+ferramentas/memoria/*.tmp
+ferramentas/memoria/*.corrompido.json
+qr.txt

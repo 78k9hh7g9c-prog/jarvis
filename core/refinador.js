@@ -4,14 +4,9 @@
 const MAX_TRECHOS_REFINADOS = 3; // Limite maximo de trechos filtrados por busca
 const LIMITE_TOTAL_REFINADO = 5000; // Teto maximo de caracteres do texto refinado final
 
-// Normaliza texto em minusculas e sem acentos para comparacoes internas
-function normalizarTexto(texto) {
-  return String(texto || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim(); // Padroniza caixa e acentos
-}
+const textoUtil = require('../ferramentas/memoria/texto'); // Normalizar/palavras-chave compartilhados
+
+const normalizarTexto = textoUtil.normalizarTexto;
 
 // Limpa espacos repetidos mantendo o texto sem cortes prematuros por trecho
 function limparEspacos(texto) {
@@ -29,22 +24,7 @@ function limitarTextoTotal(texto, limite = LIMITE_TOTAL_REFINADO) {
   return (ultimoEspaco > 200 ? corte.slice(0, ultimoEspaco) : corte) + '...'; // Finaliza dentro de 5000 caracteres
 }
 
-// Extrai palavras-chave relevantes ignorando palavras curtas e termos genericos comuns
-function extrairTermosChave(consulta) {
-  const tokens = normalizarTexto(consulta).split(/[^a-z0-9_]+/).filter(Boolean); // Divide tokens alfanumericos
-  const ignorar = new Set([
-    'a', 'o', 'as', 'os', 'um', 'uma', 'uns', 'umas',
-    'de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas',
-    'por', 'para', 'pra', 'com', 'sem', 'sob', 'sobre', 'entre',
-    'que', 'qual', 'quais', 'quem', 'onde', 'quando', 'como', 'porque',
-    'e', 'ou', 'mas', 'se', 'ja', 'isso', 'isto', 'aquilo', 'esse', 'essa',
-    'ano', 'anos', 'dia', 'dias', 'mes', 'meses', 'tempo', 'idade', 'ciclo', 'vida',
-    'pode', 'podem', 'ter', 'tem', 'tinha', 'sao', 'era', 'foi', 'ser', 'estar',
-    'dependendo', 'especie', 'especies', 'tipo', 'tipos', 'parte', 'partes', 'forma',
-    'geral', 'maioria', 'media', 'fonte', 'fontes', 'contexto', 'local', 'locais'
-  ]); // Palavras sem peso especifico para evitar falsas contradicoes
-  return tokens.filter((t) => t.length >= 3 && !ignorar.has(t)); // Mantem termos relevantes
-}
+const extrairTermosChave = textoUtil.palavrasChave;
 
 // Normaliza um trecho recebido (objeto ou string) preservando seu conteudo
 function normalizarTrecho(entrada, indice) {

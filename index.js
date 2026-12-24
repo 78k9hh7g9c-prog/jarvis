@@ -11,6 +11,15 @@ const { orquestrar } = require('./core/orquestrador');
 const { registrarErro } = require('./servicos/erros');
 const { enfileirar, jaProcessou } = require('./servicos/fila');
 
+// Memoria curta: janela situacional das 10 ultimas mensagens (so RAM).
+// Se falhar ao carregar, o bot segue sem ela em vez de cair.
+let curta = null;
+try {
+  curta = require('./ferramentas/memoria/curta');
+} catch (e) {
+  console.error('[memoria] curta nao carregou:', e.message);
+}
+
 // Erro que escapou de tudo: mostra na tela e continua ligado, não derruba
 process.on('uncaughtException', (e) => {
   try { registrarErro('index-uncaughtException', e, {}); } catch (e2) { console.error(e); }
@@ -21,8 +30,15 @@ process.on('unhandledRejection', (e) => {
 
 async function onMensagem(sock, msg) {
   try {
-    const dados = lerMensagem(sock, msg);
+    const dados = lerMensagem(sock, msg, { paraJanela: true });
     if (!dados) return;
+
+    // Le para se situar no assunto, mesmo sem ser chamado. Nao guarda
+    // conversa alheia: a janela e temporaria e some ao reiniciar.
+    try { if (curta) curta.alimentarJanela(dados); } catch (e) {
+      console.error('[memoria] janela situacional falhou:', e.message);
+    }
+    if (dados.ehGrupo && !dados.foiChamado && !dados.soReagir) return;
 
     // Não responde a mesma mensagem duas vezes, mesmo que o Baileys entregue duplicado.
     if (jaProcessou(dados.messageId)) return;

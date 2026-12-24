@@ -199,7 +199,7 @@ function detectarTamanho(texto, temAudio, duracaoAudio) {
 }
 
 // Le uma mensagem bruta do Baileys, aplica filtros e retorna objeto estruturado para o orquestrador
-function lerMensagem(sock, msg) {
+function lerMensagem(sock, msg, opcoes = {}) {
   if (!msg || !msg.key) return null; // Ignora estrutura invalida
   if (msg.key.fromMe) return null; // Ignora mensagens enviadas pelo proprio bot
 
@@ -318,9 +318,12 @@ function lerMensagem(sock, msg) {
   const reacaoSemChamadaOuResposta = ehReacaoCurtaFlag && !foiMarcado && !respondeuBot; // Reacao curta sem @ ou resposta ao bot
   const foiChamado = !ehGrupo ? true : (!reacaoSemChamadaOuResposta && (chamouJarvFlag || respondeuBot)); // Define se deve processar em grupo
 
-  if (ehGrupo && !foiChamado) {
+  if (ehGrupo && !foiChamado && !opcoes.paraJanela) {
     return null; // Em grupo, ignora mensagens nao direcionadas ao bot
   }
+  // Com paraJanela, a mensagem nao direcionada volta marcada foiChamado:false
+  // so para alimentar a janela situacional (ler as 10 ultimas e se situar).
+  // Quem chama decide nao responder; guardar conversa alheia, nunca.
 
   const duracaoAudio = (m.audioMessage && (m.audioMessage.seconds || m.audioMessage.duration)) || 0; // Duracao do audio em segundos
   const temLink = /https?:\/\/[^\s]+/i.test(texto); // Indica URL no texto

@@ -1,18 +1,10 @@
 // core/travas.js
 // Regras deterministicas complementares de permissao, links, memoria, disputa e limpeza final.
 
-// Remove acentos para facilitar comparacoes textuais
-function tirarAcento(t) {
-  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''); // Remove marcas diacriticas
-}
+const textoUtil = require('../ferramentas/memoria/texto'); // Normalizar/opiniao: uma versao so
 
-// Normaliza texto em minusculas, sem acento, sem simbolo e sem espacos extras
-function normalizarForte(texto) {
-  let t = tirarAcento(String(texto || '').toLowerCase()); // Converte para minusculas sem acento
-  t = t.replace(/[^a-z0-9 ]/g, ' '); // Substitui pontuacao e simbolos por espaco
-  t = t.replace(/\s+/g, ' ').trim(); // Colapsa espacos repetidos
-  return t; // Retorna texto normalizado
-}
+const tirarAcento = textoUtil.tirarAcento;
+const normalizarForte = textoUtil.normalizar;
 
 // Verifica se apenas a dona pode alterar a memoria do bot
 function podeMexerMemoria(ehDona) {
@@ -77,26 +69,19 @@ function textoCitadoUso(textoCitado) {
   return 'explicacao'; // Trata citacao como apoio contextual, nao como comando isolado
 }
 
-// Filtra opinioes puras sem justificativa ou fonte para evitar gravacao ruim na memoria
+// Opiniao sozinha nao salva na memoria. Com justificativa, quem decide e
+// fatos.js, exigindo embasamento de pesquisa e logica.
 function podeSalvarNaMemoria(texto) {
-  const t = String(texto || '').toLowerCase(); // Padroniza caixa para busca simples
-  const sinaisOpiniao = [
-    'eu acho', 'na minha opiniao', 'eu sinto', 'pra mim',
-    'eu prefiro', 'eu odeio', 'eu amo', 'eu gosto'
-  ]; // Marcadores subjetivos comuns
-  const eSoOpiniao = sinaisOpiniao.some((p) => t.includes(p)) && !t.includes('porque') && !t.includes('fonte'); // Identifica opiniao desacompanhada
-  if (eSoOpiniao) return false; // Bloqueia salvamento de opiniao solta
-  return true; // Permite seguir para demais criterios de memoria
+  return !textoUtil.opiniaoSemBase(texto);
 }
 
-// Avalia se o trecho merece entrar em resumo de conversa/estudo
+// Avalia se o trecho merece entrar em resumo de estudo. Conservador:
+// conversa comum nao vira fato permanente so por ser grupo de estudo.
 function podeSalvarNoResumo(texto, grupoEDeEstudo) {
-  const t = String(texto || '').toLowerCase().trim(); // Limpa texto para avaliacao
-  if (!t) return false; // Ignora conteudo vazio
-  const fora = ['bom dia', 'boa noite', 'boa tarde', 'kkk', 'meme', 'figurinha']; // Termos de ruido cotidiano
-  if (fora.some((p) => t.includes(p)) && t.length < 60) return false; // Descarta saudacoes e reacoes curtas
-  if (grupoEDeEstudo !== false) return true; // Aceita quando grupo e de estudo ou contexto padrao
-  return false; // Bloqueia quando explicitamente fora do escopo
+  const t = String(texto || '').trim();
+  if (!t) return false;
+  if (textoUtil.opiniaoSemBase(t)) return false;
+  return textoUtil.temSinalEstudo(t) || grupoEDeEstudo === true;
 }
 
 // Indica se deve abrir registro de disputa quando houver contradicao
@@ -104,9 +89,10 @@ function deveCriarDisputa(temContradicao) {
   return temContradicao === true; // Exige contradicao explicita
 }
 
-// Garante que apenas a dona confirme correcoes estruturais
+// Correcao de fato e resolvida pelo bot com aviso no PV da dona (fatos.js);
+// confirmacao manual, quando pedida, continua sendo so da dona.
 function podeConfirmarCorrecao(ehDona) {
-  return ehDona === true; // Exige confirmacao booleana estrita da dona
+  return ehDona === true;
 }
 
 // Bloqueia envio atrasado de mensagens pendentes expiradas/antigas

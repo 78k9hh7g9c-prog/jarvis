@@ -5,14 +5,18 @@ const fs = require('fs'); // Leitura de arquivos temporarios de midia antes do e
 const { responder, continuarResposta, pendenteExpirou, ehCorrecao, extrairCorrecao, devePararContinuacao } = require('../whatsapp/responder'); // Funcoes de resposta e continuacao no WhatsApp
 const llm = require('./llm'); // Camada principal de geracao de texto via LLM
 
-// Carrega modulo opcional sem quebrar o fluxo caso ainda nao exista
+// Carrega modulo opcional sem quebrar o fluxo, mas sem engolir o erro em
+// silencio: modulo que existe e quebrou aparece no log do servidor.
 function tentarCarregar(caminho) {
   try {
-    return require(caminho); // Tenta importar o modulo indicado
-  } catch {
-    return null; // Retorna nulo quando o arquivo nao existe
+    return require(caminho);
+  } catch (e) {
+    console.error('[orquestrador] modulo nao carregou:', caminho, '-', e.message);
+    return null;
   }
 }
+
+const textoUtil = require('../ferramentas/memoria/texto'); // Normalizar/opiniao compartilhados
 
 const travas = tentarCarregar('./travas'); // Limpeza e travas de permissao/formato
 const invariantesMod = tentarCarregar('./invariantes'); // Trava final de formato, base, contradicoes e links
@@ -23,8 +27,9 @@ const fotoServico = tentarCarregar('../servicos/foto'); // Leitura visual de ima
 const resumoEstudoMod = tentarCarregar('../servicos/resumoEstudo'); // Leitura e resumo estrito de estudo/link
 const refinadorMod = tentarCarregar('./refinador'); // Refinamento anti-alucinacao (ate 3 trechos, max 5000 chars)
 const errosMod = tentarCarregar('../servicos/erros'); // Registro centralizado de falhas
-const curta = tentarCarregar('../ferramentas/memoria/curta'); // Memoria curta da conversa
-const fatos = tentarCarregar('../ferramentas/memoria/fatos'); // Fatos persistidos do grupo/chat
+const curta = tentarCarregar('../ferramentas/memoria/curta'); // Janela situacional + trocas com o bot
+const fatos = tentarCarregar('../ferramentas/memoria/fatos'); // Dono da verdade e da disputa
+const temas = tentarCarregar('../ferramentas/memoria/temas'); // Apresentacao por tema de fatos aprovados
 const downloads = tentarCarregar('../servicos/downloads'); // Execucao e limpeza de downloads
 const busca = tentarCarregar('../apis/busca'); // Busca de midia e busca factual em cadeia
 const linguagensMod = tentarCarregar('../linguagens'); // Resolucao e pos-ajuste de linguagem
@@ -32,6 +37,47 @@ const linguagensMod = tentarCarregar('../linguagens'); // Resolucao e pos-ajuste
 const pendentes = new Map(); // Respostas longas aguardando continuacao por chat+remetente
 const pendentesDownload = new Map(); // Opcoes de download ou escolha de formato aguardando resposta
 const EXPIRACAO_DOWNLOAD_MS = 5 * 60 * 60 * 1000; // Validade de 5 horas para escolha de download
+
+// Pendentes persistidos com a mesma base das memorias: restart nao apaga a
+// continuacao, e a varredura na subida limpa o que ja expirou.
+let armazemPendentes = null;
+try {
+  const baseMemoria = require('../ferramentas/memoria/base');
+  armazemPendentes = baseMemoria.criarArmazemJson(baseMemoria.caminhoMemoria('pendentes.json'));
+  const salvos = armazemPendentes.carregar();
+  for (const [chave, valor] of Object.entries(salvos.pendentes || {})) {
+    if (valor && !pendenteExpirou(valor)) definirPendente(pendentes, chave, valor);
+  }
+  for (const [chave, valor] of Object.entries(salvos.pendentesDownload || {})) {
+    if (valor && !(valor.criadoEm && Date.now() - Number(valor.criadoEm) > EXPIRACAO_DOWNLOAD_MS)) {
+      definirPendente(pendentesDownload, chave, valor);
+    }
+  }
+} catch (e) {
+  console.error('[orquestrador] pendentes nao carregaram:', e.message);
+}
+
+function salvarPendentes() {
+  if (!armazemPendentes) return;
+  try {
+    armazemPendentes.salvar({
+      pendentes: Object.fromEntries(pendentes),
+      pendentesDownload: Object.fromEntries(pendentesDownload),
+      ultimaAtividade: Date.now()
+    });
+  } catch (e) {
+    console.error('[orquestrador] pendentes nao salvaram:', e.message);
+  }
+}
+
+function definirPendente(mapa, chave, valor) {
+  mapa.set(chave, valor);
+  salvarPendentes();
+}
+
+function apagarPendente(mapa, chave) {
+  if (mapa.delete(chave)) salvarPendentes();
+}
 
 // Envia reacao na mensagem original sem interromper o fluxo em caso de falha
 async function reagirMensagem(sock, msgOriginal, emoji) {
@@ -160,22 +206,15 @@ function eSoNumero(texto) {
   return /^[123]$/.test(String(texto || '').trim()); // Aceita somente digito 1, 2 ou 3
 }
 
-// Extrai trechos textuais recentes da memoria curta para apoiar perguntas de seguimento
+// Extrai trechos textuais recentes (janela situacional + trocas guardadas)
 function extrairTextoRecenteCurta(historicoCurto) {
-  if (!Array.isArray(historicoCurto) || !historicoCurto.length) return ''; // Sem historico disponivel
-  const ultimos = historicoCurto.slice(-2); // Pega ate os 2 registros mais recentes
-  const partes = []; // Acumula textos uteis dos turnos anteriores
-  for (const item of ultimos) {
-    if (!item) continue; // Ignora item nulo
-    if (typeof item === 'string') {
-      partes.push(item); // Aceita registro em string
-      continue;
-    }
-    if (item.pergunta) partes.push(String(item.pergunta)); // Inclui pergunta anterior
-    if (item.texto) partes.push(String(item.texto)); // Inclui texto anterior
-    if (item.resposta) partes.push(String(item.resposta).slice(0, 240)); // Inclui recorte inicial da resposta anterior
-  }
-  return partes.join(' ').trim(); // Junta contexto recente em texto simples
+  if (!Array.isArray(historicoCurto) || !historicoCurto.length) return '';
+  return historicoCurto
+    .slice(-4)
+    .map((item) => (typeof item === 'string' ? item : String((item && (item.texto || item.pergunta || item.resposta)) || '')))
+    .filter(Boolean)
+    .join(' ')
+    .trim();
 }
 
 // Monta a consulta de busca factual incluindo o contexto anterior quando a pergunta atual for curta/solta
@@ -304,8 +343,11 @@ async function prepararBaseFactual(textoConsulta) {
     blocoRefinado: '',
     semBase: false,
     contradicoes: [],
-    linksPermitidos: []
-  }; // Estado padrao repassado ao LLM e ao invariantes.js
+    linksPermitidos: [],
+    trechos: [],
+    fatosRefinados: [],
+    lacunas: []
+  }; // Estado padrao repassado ao LLM, ao invariantes e a memoria de fatos
 
   const consulta = String(textoConsulta || '').trim(); // Texto limpo da consulta
   if (!consulta || !busca) return estado; // Sem consulta ou modulo de busca, segue sem base externa
@@ -341,15 +383,211 @@ async function prepararBaseFactual(textoConsulta) {
     estado.linksPermitidos = Array.isArray(refinado && refinado.trechos)
       ? refinado.trechos.map((t) => t && t.link).filter(Boolean)
       : trechosBrutos.map((t) => t.link).filter(Boolean); // Links reais validados
+    estado.trechos = Array.isArray(refinado && refinado.trechos) ? refinado.trechos : trechosBrutos;
+    estado.fatosRefinados = Array.isArray(refinado && refinado.fatos) ? refinado.fatos : [];
+    estado.lacunas = Array.isArray(refinado && refinado.lacunas) ? refinado.lacunas : [];
   } else {
     estado.blocoRefinado = trechosBrutos
       .slice(0, 3)
       .map((t, i) => (i + 1) + '. ' + t.titulo + (t.link ? ' [' + t.link + ']' : '') + ': ' + t.trecho)
       .join('\n'); // Monta fallback simples caso refinador nao esteja carregado
     estado.linksPermitidos = trechosBrutos.slice(0, 3).map((t) => t.link).filter(Boolean); // Links permitidos no fallback
+    estado.trechos = trechosBrutos.slice(0, 3);
   }
 
   return estado; // Devolve bloco refinado e travas para o orquestrador
+}
+
+
+// --- Memoria: quem fala com o grupo e com a dona e so o orquestrador ---
+
+// Memoria falhando nao derruba o bot: degrada para responder sem memoria,
+// com o erro no log em vez de silencio.
+function memoriaSegura(rotulo, fn, padrao) {
+  try {
+    return fn();
+  } catch (e) {
+    console.error('[memoria]', rotulo, 'falhou:', e.message);
+    if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-' + rotulo, e, {});
+    return padrao;
+  }
+}
+
+function formatarTurnos(mensagens, limite) {
+  return (mensagens || [])
+    .map((m) => (m.quem === 'bot' ? 'Jarves: ' : 'Pessoa: ') + String(m.texto || '').slice(0, 300))
+    .join('\n')
+    .slice(0, limite);
+}
+
+// Contexto legivel para o LLM (nada de JSON cru): janela situacional das 10
+// ultimas, trocas guardadas com o bot, fatos relevantes e temas.
+function montarContextoMemoria(dados) {
+  const partes = [];
+  const janela = memoriaSegura('janela', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
+    .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
+  if (janela.length) {
+    partes.push('\nUltimas mensagens do chat (so para se situar no assunto):\n' + formatarTurnos(janela, 1200));
+  }
+  const trocas = memoriaSegura('curta-buscar', () => (curta ? curta.buscar(dados.chatId) : []), []);
+  if (trocas.length) {
+    partes.push('\nConversas anteriores suas neste chat:\n' + formatarTurnos(trocas.slice(-6), 1000));
+  }
+  const fatosRelevantes = memoriaSegura('fatos-buscar', () => (fatos ? fatos.buscarFatos(dados.chatId, dados.texto) : []), []);
+  if (fatosRelevantes.length) {
+    partes.push('\nFatos ja aprovados deste grupo:\n' +
+      fatosRelevantes.map((f) => '- ' + f.texto).join('\n').slice(0, 1000));
+  }
+  const resumoTemas = memoriaSegura('temas-buscar', () => (temas ? temas.buscarResumo(dados.chatId, dados.texto) : ''), '');
+  if (resumoTemas) {
+    partes.push('\nTemas de estudo do grupo:\n' + resumoTemas.slice(0, 800));
+  }
+  return { contexto: partes.join('\n').slice(0, 3500), historicoCurto: [...janela, ...trocas] };
+}
+
+// Salva so a troca em que o bot participou.
+function salvarTrocaCurta(dados, textoResposta) {
+  if (!curta || !textoResposta) return;
+  const r = memoriaSegura('curta-salvar', () => curta.adicionarTroca(dados.chatId, dados, textoResposta), null);
+  if (r && !r.ok && r.motivo !== 'bot_nao_participou') {
+    console.error('[memoria] troca nao salvou na curta:', r.motivo);
+  }
+}
+
+function sincronizarTemas(chatId) {
+  if (!temas || !fatos) return;
+  memoriaSegura('temas-sincronizar', () => temas.sincronizarComFatos(chatId, fatos.buscarFatos(chatId)), null);
+}
+
+// Aviso de correcao resolvida vai no PV da dona, nunca no grupo.
+async function avisarDonaPV(sock, aviso) {
+  if (!aviso) return false;
+  const numero = String((donaConfig && donaConfig.DONA_NUMERO) || '').replace(/\D/g, '');
+  const lid = String((donaConfig && donaConfig.DONA_LID) || '').replace(/\D/g, '');
+  const destino = numero.length >= 10 ? numero + '@s.whatsapp.net'
+    : lid.length >= 10 ? lid + '@lid' : '';
+  if (!destino) {
+    console.error('[memoria] aviso para a dona nao enviado: DONA_NUMERO nao configurado.');
+    return false;
+  }
+  try {
+    await sock.sendMessage(destino, { text: aviso });
+    return true;
+  } catch (e) {
+    console.error('[memoria] aviso para a dona falhou:', e.message);
+    return false;
+  }
+}
+
+// Evidencia a partir da base factual ja preparada: pesquisa confirma quando
+// os trechos refinados batem com a afirmacao, sem contradicao entre fontes;
+// logica confirma quando, alem disso, ha justificativa ou confirmacao direta.
+function montarEvidencia(afirmacao, textoOriginal, baseFactual) {
+  const trechos = (baseFactual && baseFactual.trechos) || [];
+  const fontes = ((baseFactual && baseFactual.linksPermitidos) || []).filter(Boolean);
+  const termos = textoUtil.palavrasChave(afirmacao).length;
+  // Polaridade importa: fonte afirmando o contrario nao confirma a afirmacao
+  // so porque as palavras batem ("defendia" x "nao defendia").
+  const afirmacaoNegada = (' ' + textoUtil.normalizar(afirmacao) + ' ').includes(' nao ');
+  let maiorOverlap = 0;
+  for (const t of trechos) {
+    const trechoNegado = (' ' + textoUtil.normalizar((t.titulo || '') + ' ' + (t.trecho || '')) + ' ').includes(' nao ');
+    if (trechoNegado !== afirmacaoNegada) continue;
+    const overlap = textoUtil.contarPalavrasComuns(afirmacao, (t.titulo || '') + ' ' + (t.trecho || ''));
+    if (overlap > maiorOverlap) maiorOverlap = overlap;
+  }
+  const semContradicao = !baseFactual || !(baseFactual.contradicoes || []).length;
+  const pesquisaConfirma = fontes.length > 0 && trechos.length > 0 && semContradicao &&
+    maiorOverlap >= 2 && maiorOverlap >= Math.ceil(termos * 0.35);
+  const logicaConfirma = pesquisaConfirma &&
+    (textoUtil.temJustificativa(textoOriginal) || maiorOverlap >= 3 ||
+      ((baseFactual && baseFactual.fatosRefinados) || []).length > 0);
+  return {
+    pesquisaConfirma,
+    logicaConfirma,
+    fontes,
+    resumo: trechos.map((t) => t.titulo).filter(Boolean).join('; ').slice(0, 500)
+  };
+}
+
+// Candidato a fato, conservador: so correcao explicita, opiniao justificada
+// ou afirmacao de estudo. Conversa comum e pergunta nunca viram fato.
+function extrairCandidatoFato(dados) {
+  const bruto = String(dados.texto || '').trim();
+  if (!bruto || bruto.length < 25) return null;
+  if (/https?:\/\//i.test(bruto)) return null; // Link tem fluxo proprio
+  const semChamada = bruto.replace(/^\s*(jarv\w*|jarvis|jarves)[,:\s]+/i, '').trim();
+  const t = textoUtil.normalizar(semChamada);
+  const ehPergunta = semChamada.includes('?') && /^(o que|como|qual|onde|quando|quem|por que)\b/.test(t);
+
+  const ehCorrecaoExplicita = /(na verdade|corrigindo|isso esta errado|isso ta errado|esta errado|ta errado)/.test(t);
+  if (ehCorrecaoExplicita && !ehPergunta) {
+    const afirmacao = semChamada
+      .replace(/^(na verdade|corrigindo)[,:\s]+/i, '')
+      .replace(/\b(isso esta errado|isso ta errado|esta errado|ta errado)\b[,:\s]*/i, '')
+      .trim();
+    if (afirmacao.length >= 20) return { texto: afirmacao, motivo: 'correcao' };
+    return null;
+  }
+  if (ehPergunta) return null;
+
+  if (textoUtil.eOpiniao(semChamada)) {
+    if (!textoUtil.temJustificativa(semChamada)) return null; // Opiniao solta: nem candidato
+    const afirmacao = semChamada
+      .replace(/^(eu acho que|eu acho|na minha opiniao|pra mim)[,:\s]+/i, '')
+      .trim();
+    if (afirmacao.length >= 20) return { texto: afirmacao, motivo: 'opiniao_justificada' };
+    return null;
+  }
+
+  if (textoUtil.temSinalEstudo(semChamada) && /\b(e|foi|era|defendia|defende|significa|representa)\b/.test(t)) {
+    return { texto: semChamada, motivo: 'afirmacao_estudo' };
+  }
+  return null;
+}
+
+function temaSugeridoPara(chatId, texto) {
+  if (!temas) return '';
+  const existentes = memoriaSegura('temas-listar', () => temas.buscarTemas(chatId), {});
+  const t = textoUtil.normalizar(texto);
+  for (const nome of Object.keys(existentes || {})) {
+    if (nome && nome !== 'geral' && t.includes(nome)) return nome;
+  }
+  return '';
+}
+
+// Continuidade de disputa vem antes do fluxo normal: uma pergunta so no
+// grupo, resolucao avisa a dona no PV. Retorna true se tratou a mensagem.
+async function tratarContinuacaoDisputa(sock, dados, msgOriginal, concluirAmpulheta) {
+  if (!fatos) return false;
+  const disputa = memoriaSegura('fatos-disputa-ativa', () => fatos.buscarDisputaAtiva(dados.chatId), null);
+  if (!disputa) return false;
+  const decisao = memoriaSegura('fatos-e-continuacao', () => fatos.eContinuacaoDaDisputa(dados, disputa), null);
+  if (!decisao || !decisao.eContinuacao) return false; // Pergunta nova: disputa fica pendente
+
+  const baseFactual = await prepararBaseFactual(disputa.novo + ' ' + dados.texto);
+  const evidencia = montarEvidencia(disputa.novo, dados.texto, baseFactual);
+  const resultado = memoriaSegura('fatos-continuar-disputa', () => fatos.continuarDisputaPorMensagem(
+    dados.chatId, dados,
+    { evidencia, quemFalou: dados.remetente, temaSugerido: temaSugeridoPara(dados.chatId, disputa.novo) }
+  ), null);
+  if (!resultado || !resultado.eContinuacao) return false;
+
+  let textoResposta = '';
+  if (resultado.resolvido) {
+    sincronizarTemas(dados.chatId);
+    await avisarDonaPV(sock, resultado.avisoParaDona);
+    textoResposta = 'Fechou. Fica assim: ' + resultado.novo;
+  } else if (resultado.parou) {
+    textoResposta = resultado.pergunta || 'Beleza, deixo quieto.';
+  } else if (resultado.pergunta) {
+    textoResposta = resultado.pergunta;
+  }
+  if (!textoResposta) return false;
+  salvarTrocaCurta(dados, textoResposta);
+  await responder(sock, dados, textoResposta, msgOriginal);
+  await concluirAmpulheta();
+  return true;
 }
 
 // Executa o fluxo principal da mensagem recebida no chat
@@ -360,13 +598,13 @@ async function orquestrar(sock, dados, msgOriginal) {
   const chave = chavePendente(dados); // Chave do estado pendente
   let pendente = pendentes.get(chave); // Pendente de resposta longa
   if (pendente && pendenteExpirou(pendente)) {
-    pendentes.delete(chave); // Remove pendente expirado
+    apagarPendente(pendentes, chave); // Remove pendente expirado
     pendente = null; // Limpa referencia local
   }
 
   let pendDl = pendentesDownload.get(chave); // Pendente de escolha de download ou formato
   if (pendDl && pendenteDownloadExpirou(pendDl)) {
-    pendentesDownload.delete(chave); // Remove download expirado
+    apagarPendente(pendentesDownload, chave); // Remove download expirado
     pendDl = null; // Limpa referencia local
   }
 
@@ -397,7 +635,7 @@ async function orquestrar(sock, dados, msgOriginal) {
       const formatoEscolhido = interpretarEscolhaFormato(dados.texto); // Identifica 'musica' ou 'video'
       if (formatoEscolhido) {
         const linkAlvo = pendDl.link; // Guarda link antes de limpar pendente
-        pendentesDownload.delete(chave); // Consome pendente de formato
+        apagarPendente(pendentesDownload, chave); // Consome pendente de formato
         try {
           const textoParaBaixar = 'baixa ' + formatoEscolhido + ' ' + linkAlvo; // Monta comando com formato definido
           const resDl = downloads ? await downloads.processarDownload(textoParaBaixar, '') : null; // Executa download
@@ -422,7 +660,7 @@ async function orquestrar(sock, dados, msgOriginal) {
     if (pendDl && Array.isArray(pendDl.opcoes) && eSoNumero(dados.texto)) {
       const idx = Number(String(dados.texto).trim()) - 1; // Converte numero para indice base zero
       const escolhida = pendDl.opcoes[idx]; // Recupera opcao escolhida
-      pendentesDownload.delete(chave); // Consome pendente atual
+      apagarPendente(pendentesDownload, chave); // Consome pendente atual
       if (!escolhida) {
         await responder(sock, dados, 'Nao achei essa opcao. Manda de novo o nome que eu busco.', msgOriginal); // Avisa indice fora da faixa
         await concluirAmpulheta(); // Finaliza ampulheta
@@ -450,7 +688,7 @@ async function orquestrar(sock, dados, msgOriginal) {
 
     // Se indicou nenhuma ou outra opcao no pendente de lista, limpa pendente e pede nova busca
     if (pendDl && Array.isArray(pendDl.opcoes) && /nenhuma|outra|nenhum/i.test(String(dados.texto || ''))) {
-      pendentesDownload.delete(chave); // Limpa pendente anterior
+      apagarPendente(pendentesDownload, chave); // Limpa pendente anterior
       await responder(sock, dados, 'Beleza. Manda o nome certinho de novo que eu busco.', msgOriginal); // Pede novo termo
       await concluirAmpulheta(); // Finaliza ampulheta
       return;
@@ -459,22 +697,29 @@ async function orquestrar(sock, dados, msgOriginal) {
     // Continua resposta longa anterior quando solicitado
     if (pendente && (dados.querContinuar || dados.mandaNoPV || dados.texto === '')) {
       const r = await continuarResposta(sock, dados, pendente, msgOriginal); // Avanca continuacao
-      if (r.fim || r.expirado || r.parado || r.semPendente) pendentes.delete(chave); // Encerra pendente concluido
-      else if (r.pendenteAtualizado) pendentes.set(chave, r.pendenteAtualizado); // Atualiza estado da continuacao
+      if (r.fim || r.expirado || r.parado || r.semPendente) apagarPendente(pendentes, chave); // Encerra pendente concluido
+      else if (r.pendenteAtualizado) definirPendente(pendentes, chave, r.pendenteAtualizado); // Atualiza estado da continuacao
       await concluirAmpulheta(); // Finaliza ampulheta
       return;
     }
 
     // Interrompe continuacao pendente se o usuario pedir para parar
     if (devePararContinuacao && devePararContinuacao(dados.texto)) {
-      pendentes.delete(chave); // Remove pendente ativo
+      apagarPendente(pendentes, chave); // Remove pendente ativo
       await concluirAmpulheta(); // Finaliza ampulheta
       return;
     }
 
+    // Continuacao de disputa de fato vem antes do fluxo normal
+    try {
+      if (await tratarContinuacaoDisputa(sock, dados, msgOriginal, concluirAmpulheta)) return;
+    } catch (e) {
+      console.error('[memoria] disputa falhou, seguindo fluxo normal:', e.message);
+    }
+
     // Trata correcao descartando continuacao antiga e isolando o texto corrigido
     if (ehCorrecao && ehCorrecao(dados.texto)) {
-      pendentes.delete(chave); // Descarta resposta anterior em andamento
+      apagarPendente(pendentes, chave); // Descarta resposta anterior em andamento
       dados = { ...dados, texto: extrairCorrecao(dados.texto) }; // Atualiza texto da mensagem
     }
 
@@ -509,6 +754,16 @@ async function orquestrar(sock, dados, msgOriginal) {
       }
     }
 
+    if (ehDonaAtual && querMexerMemoria) {
+      const apagarTudo = /\b(tudo|todas|geral)\b/.test(textoBaixo);
+      memoriaSegura('curta-limpar', () => (apagarTudo ? curta.limparTudo(true) : curta.limparGrupo(dados.chatId, true)), null);
+      memoriaSegura('fatos-limpar', () => (apagarTudo ? fatos.limparTudo(true) : fatos.limparGrupo(dados.chatId, true)), null);
+      memoriaSegura('temas-limpar', () => (apagarTudo ? temas.limparTudo(true) : temas.limparGrupo(dados.chatId, true)), null);
+      await responder(sock, dados, apagarTudo ? 'Apaguei toda a memoria.' : 'Apaguei a memoria deste chat.', msgOriginal);
+      await concluirAmpulheta();
+      return;
+    }
+
     const contextoLinguagem = resolverContextoLinguagemComCitado(dados); // Resolve estilo/idioma da resposta
     const instrucaoLinguagem = (contextoLinguagem && contextoLinguagem.instrucao)
       ? '\n[Diretriz de linguagem]: ' + contextoLinguagem.instrucao
@@ -526,7 +781,7 @@ async function orquestrar(sock, dados, msgOriginal) {
         if (linkDireto) {
           const resDl = await downloads.processarDownload(dados.texto, dados.textoCitado); // Baixa diretamente pelo link
           if (resDl.precisaEscolha) {
-            pendentesDownload.set(chave, { link: resDl.link || linkDireto, aguardandoFormato: true, criadoEm: Date.now() }); // Salva link aguardando escolha de musica/video
+            definirPendente(pendentesDownload, chave, { link: resDl.link || linkDireto, aguardandoFormato: true, criadoEm: Date.now() }); // Salva link aguardando escolha de musica/video
             await responder(sock, dados, 'Quer como musica ou como video? Responde musica ou video que eu baixo.', msgOriginal); // Pede formato quando ambiguo
             await concluirAmpulheta(); // Finaliza ampulheta
             return;
@@ -568,7 +823,7 @@ async function orquestrar(sock, dados, msgOriginal) {
           }
 
           const tresOpcoes = opcoesEncontradas.slice(0, 3); // Garante teto de 3 opcoes
-          pendentesDownload.set(chave, { opcoes: tresOpcoes, tipo, criadoEm: Date.now() }); // Salva pendente para escolha
+          definirPendente(pendentesDownload, chave, { opcoes: tresOpcoes, tipo, criadoEm: Date.now() }); // Salva pendente para escolha
           const lista = tresOpcoes.map((o, i) => (i + 1) + '. ' + o.titulo).join('\n'); // Formata lista numerada
           await responder(sock, dados, 'Achei essas. Qual tu quer?\n' + lista + '\nMarca essa mensagem e manda so o numero.', msgOriginal); // Envia opcoes
           await concluirAmpulheta(); // Finaliza ampulheta
@@ -626,37 +881,49 @@ async function orquestrar(sock, dados, msgOriginal) {
       } else if (dados.temAudio && !dados.texto) {
         textoResposta = 'Recebi teu audio, mas ainda nao consigo transcrever audio sozinho. Manda em texto que eu respondo na hora.'; // Aviso claro para audio sem texto
       } else {
-        let contextoExtra = ''; // Contexto adicional de memoria e busca refinada
-        let historicoCurto = []; // Guarda registros recentes da memoria curta
-        try {
-          if (curta && curta.buscar) {
-            const c = curta.buscar(dados.chatId, dados.texto); // Busca historico recente relevante
-            if (Array.isArray(c) && c.length) {
-              historicoCurto = c; // Preserva historico para apoiar busca de seguimento
-              contextoExtra += '\nConversa recente: ' + JSON.stringify(c).slice(0, 1000); // Inclui contexto curto
-            }
-          }
-        } catch {}
-        try {
-          if (fatos && fatos.buscarFatos) {
-            const f = fatos.buscarFatos(dados.chatId, dados.texto); // Busca fatos relevantes registrados
-            if (f && f.length) contextoExtra += '\nFatos do grupo: ' + JSON.stringify(f).slice(0, 1000); // Inclui fatos registrados
-          }
-        } catch {}
+        const memoria = montarContextoMemoria(dados); // Janela + trocas + fatos + temas, legivel
+        let contextoExtra = memoria.contexto;
+        const historicoCurto = memoria.historicoCurto;
 
         const consultaBusca = enriquecerConsultaComContexto(dados.texto, dados, historicoCurto); // Puxa assunto anterior quando pergunta atual for curta ou solta
-        const baseFactual = await prepararBaseFactual(consultaBusca); // Executa cadeia de busca e refinador quando aplicavel
+        const baseFactual = await prepararBaseFactual(consultaBusca); // Busca factual de sempre, sem mudar a politica
         contextoInvariantes = {
           semBase: baseFactual.semBase,
           contradicoes: baseFactual.contradicoes,
           linksPermitidos: baseFactual.linksPermitidos
         }; // Atualiza metadados de validacao para a trava final
         if (baseFactual.blocoRefinado) {
-          contextoExtra += '\n\nMaterial refinado da busca:\n' + baseFactual.blocoRefinado; // Anexa trechos refinados com separacao de fatos, inferencias, contradicoes e lacunas
+          contextoExtra += '\n\nMaterial refinado da busca:\n' + baseFactual.blocoRefinado;
         }
 
-        const textoComContexto = dados.texto + contextoExtra + instrucaoLinguagem; // Monta mensagem completa para o LLM
-        textoResposta = await llm.responder(textoComContexto, dados.textoCitado); // Chama geracao de resposta
+        // Candidato a fato: fatos decide com a evidencia da pesquisa acima.
+        // Disputa aberta vira UMA pergunta no grupo no lugar da resposta normal.
+        let perguntaDisputa = '';
+        const candidato = fatos ? extrairCandidatoFato(dados) : null;
+        if (candidato) {
+          const evidencia = montarEvidencia(candidato.texto, dados.texto, baseFactual);
+          const resultadoFato = memoriaSegura('fatos-salvar', () => fatos.salvarFato(dados.chatId, candidato.texto, {
+            quemFalou: dados.remetente,
+            temaSugerido: temaSugeridoPara(dados.chatId, candidato.texto),
+            evidencia
+          }), null);
+          if (resultadoFato && resultadoFato.precisaPerguntarAgora) {
+            perguntaDisputa = resultadoFato.pergunta;
+          } else if (resultadoFato && resultadoFato.resolvido) {
+            sincronizarTemas(dados.chatId);
+            await avisarDonaPV(sock, resultadoFato.avisoParaDona);
+          } else if (resultadoFato && resultadoFato.ok && resultadoFato.fato && temas) {
+            memoriaSegura('temas-registrar', () => temas.registrarFatoAprovado(dados.chatId, resultadoFato.fato), null);
+          }
+          // Opiniao sem embasamento: nao salva e a resposta normal questiona.
+        }
+
+        if (perguntaDisputa) {
+          textoResposta = perguntaDisputa;
+        } else {
+          const textoComContexto = dados.texto + contextoExtra + instrucaoLinguagem;
+          textoResposta = await llm.responder(textoComContexto, dados.textoCitado);
+        }
       }
     } catch (e) {
       if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-orquestrar', e, { chatId: dados.chatId }); // Registra falha geral
@@ -678,15 +945,13 @@ async function orquestrar(sock, dados, msgOriginal) {
       textoResposta = invariantesMod.corrigirResposta(textoResposta, contextoInvariantes); // Aplica trava final de base, contradicoes, links e formatacao
     }
 
-    try {
-      if (curta && curta.adicionar) curta.adicionar(dados.chatId, dados.texto, textoResposta); // Salva turno na memoria curta
-    } catch {}
+    salvarTrocaCurta(dados, textoResposta); // Guarda so a troca em que o bot participou
 
     const resultado = await responder(sock, dados, textoResposta, msgOriginal); // Envia resposta ao WhatsApp
     if (resultado && resultado.respostaPendente) {
-      pendentes.set(chave, resultado.respostaPendente); // Guarda continuacao caso resposta tenha sido dividida
+      definirPendente(pendentes, chave, resultado.respostaPendente); // Guarda continuacao caso resposta tenha sido dividida
     } else if (pendente) {
-      pendentes.delete(chave); // Limpa pendente anterior quando concluido
+      apagarPendente(pendentes, chave); // Limpa pendente anterior quando concluido
     }
 
     await concluirAmpulheta(); // Finaliza ampulheta
