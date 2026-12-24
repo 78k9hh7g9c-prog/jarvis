@@ -26,7 +26,7 @@ const GRUPO = '120363000000000000@g.us';
 // Cartinha aprovada pela dona (versao corrigida so em pontuacao/fluidez).
 const CARTINHA_ESPERADA = `💌 *Seja bem-vindo(a), @pessoa!*
 
-Que bom te ver por aqui. Este é o nosso grupo de SD — um canto pra trocar ideia, aprender de boas e sem burocracia de competição de QI. 🙏✨
+Que bom te ver por aqui. Este é o nosso grupo de SD — um canto pra trocar ideia, aprender de boas, nada de competição de QI. 🙏✨
 
 Pela comunidade, temos vários outros grupos, cada um com seu tema. Dá uma olhada, escolhe os que forem do teu agrado, entra, lança um tema e bom papo! ❤️
 
