@@ -1,8 +1,32 @@
-// linguagens/emoji.js
-// Emoji é linguagem visual transversal: vale para geral, matemática,
-// programação e LaTeX, mas o vocabulário muda conforme o domínio.
+// linguagens/emoji/index.js
+// Dono unico da mecanica de emoji: regex, contagem, cluster, meta,
+// vocabulario por dominio, completacao com sentido e teto.
 
-const RE_EMOJI = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
+const RE_UM_EMOJI = String.raw`\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}(?:\uFE0F)?)*`;
+const RE_EMOJI = new RegExp(RE_UM_EMOJI, 'gu');
+const RE_CLUSTER_EMOJI = new RegExp(`${RE_UM_EMOJI}(?:[ \\t]+${RE_UM_EMOJI})+`, 'u');
+
+function semBlocosCodigo(texto) {
+  return String(texto || '').replace(/```[\s\S]*?```/g, '');
+}
+
+function contarEmojis(texto) {
+  RE_EMOJI.lastIndex = 0;
+  return (semBlocosCodigo(texto).match(RE_EMOJI) || []).length;
+}
+
+function temClusterEmojis(texto) {
+  return RE_CLUSTER_EMOJI.test(semBlocosCodigo(texto));
+}
+
+function quantosEmojisDevemTer(texto) {
+  const tamanho = String(texto || '').length;
+  if (tamanho <= 200) return 1;
+  if (tamanho <= 600) return 2;
+  if (tamanho <= 1200) return 3;
+  if (tamanho <= 2500) return 4;
+  return 5;
+}
 
 const SENTIDOS_GERAL = [
   [/experiencia|trajetoria|caminho|pratica/, '🧭'],
@@ -37,11 +61,6 @@ const SENTIDOS_POR_DOMINIO = {
   geral: [],
 };
 
-function contarEmojis(texto) {
-  RE_EMOJI.lastIndex = 0;
-  return (texto.match(RE_EMOJI) || []).length;
-}
-
 function emojiDoRotulo(rotulo, dominio) {
   const limpo = rotulo
     .normalize('NFD')
@@ -66,7 +85,7 @@ function corrigirClusterNoRotulo(texto, dominio) {
     if (!emoji) return linha;
 
     return linha.replace(
-      /^(\s*(?:[-•]\s*)?)(?:\p{Extended_Pictographic}(?:\uFE0F)?\s+){2,}/u,
+      /^(\s*(?:[-•]\s*)?)(?:\p{Extended_Pictographic}(?:\uFE0F)?[ \t]+){2,}/u,
       `$1${emoji} `
     );
   }).join('\n');
@@ -74,7 +93,7 @@ function corrigirClusterNoRotulo(texto, dominio) {
 
 function quebrarClusters(texto) {
   return texto.replace(
-    /(\p{Extended_Pictographic}(?:\uFE0F)?)(?:\s+\p{Extended_Pictographic}(?:\uFE0F)?)+/gu,
+    /(\p{Extended_Pictographic}(?:\uFE0F)?)(?:[ \t]+\p{Extended_Pictographic}(?:\uFE0F)?)+/gu,
     '$1'
   );
 }
@@ -96,8 +115,30 @@ function completarComSentido(texto, faltam, dominio) {
   }).join('\n');
 }
 
-function ajustarEmojis(texto, alvo = 3, dominio = 'geral') {
-  const partes = String(texto || '').split(/(```[\s\S]*?```)/g);
+function limitarEmojis(texto, maximo = 5) {
+  let mantidos = 0;
+
+  return String(texto || '')
+    .split(/(```[\s\S]*?```)/g)
+    .map((parte, i) => {
+      if (i % 2 === 1) return parte;
+
+      const limitada = parte.replace(RE_EMOJI, (emoji) => {
+        mantidos += 1;
+        return mantidos <= maximo ? emoji : '';
+      });
+
+      return limitada
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/ ([.,;:!?])/g, '$1');
+    })
+    .join('');
+}
+
+function ajustarEmojis(texto, dominio = 'geral') {
+  const original = String(texto || '');
+  const alvo = quantosEmojisDevemTer(original);
+  const partes = original.split(/(```[\s\S]*?```)/g);
 
   const limpas = partes.map((parte, i) => {
     if (i % 2 === 1) return parte;
@@ -108,14 +149,21 @@ function ajustarEmojis(texto, alvo = 3, dominio = 'geral') {
     limpas.filter((_, i) => i % 2 === 0).join('\n')
   );
 
-  return limpas.map((parte, i) => {
+  const completas = limpas.map((parte, i) => {
     if (i % 2 === 1 || faltam <= 0) return parte;
 
     const antes = contarEmojis(parte);
     const ajustada = completarComSentido(parte, faltam, dominio);
     faltam -= contarEmojis(ajustada) - antes;
     return ajustada;
-  }).join('');
+  });
+
+  return limitarEmojis(completas.join(''), 5);
 }
 
-module.exports = { ajustarEmojis };
+module.exports = {
+  ajustarEmojis,
+  contarEmojis,
+  temClusterEmojis,
+  quantosEmojisDevemTer
+};
