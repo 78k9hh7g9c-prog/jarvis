@@ -203,6 +203,7 @@ function montarPromptResumoEstrito(baseTexto, origemRotulo, modo) {
     modo && modo.startsWith('sumario')
       ? '5. A base e o sumario/titulos' + (modo === 'sumario+trechos' ? ' com trechos curtos' : ' (sem o corpo das secoes)') + ': nao afirme conteudo alem do que os titulos/trechos mostram.'
       : '5. Separe com clareza o que o estudo afirma de eventuais limitacoes declaradas.',
+    '6. Mantenha nomes proprios e termos tecnicos exatamente como estao no material; nao troque por sinonimo, apelido ou denominacao generica.',
     'Origem: ' + origemRotulo,
     'Conteudo:',
     baseTexto

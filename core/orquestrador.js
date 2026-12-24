@@ -43,6 +43,11 @@ const busca = tentarCarregar('../apis/busca'); // Busca de midia e busca factual
 const financeiro = tentarCarregar('../apis/financeiro'); // Cotacao/economia estruturada (brapi, Twelve, CoinGecko, BCB)
 const linguagensMod = tentarCarregar('../linguagens'); // Resolucao e pos-ajuste de linguagem
 
+// Reforco da regra de precisao que mora na personalidade: repetida
+// perto do fim do prompt, depois do material e antes da diretriz de
+// linguagem, porque recencia pesa mais que system distante.
+const REGRA_PRECISAO_TERMOS = '\n[Precisao de termos]: use as denominacoes exatas de pessoas, temas, conceitos e termos tecnicos como aparecem no material e na pergunta; nao troque por sinonimo generico, apelido ou nome inventado. Ambiguo, pergunte.';
+
 const pendentes = new Map(); // Respostas longas aguardando continuacao por chat+remetente
 const pendentesDownload = new Map(); // Opcoes de download ou escolha de formato aguardando resposta
 const pendentesPV = new Map(); // Ofertas de continuar no PV aguardando aceite, por chat+remetente
@@ -1568,7 +1573,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     }
 
     const contextoLinguagem = resolverContextoLinguagemComCitado(dados); // Resolve estilo/idioma da resposta
-    const instrucaoLinguagem = ((contextoLinguagem && contextoLinguagem.instrucao)
+    const instrucaoLinguagem = REGRA_PRECISAO_TERMOS + ((contextoLinguagem && contextoLinguagem.instrucao)
       ? '\n[Diretriz de linguagem]: ' + contextoLinguagem.instrucao
       : '') + (dados.notaLuares ? '\n' + dados.notaLuares : '') +
       (dados.notaAutoridade ? '\n' + dados.notaAutoridade : '') +
@@ -2074,4 +2079,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, classificarTipoChamada, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo };
+module.exports = { orquestrar, classificarTipoChamada, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, REGRA_PRECISAO_TERMOS };

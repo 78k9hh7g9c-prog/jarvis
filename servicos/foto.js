@@ -52,11 +52,22 @@ async function baixarFoto(sock, msg) {
   return caminho;
 }
 
-async function descreverFoto(caminho, pergunta) {
-  const base64 = fs.readFileSync(caminho).toString('base64');
-  const textoPergunta = pergunta && pergunta.trim()
+// Precisao de termos na foto: nome escrito se transcreve como esta;
+// ilegivel se declara ilegivel, nunca se chuta.
+const INSTRUCAO_NOMES_FOTO = '\nTranscreva nomes e termos escritos na foto exatamente como aparecem; se estiver ilegivel, diga que esta ilegivel em vez de chutar.';
+
+function montarPerguntaFoto(pergunta) {
+  const base = pergunta && pergunta.trim()
     ? pergunta
     : 'Descreva esta foto de forma literal e direta, sem inventar detalhe.';
+  // Pedido de JSON (musica da foto) ja manda ler exato e nao inventar;
+  // acrescentar texto livre ali quebraria o formato da resposta.
+  return /JSON/.test(base) ? base : base + INSTRUCAO_NOMES_FOTO;
+}
+
+async function descreverFoto(caminho, pergunta) {
+  const base64 = fs.readFileSync(caminho).toString('base64');
+  const textoPergunta = montarPerguntaFoto(pergunta);
   const chaves = config.groqKeys && config.groqKeys.length ? config.groqKeys : [config.groqKey].filter(Boolean);
   let ultimoErro = null;
   for (const chave of chaves) {
@@ -155,5 +166,7 @@ module.exports = {
   processarFoto,
   identificarMusicaNaFoto,
   parsearMusicaDaFoto,
-  apagarArquivo
+  apagarArquivo,
+  montarPerguntaFoto,
+  INSTRUCAO_NOMES_FOTO
 };
