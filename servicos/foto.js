@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const config = require('../config/config');
 const { registrarErro } = require('./erros');
 
@@ -41,7 +42,12 @@ async function baixarFoto(sock, msg) {
   const bruto = await sock.downloadMediaMessage(msg);
   const buffer = await juntarStreamEmBuffer(bruto);
   if (!buffer || !buffer.length) throw new Error('buffer vazio da foto');
-  const caminho = path.join(os.tmpdir(), `jarves-foto-${Date.now()}.jpg`);
+  // A hospedagem aponta TMPDIR pra pasta que nao existe (/app/.hyze/tmp):
+  // criar recursivo antes de gravar, senao ENOENT e a foto nunca e lida.
+  // Nome unico aleatorio, sem numero de telefone nem timestamp no arquivo.
+  const pasta = path.join(os.tmpdir(), 'jarves-foto');
+  fs.mkdirSync(pasta, { recursive: true });
+  const caminho = path.join(pasta, `foto-${crypto.randomUUID()}.jpg`);
   fs.writeFileSync(caminho, buffer);
   return caminho;
 }
@@ -105,7 +111,8 @@ async function processarFoto(sock, msg, pergunta) {
     const descricao = await descreverFoto(caminho, pergunta);
     return descricao;
   } catch (e) {
-    registrarErro('foto-processarFoto', e, {});
+    // Fatal: a resposta vai ser de falha, entao o [FIM] fecha como erro.
+    registrarErro('foto-processarFoto', e, { fatal: true });
     if (String(e && e.message || '').includes('429')) {
       throw e;
     }

@@ -1564,6 +1564,8 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
           const daFoto = await resolverNomeMusicaDaFoto(sock, dados, msgOriginal);
           nomeLetra = daFoto.nome;
           if (!nomeLetra) {
+            // Resposta de falha com foto: [FIM] erro, nao ok.
+            if (daFoto.tinhaFoto) logChamada.marcarErroFatal('nao consegui ler o nome da musica na foto');
             await responder(sock, dados, daFoto.tinhaFoto
               ? 'Não consegui ler o nome da música nessa foto. Manda o nome certinho, com o artista se souber. ☺️🎶'
               : 'Manda o nome da música que eu busco a letra. ☺️🎶', msgOriginal);
