@@ -33,51 +33,31 @@ function pareceLinhaDeCodigo(linha) {
   );
 }
 
+const segmentos = require('./segmentos');
+
+// Codigo solto (sem cerca) vira bloco; bloco existente so normaliza a
+// cerca (```js -> ```) e o interior nunca e tocado.
 function envolverCodigoSolto(texto) {
   const linhas = String(texto || '').split('\n');
   const saida = [];
-  let emBloco = false;
   let buffer = [];
-
   const descarregar = () => {
     if (!buffer.length) return;
-    saida.push('```');
-    saida.push(...buffer);
-    saida.push('```');
+    saida.push('```', ...buffer, '```');
     buffer = [];
   };
-
   for (const linha of linhas) {
-    if (/^\s*```/.test(linha)) {
-      descarregar();
-      emBloco = !emBloco;
-      saida.push(linha);
-      continue;
-    }
-
-    if (emBloco) {
-      saida.push(linha);
-      continue;
-    }
-
-    if (pareceLinhaDeCodigo(linha)) {
-      buffer.push(linha);
-    } else {
-      descarregar();
-      saida.push(linha);
-    }
+    if (pareceLinhaDeCodigo(linha)) buffer.push(linha);
+    else { descarregar(); saida.push(linha); }
   }
-
   descarregar();
   return saida.join('\n');
 }
 
 function posAjuste(texto) {
   if (!texto) return '';
-  let t = envolverCodigoSolto(String(texto));
-  t = t.replace(/([^\n])\n```/g, '$1\n\n```');
-  t = t.replace(/```\n([^\n])/g, '```\n\n$1');
-  return t.replace(/\n{3,}/g, '\n\n').trim();
+  const comBlocos = segmentos.aplicarForaProtegidos(texto, envolverCodigoSolto);
+  return segmentos.normalizarCercas(comBlocos);
 }
 
 module.exports = {

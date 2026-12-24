@@ -31,7 +31,9 @@ const boasVindas = require('./boasVindas'); // Cartinha manual de boas-vindas (t
 const pessoasUtil = require('../whatsapp/pessoas'); // Nome de exibicao e mencoes
 const logChamada = require('./logChamada'); // Log de console: numero + tipo, sem texto/link
 const obraMod = require('../entretenimento');
-const pistas = require('./pistas'); // Tres pistas + porta de saida factual + cache de assunto
+const pistas = require('./pistas'); // Porta de saida factual + cache de assunto
+const contratoMod = require('./contrato'); // Contrato unico: tipo/formato/orcamento/completude
+const segmentos = require('../linguagens/segmentos'); // Codigo/LaTeX protegidos
 const cacheAssunto = pistas.criarCacheAssunto(); // Base factual por chat+remetente (horas) // Obra/fontes/contexto: foto citada + fala, TVMaze/AniList/TMDB, base factual
 
 const travas = tentarCarregar('./travas'); // Limpeza e travas de permissao/formato
@@ -74,19 +76,23 @@ const EMOJI_RESERVA = [
 function aplicarEmojiReserva(texto, pergunta) {
   const limpo = String(texto || '').trim();
   if (!limpo) return limpo;
-  const tema = (String(pergunta || '') + ' ' + limpo)
+  const tema = (String(pergunta || '') + ' ' + segmentos.textoForaProtegidos(limpo))
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const regra = EMOJI_RESERVA.find(([re]) => re.test(tema));
   const abertura = regra ? regra[1] : '💡';
   const fechamento = regra ? regra[2] : '✨';
-  const semEmoji = limpo
+  // Emoji so fora de codigo/LaTeX: interior de bloco protegido intacto.
+  const semEmoji = segmentos.aplicarForaProtegidos(limpo, (parte) => parte
     .replace(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}(?:\uFE0F)?)*/gu, '')
     .replace(/[ \t]{2,}/g, ' ')
-    .replace(/ ([.,;:!?])/g, '$1')
-    .trim();
+    .replace(/ ([.,;:!?])/g, '$1')).trim();
   if (!semEmoji) return abertura;
   const longo = semEmoji.split(/\n\s*\n/).filter((x) => x.trim()).length >= 2 || semEmoji.length > 600;
-  return longo ? `${abertura} ${semEmoji} ${fechamento}` : `${abertura} ${semEmoji}`;
+  const comAbertura = semEmoji.startsWith('```')
+    ? abertura + '\n\n' + semEmoji : abertura + ' ' + semEmoji;
+  if (!longo) return comAbertura;
+  return comAbertura.endsWith('```')
+    ? comAbertura + '\n\n' + fechamento : comAbertura + ' ' + fechamento;
 }
 
 // Reforco da regra de precisao que mora na personalidade: repetida
@@ -1229,7 +1235,45 @@ function formatarTurnos(mensagens, limite) {
 
 // Contexto legivel para o LLM (nada de JSON cru): janela situacional das 10
 // ultimas, trocas guardadas com o bot, fatos relevantes e temas.
-function montarContextoMemoria(dados) {
+function montarContextoMemoria(dados, contratoAtual) {
+  // Contrato manda na memoria: leve/generico/codigo/matematica/conceito
+  // NAO injetam memoria curta/fatos/temas nem janela inteira. So a
+  // citada atual e, em continuacao ambigua, o minimo da ultima troca.
+  // Memoria completa so factual/continuacao/disputa/identidade.
+  const tipoContrato = contratoAtual && contratoAtual.tipo;
+  if (['leve', 'generico', 'codigo', 'matematica', 'conceito'].includes(tipoContrato)) {
+    const partesLeves = [];
+    const nomesLeves = [...new Set(((dados.pessoas || []).map((p) => p.nome)).filter(Boolean))];
+    if (nomesLeves.length) {
+      partesLeves.push('\nQuem chamou: ' + (dados.nomeRemetente || 'participante') +
+        '. Pessoas nesta conversa: ' + nomesLeves.join(', ') +
+        '. Para marcar alguem, escreva @ seguido do nome, sem numero nenhum.');
+    }
+    const citadaLeve = String(dados.textoCitado || '').trim();
+    if (citadaLeve) {
+      partesLeves.push('\nMensagem citada integral (e sobre ela que a pessoa pergunta):\n' +
+        citadaLeve.slice(0, 2000));
+    }
+    // Janela das 10: lida sempre em RAM pra contextualizar, mas no
+    // prompt leve so entra o trecho relevante da continuacao ambigua.
+    const janelaLeve = memoriaSegura('janela-leve',
+      () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
+      .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
+    if (contratoAtual.incerto || contratoAtual.continuacao) {
+      const trechoRelevante = janelaLeve.slice(-2);
+      if (trechoRelevante.length) {
+        partesLeves.push('\nTrecho recente relevante (so pra situar a continuacao):\n' +
+          formatarTurnos(trechoRelevante, 300));
+      }
+    }
+    if (contratoAtual.motivo === 'identidade-propria') {
+      partesLeves.push('\n' + identidade.notaContextoIdentidade());
+    }
+    return {
+      contexto: partesLeves.join('\n').slice(0, contratoAtual.orcamento.contextoChars + 2000),
+      historicoCurto: []
+    };
+  }
   const partes = ['\n' + identidade.notaContextoIdentidade()];
   const nomesPessoas = [...new Set(((dados.pessoas || []).map((p) => p.nome)).filter(Boolean))];
   if (nomesPessoas.length) {
@@ -1804,6 +1848,41 @@ async function tratarBoasVindas(sock, dados, msgOriginal, concluirAmpulheta) {
   return true;
 }
 
+// Gera com o orcamento do contrato e valida completude: truncou
+// (teto/frase/bloco aberto), continua UMA vez e mescla; ainda
+// incompleto, apara a cauda e oferece continuar. Nunca entrega
+// frase ou bloco cortado no meio.
+async function gerarComCompletude(prompt, dados, contratoAtual) {
+  const chamar = async (textoPrompt, maxTokens) => {
+    if (typeof llm.responderMeta === 'function') {
+      return llm.responderMeta(textoPrompt, dados.textoCitado, { maxTokens });
+    }
+    return { texto: await llm.responder(textoPrompt, dados.textoCitado, { maxTokens }), finishReason: '' };
+  };
+  let meta = await chamar(prompt, contratoAtual.orcamento.maxTokens);
+  let texto = meta.texto;
+  let validacao = contratoMod.validarCompletude(texto, { finishReason: meta.finishReason });
+  if (!validacao.completa) {
+    try {
+      const continuacao = await chamar(
+        'Continue EXATAMENTE de onde o texto abaixo parou, sem repetir nada, ' +
+        'sem recomecar e fechando frase/bloco abertos:\n\n' + texto.slice(-1500),
+        Math.max(300, contratoAtual.orcamento.maxTokens));
+      texto = contratoMod.mesclarContinuacao(texto, continuacao.texto);
+      validacao = contratoMod.validarCompletude(texto, { finishReason: continuacao.finishReason });
+    } catch (e) {
+      console.log('[contrato] continuacao falhou:', e.message);
+    }
+  }
+  if (!validacao.completa) {
+    const aparado = contratoMod.apararIncompleto(texto);
+    if (aparado && aparado !== texto) {
+      texto = aparado + '\n\nQuer que eu continue? 🙄';
+    }
+  }
+  return texto;
+}
+
 // Executa o fluxo principal da mensagem recebida no chat
 async function orquestrarInterno(sock, dados, msgOriginal) {
   if (!sock || !dados) return; // Ignora chamadas invalidas
@@ -2110,11 +2189,34 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       return;
     }
 
+    // Contrato unico decidido ANTES de qualquer modulo: intencao
+    // explicita atual vence contexto ativo (financeiro/obra/assunto).
+    const assuntoAtivoContrato = cacheAssunto.pegar(chave) ||
+      (pegarUltimaObra(dados) ? { assunto: pegarUltimaObra(dados).titulo || '' } : null);
+    const janelaContrato = memoriaSegura('janela-contrato',
+      () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
+      .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
+    const contratoAtual = contratoMod.classificarContrato(dados.texto, {
+      assuntoAtivo: assuntoAtivoContrato,
+      textoCitado: dados.textoCitado,
+      janela: janelaContrato
+    });
+    dados.contrato = contratoAtual;
+    dados.pista = contratoAtual.pista;
+    const explicitoForaModulo = contratoAtual.explicito &&
+      ['matematica', 'codigo', 'conceito', 'leve', 'generico'].includes(contratoAtual.tipo);
+
     // Financeiro hibrido: keyword levanta candidato, intencao pelo contexto
     // da frase + janela das 10 decide chamar API; numero vem da fonte.
+    // Conta/codigo/conceito explicito NUNCA cai aqui (sequestro do DIA).
     let classificacaoFinanceira = null;
     let consultaFinanceira = null;
-    if (financeiro && !dados.temFoto && !dados.temAudio) {
+    const pendFinPrevio = pendentesFinanceiro.get(chave);
+    const respostaEsclarecimento = pendFinPrevio && !pendenteExpirou(pendFinPrevio) &&
+      /^(sim|nao|isso|esse|essa|pode|confirmo|nunca|errado)$/.test(
+        textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim());
+    if (financeiro && !dados.temFoto && !dados.temAudio &&
+        (!explicitoForaModulo || respostaEsclarecimento)) {
       try {
         const janelaFin = memoriaSegura('janela-financeiro', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
           .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
@@ -2128,7 +2230,8 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     }
     // Resposta ao esclarecimento de ticker ("sim", "nao", codigo certo).
     const pendFin = pendentesFinanceiro.get(chave);
-    if (pendFin && financeiro && !pendenteExpirou(pendFin)) {
+    if (pendFin && financeiro && !pendenteExpirou(pendFin) &&
+        (!explicitoForaModulo || respostaEsclarecimento)) {
       const respostaCurta = textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim();
       const codigoResposta = (String(dados.texto || '').match(/\b([A-Za-z]{4}\d{1,2})\b/) || [])[1];
       if (/^(sim|isso|esse|essa|pode|confirmo)$/.test(respostaCurta) && pendFin.sugestao) {
@@ -2219,19 +2322,36 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       return;
     }
 
-    const contextoLinguagem = resolverContextoLinguagemComCitado(dados); // Resolve estilo/idioma da resposta
-    const instrucaoLinguagem = REGRA_PRECISAO_TERMOS + ((contextoLinguagem && contextoLinguagem.instrucao)
-      ? '\n[Diretriz de linguagem]: ' + contextoLinguagem.instrucao
-      : '') + (dados.notaLuares ? '\n' + dados.notaLuares : '') +
-      (dados.notaAutoridade ? '\n' + dados.notaAutoridade : '') +
-      '\n' + identidade.notaContextoIdentidade(); // Diretriz + Luares/lua + recado + identidade verdadeira
+    let contextoLinguagem = resolverContextoLinguagemComCitado(dados); // Resolve estilo/idioma da resposta
+    // Formato do contrato manda no dominio: codigo/conceito-codigo e
+    // programacao, matematica e matematica, sem depender de palavra solta.
+    if (linguagensMod && (contratoAtual.tipo === 'codigo' || contratoAtual.formato === 'codigo')) {
+      contextoLinguagem = linguagensMod.resolverLinguagem('javascript codigo function', '');
+    } else if (linguagensMod && contratoAtual.tipo === 'matematica') {
+      contextoLinguagem = linguagensMod.resolverLinguagem('matematica integral equacao', '');
+    }
+    // Prompt enxuto por contrato: leve/conceito/codigo/matematica nao
+    // carregam diretriz longa nem nota de identidade; factual/modulo sim.
+    const instrucaoLinguagem = explicitoForaModulo || ['leve', 'conceito', 'codigo', 'matematica'].includes(contratoAtual.tipo)
+      ? '\n[Precisao]: denominacoes exatas como na pergunta; ambiguo, pergunte.' +
+        contratoMod.instrucaoContrato(contratoAtual) +
+        (dados.notaLuares ? '\n' + dados.notaLuares : '') +
+        (dados.notaAutoridade ? '\n' + dados.notaAutoridade : '') +
+        (contratoAtual.motivo === 'identidade-propria'
+          ? '\n' + identidade.notaContextoIdentidade() : '')
+      : REGRA_PRECISAO_TERMOS + ((contextoLinguagem && contextoLinguagem.instrucao)
+        ? '\n[Diretriz de linguagem]: ' + contextoLinguagem.instrucao
+        : '') + contratoMod.instrucaoContrato(contratoAtual) +
+        (dados.notaLuares ? '\n' + dados.notaLuares : '') +
+        (dados.notaAutoridade ? '\n' + dados.notaAutoridade : '') +
+        '\n' + identidade.notaContextoIdentidade();
 
     let textoResposta = ''; // Resposta final a ser enviada
 
     // Audio citado/legenda: transcrever, resumir, traduzir; e
     // continuacao da musica identificada (letra/baixar/traduzir ela).
     try {
-      if (await tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLinguagem, concluirAmpulheta)) return;
+      if (!explicitoForaModulo && await tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLinguagem, concluirAmpulheta)) return;
     } catch (e) {
       if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-audio', e, { chatId: dados.chatId, fatal: true });
       await responder(sock, dados, 'Não consegui ouvir esse áudio agora. Tenta de novo daqui a pouco. 🙄', msgOriginal);
@@ -2242,7 +2362,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     // "Que musica e essa?" citando audio/MP3 ou na legenda: Shazam
     // reconhece pela melodia; nao achou, tenta pela letra transcrita.
     try {
-      if (identificarMod && identificarMod.ehPedidoIdentificar(dados.texto)) {
+      if (!explicitoForaModulo && identificarMod && identificarMod.ehPedidoIdentificar(dados.texto)) {
         const alvoAudio = pegarMsgAudioAlvo(msgOriginal);
         if (!alvoAudio) {
           await responder(sock, dados,
@@ -2331,7 +2451,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     // Letra por nome antes do download/LLM: mesmo esquema de busca,
     // certeza e opcoes do MP3, mas o usuario recebe so o texto.
     try {
-      const pedidoLetra = letraMod && typeof letraMod.analisarPedidoLetra === 'function'
+      const pedidoLetra = !explicitoForaModulo && letraMod && typeof letraMod.analisarPedidoLetra === 'function'
         ? letraMod.analisarPedidoLetra(dados.texto)
         : null;
       if (pedidoLetra) {
@@ -2395,7 +2515,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
 
     // Fluxo dedicado de downloads antes do LLM
     try {
-      if (downloads && downloads.ehPedidoDownload && downloads.ehPedidoDownload(dados.texto, dados.textoCitado)) {
+      if (!explicitoForaModulo && downloads && downloads.ehPedidoDownload && downloads.ehPedidoDownload(dados.texto, dados.textoCitado)) {
         const linkDireto = busca && typeof busca.extrairLink === 'function'
           ? busca.extrairLink(dados.texto + ' ' + (dados.textoCitado || ''))
           : ''; // Checa link direto no pedido ou citado
@@ -2497,20 +2617,24 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-downloads', e, { chatId: dados.chatId }); // Registra falha de download
     }
 
-    // Tres pistas por codigo: generico nao gasta token, leve nao
-    // pesquisa, factual (ou continuacao de assunto ativo) busca.
-    const assuntoAtivo = cacheAssunto.pegar(chave);
-    const pistaAtual = pistas.classificarPista(dados.texto, { assuntoAtivo, textoCitado: dados.textoCitado });
-    dados.pista = pistaAtual.pista;
+    // Contrato ja decidido antes dos modulos (contratoAtual): tipo,
+    // formato e orcamento num lugar so. Aqui so executa o ramo dele.
 
     // Fluxo principal de foto, resumo de estudo ou conversa/busca via LLM
     try {
       const msgFotoCitada = !dados.temFoto ? pegarMsgFotoCitada(msgOriginal) : null; // Verifica foto citada
       const temFotoReal = !!(dados.temFoto || dados.temFotoCitada || msgFotoCitada); // Confirma presenca de imagem
 
-      if (pistaAtual.pista === 'generico' && !temFotoReal && !dados.temAudio) {
+      if (contratoAtual.tipo === 'generico' && !temFotoReal && !dados.temAudio) {
         textoResposta = pistas.respostaGenerica(dados.texto, { ehGrupo: dados.ehGrupo, seed: chave });
         dados.semBase = false; dados.comBase = false;
+      } else if (contratoAtual.tipo === 'matematica' && contratoAtual.matematicaDeterministica &&
+          !temFotoReal && !dados.temAudio) {
+        // Conta pura: deterministica no codigo, zero token, sem herdar
+        // contexto financeiro/obra nenhum.
+        textoResposta = contratoMod.respostaMatematica(contratoAtual.conta);
+        dados.semBase = false; dados.comBase = false;
+        contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
       } else if (temFotoReal && (msgOriginal || msgFotoCitada)) {
         if (fotoServico && fotoServico.processarFoto) {
           const msgParaFoto = dados.temFoto ? msgOriginal : msgFotoCitada; // Seleciona mensagem com imagem
@@ -2651,9 +2775,9 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
             : resEstudo.resumo;
         }
         }
-      } else if (obraMod.ehPedidoSinopseObra(dados.texto) ||
+      } else if (!explicitoForaModulo && (obraMod.ehPedidoSinopseObra(dados.texto) ||
           obraMod.ehPerguntaObraDireta(dados.texto) ||
-          obraMod.ehContinuacaoObra(dados.texto, pegarUltimaObra(dados), dados.textoCitado)) {
+          obraMod.ehContinuacaoObra(dados.texto, pegarUltimaObra(dados), dados.textoCitado))) {
         // Continuacao/pergunta sobre a obra conhecida NAO cai na conversa
         // comum: volta pra fonte (ou base completa guardada) sempre.
         const ultima = pegarUltimaObra(dados);
@@ -2677,18 +2801,23 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
         dados.comBase = true; dados.semBase = false;
       } else if (dados.temAudio && !dados.texto) {
         textoResposta = 'Recebi teu áudio. Se é música, pergunta "que música é essa?" marcando ele; se quer o texto, pede "transcreve esse áudio". 🙄'; // Audio sem pedido claro
-      } else if (pistaAtual.pista === 'leve') {
-        // Conversa leve: prompt enxuto, sem busca, saida curta e trava
-        // de nao afirmar fato novo (nome/data/numero de cabeca).
-        dados.semBase = true; dados.comBase = false;
+      } else if (contratoAtual.respostaPronta) {
+        // Formula/conceito estavel conhecido: pronta conferida, sem fonte.
+        textoResposta = contratoAtual.respostaPronta;
+        dados.semBase = false; dados.comBase = false;
         contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
-        const promptLeve = dados.texto + montarContextoMemoria(dados).contexto.slice(0, 1200) +
-          '\n[Conversa leve]: responda curto e direto, sem afirmar fato novo verificavel (nome, data, numero, elenco, preco) de cabeca; se precisar de fato, diga que nao confirmou.' +
+      } else if (['leve', 'conceito', 'codigo', 'matematica'].includes(contratoAtual.tipo)) {
+        // Leve/conceito/codigo/matematica: sem busca, sem memoria
+        // despejada (so citada/trecho relevante), orcamento e
+        // completude do contrato.
+        dados.semBase = contratoAtual.tipo === 'leve'; dados.comBase = false;
+        contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
+        const promptContrato = dados.texto +
+          montarContextoMemoria(dados, contratoAtual).contexto +
           instrucaoLinguagem;
-        textoResposta = await llm.responder(promptLeve, dados.textoCitado,
-          { maxTokens: pistaAtual.detalhado ? 600 : 200 });
+        textoResposta = await gerarComCompletude(promptContrato, dados, contratoAtual);
       } else {
-        const memoria = montarContextoMemoria(dados); // Janela + trocas + fatos + temas, legivel
+        const memoria = montarContextoMemoria(dados, contratoAtual); // Factual: janela + trocas + fatos + temas
         let contextoExtra = memoria.contexto;
         const historicoCurto = memoria.historicoCurto;
 
@@ -2741,11 +2870,8 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
           if (Date.now() - inicioResposta > 8000) console.log('[pistas] factual sem base apos 8s, recusa honesta');
           textoResposta = 'Não confirmei isso na fonte agora, então não vou inventar. 🙄';
         } else {
-          const textoComContexto = dados.texto + contextoExtra +
-            '\n[Pista factual]: responda curto, somente com o material da busca acima; nome, data ou numero fora do material nao entra.' +
-            instrucaoLinguagem;
-          textoResposta = await llm.responder(textoComContexto, dados.textoCitado,
-            { maxTokens: pistaAtual.detalhado ? 1200 : 400 });
+          const textoComContexto = dados.texto + contextoExtra + instrucaoLinguagem;
+          textoResposta = await gerarComCompletude(textoComContexto, dados, contratoAtual);
         }
       }
     } catch (e) {
@@ -2758,52 +2884,65 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       }
     }
 
-    // Ordem final combinada: porta factual -> invariantes ->
-    // posAjuste de linguagens/emoji UMA vez, sobre o texto final.
+    // Pipeline unico de saida do contrato, nesta ordem e so nesta:
+    // normalizar cercas -> porta factual -> invariantes -> posAjuste
+    // linguagens/emoji UMA vez. Codigo/LaTeX protegido em todas.
     if (travas && travas.limparFinal) {
       textoResposta = travas.limparFinal(textoResposta);
     }
-    if (contextoInvariantes && contextoInvariantes.pista === 'factual' && contextoInvariantes.base) {
-      const porta = pistas.portaSaidaFactual(textoResposta, {
-        base: contextoInvariantes.base,
-        pergunta: contextoInvariantes.pergunta || dados.texto,
-        citada: contextoInvariantes.citada || dados.textoCitado || ''
-      });
-      textoResposta = porta.texto;
-      if (porta.recusou) { dados.semBase = true; dados.comBase = false; }
-    }
-    let emojiAplicado = false;
-    if (invariantesMod && typeof invariantesMod.aplicarTravasContexto === 'function') {
-      try {
-        textoResposta = invariantesMod.aplicarTravasContexto(textoResposta,
-          { ...contextoInvariantes, pergunta: dados.texto });
-      } catch (e) {
-        console.log('[invariantes] travas falharam:', e.message);
-      }
-    }
-    if (textoResposta === identidade.respostaIdentidade()) {
-      emojiAplicado = true; // pronta intacta, pos-ajuste nao come o deboche
-    } else if (contextoLinguagem && typeof contextoLinguagem.posAjuste === 'function') {
-      try {
-        textoResposta = contextoLinguagem.posAjuste(textoResposta);
-        emojiAplicado = true;
-      } catch (e) {
-        console.log('[emoji] posAjuste falhou, usando reserva:', e.message);
-      }
+    const prontaIntacta = textoResposta === identidade.respostaIdentidade() ||
+      contratoAtual.tipo === 'generico' ||
+      (contratoAtual.tipo === 'matematica' && contratoAtual.matematicaDeterministica);
+    let emojiAplicado = prontaIntacta;
+    const saidaContrato = contratoMod.aplicarContratoSaida(textoResposta, {
+      exigeFonte: Boolean(contextoInvariantes && contextoInvariantes.pista === 'factual' &&
+        contextoInvariantes.base),
+      base: contextoInvariantes && contextoInvariantes.base,
+      pergunta: (contextoInvariantes && contextoInvariantes.pergunta) || dados.texto,
+      citada: (contextoInvariantes && contextoInvariantes.citada) || dados.textoCitado || '',
+      invariantes: (invariantesMod && typeof invariantesMod.aplicarTravasContexto === 'function')
+        ? (texto) => {
+            try {
+              return invariantesMod.aplicarTravasContexto(texto,
+                { ...contextoInvariantes, pergunta: dados.texto });
+            } catch (e) {
+              console.log('[invariantes] travas falharam:', e.message);
+              return texto;
+            }
+          }
+        : null,
+      prontaFinal: (texto) => texto === identidade.respostaIdentidade(),
+      posAjuste: (!prontaIntacta && contextoLinguagem &&
+          typeof contextoLinguagem.posAjuste === 'function')
+        ? (texto) => {
+            try {
+              const ajustado = contextoLinguagem.posAjuste(texto);
+              emojiAplicado = true;
+              return ajustado;
+            } catch (e) {
+              console.log('[emoji] posAjuste falhou, usando reserva:', e.message);
+              return texto;
+            }
+          }
+        : null
+    });
+    textoResposta = saidaContrato.texto;
+    if (saidaContrato.porta && saidaContrato.porta.recusou) {
+      dados.semBase = true; dados.comBase = false;
     }
     if (contextoInvariantes && contextoInvariantes.obra) {
       textoResposta = obraMod.aplicarEmojiObra(textoResposta);
       emojiAplicado = true;
     }
-    // Garantia deterministica: texto longo/detalhado (grupo ou nao)
-    // sempre sai com emoji nas DUAS pontas, mesmo se posAjuste falhar
-    // ou devolver sem emoji.
+    // Garantia deterministica: texto longo/detalhado sempre com emoji
+    // nas DUAS pontas, mesmo se posAjuste falhar/devolver sem emoji.
     const textoLongoFinal = textoResposta.length > 600 ||
       textoResposta.split(/\n\s*\n/).filter((x) => x.trim()).length >= 2;
     const temEmojiPontas = /^\p{Extended_Pictographic}/u.test(textoResposta.trim()) &&
       /\p{Extended_Pictographic}(?:\uFE0F)?$/u.test(textoResposta.trim());
-    if (!emojiAplicado || (textoLongoFinal && !temEmojiPontas &&
-        textoResposta !== identidade.respostaIdentidade())) {
+    const prontaFinalAgora = prontaIntacta ||
+      textoResposta === identidade.respostaIdentidade();
+    if (!prontaFinalAgora && (!emojiAplicado || (textoLongoFinal && !temEmojiPontas))) {
       console.log('[emoji] aplicando reserva nas pontas (longo/detalhado ou modulo fora)');
       textoResposta = aplicarEmojiReserva(textoResposta, dados.texto);
     }
@@ -2909,6 +3048,11 @@ function classificarTipoChamada(dados) {
         if (decisao && decisao.eContinuacao) return { tipo: 'disputa', recusado: false };
       }
     }
+    const contratoLog = contratoMod.classificarContrato(texto, { textoCitado: dados.textoCitado });
+    if (contratoLog.explicito &&
+        ['matematica', 'codigo', 'conceito'].includes(contratoLog.tipo)) {
+      return { tipo: contratoLog.tipo, recusado: false };
+    }
     if (financeiro && !dados.temFoto && !dados.temAudio) {
       const janela = memoriaSegura('log-janela-fin', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
         .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
@@ -2969,4 +3113,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pistas, cacheAssunto };
+module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude };

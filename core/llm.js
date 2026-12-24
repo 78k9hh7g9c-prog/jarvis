@@ -92,8 +92,14 @@ async function chamarGroq(mensagens, opcoes = {}) {
       }
 
       const data = await res.json(); // Decodifica payload JSON
-      const texto = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content; // Extrai conteudo gerado
-      if (texto) return String(texto).trim(); // Retorna resposta limpa quando obtida
+      const escolha = data && data.choices && data.choices[0];
+      const texto = escolha && escolha.message && escolha.message.content;
+      if (texto) {
+        // finish_reason viaja junto: 'length' = truncou no teto, a
+        // completude do contrato decide continuar em vez de entregar
+        // frase/bloco cortado.
+        return { texto: String(texto).trim(), finishReason: escolha.finish_reason || '' };
+      }
     } catch (e) {
       registrarErro('llm-chamarGroq', e, { modelo: config.groqModel, tentativa: i + 1 }); // Registra falha de rede, timeout ou parse
       ultimoErro = (e && (e.name === 'TimeoutError' || e.name === 'AbortError'))
@@ -122,7 +128,7 @@ function montarConteudoUsuario(texto, textoCitado) {
 }
 
 // Gera resposta textual usando PERSONALIDADE e a fila de chaves da Groq (padrao 3 -> 2 -> 1)
-async function responder(texto, textoCitado, opcoes = {}) {
+async function responderMeta(texto, textoCitado, opcoes = {}) {
   if (!PERSONALIDADE) {
     throw new Error('Personalidade nao carregada. Nao uso prompt antigo de reserva.'); // Mantem bloqueio explicito sem prompt de reserva
   }
@@ -142,4 +148,9 @@ async function responder(texto, textoCitado, opcoes = {}) {
   return await chamarGroq(mensagens, opcoes); // Executa chamada com rotacao de chaves
 }
 
-module.exports = { responder, montarConteudoUsuario };
+async function responder(texto, textoCitado, opcoes = {}) {
+  const meta = await responderMeta(texto, textoCitado, opcoes);
+  return meta.texto;
+}
+
+module.exports = { responder, responderMeta, montarConteudoUsuario };

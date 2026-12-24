@@ -241,9 +241,31 @@ function dataSuportada(data, corpus) {
 
 // Confere so o dado novo: frase com nome/data/numero sem suporte em
 // pergunta+citada+base e cortada. Se sobrar pouco, recusa honesta.
+const segmentos = require('../linguagens/segmentos');
+
 function portaSaidaFactual(texto, opcoes = {}) {
   const original = String(texto || '').trim();
   if (!original) return { texto: original, cortou: false, recusou: false };
+  // Codigo/LaTeX nao passa pela porta: nome/numero dentro de bloco
+  // protegido nao e afirmacao factual solta.
+  if (segmentos.temProtegido(original)) {
+    let cortou = false;
+    let recusou = false;
+    const saida = segmentos.aplicarForaProtegidos(original, (parte) => {
+      if (!parte.trim()) return parte;
+      const r = portaSaidaFactual(parte, opcoes);
+      cortou = cortou || r.cortou;
+      recusou = recusou || r.recusou;
+      if (r.recusou) return '';
+      const antes = /^\s/.test(parte) ? ' ' : '';
+      const depois = /\s$/.test(parte) ? ' ' : '';
+      return antes + r.texto + depois;
+    }).replace(/\n{3,}/g, '\n\n').trim();
+    if (!saida) {
+      return { texto: 'Não confirmei isso na fonte agora, então não vou inventar. 🙄', cortou: true, recusou: true };
+    }
+    return { texto: saida, cortou, recusou: false };
+  }
   const corpus = corpusPermitido([opcoes.base, opcoes.pergunta, opcoes.citada]);
   const frases = original.split(/(?<=[.!?])\s+|\n+/).map((f) => f.trim()).filter(Boolean);
   const mantidas = [];

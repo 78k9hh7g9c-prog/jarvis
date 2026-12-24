@@ -84,14 +84,17 @@ test('emoji pontas: texto longo detalhado sempre abre e fecha com emoji', () => 
   assert.match(saida, /Resumo\./);
 });
 
-test('ordem final no orquestrador: porta -> invariantes -> posAjuste', () => {
+test('ordem final: pipeline unico do contrato porta -> invariantes -> posAjuste', () => {
   const fs = require('fs');
-  const fonte = fs.readFileSync(require.resolve('../core/orquestrador'), 'utf8');
-  const iPorta = fonte.indexOf('portaSaidaFactual(textoResposta');
-  const iInv = fonte.indexOf('aplicarTravasContexto(textoResposta');
-  const iPos = fonte.indexOf('contextoLinguagem.posAjuste(textoResposta)');
+  const fonte = fs.readFileSync(require.resolve('../core/contrato'), 'utf8');
+  const iPorta = fonte.indexOf('pistas.portaSaidaFactual(saida');
+  const iInv = fonte.indexOf('opcoes.invariantes(saida)');
+  const iPos = fonte.indexOf('opcoes.posAjuste(saida)');
   assert.ok(iPorta > 0 && iInv > iPorta && iPos > iInv,
     `ordem errada: porta=${iPorta} invariantes=${iInv} posAjuste=${iPos}`);
+  const orq = fs.readFileSync(require.resolve('../core/orquestrador'), 'utf8');
+  assert.ok(orq.includes('contratoMod.aplicarContratoSaida(textoResposta'),
+    'orquestrador usa o pipeline unico');
 });
 
 test('regressao e2e: detalhado grupo 1663 chars, emoji nas pontas, sem corte', async () => {

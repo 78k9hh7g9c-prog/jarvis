@@ -123,11 +123,16 @@ function converterTrechoLatex(trecho) {
   return t.trim();
 }
 
+const segmentos = require('./segmentos');
+
 function converterLatexParaWhatsapp(texto) {
   if (!texto) return '';
-  const { textoSemCodigo, blocos } = removerBlocosCodigoTemporariamente(texto);
-  const convertido = converterTrechoLatex(textoSemCodigo);
-  return restaurarBlocosCodigo(convertido, blocos).trim();
+  return segmentos.aplicarForaCodigo(texto, (trecho) => {
+    const convertido = converterTrechoLatex(trecho);
+    const antes = /^\s/.test(trecho) && convertido ? ' ' : '';
+    const depois = /\s$/.test(trecho) && convertido ? ' ' : '';
+    return antes + convertido + depois;
+  }).trim();
 }
 
 module.exports = {

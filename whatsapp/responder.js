@@ -3,7 +3,8 @@
 
 const fs = require('fs'); // Módulo nativo para ler arquivos de áudio do disco
 const pessoasUtil = require('./pessoas'); // Mencao de verdade e rede contra LID cru
-const pvMod = require('../core/pv'); // Mensagens prontas de PV (com deboche)
+const pvMod = require('../core/pv');
+const segmentos = require('../linguagens/segmentos'); // Mensagens prontas de PV (com deboche)
 
 const TEMPO_PENDENTE = 5 * 60 * 60 * 1000; // Validade de 5 horas para respostas pendentes de continuação
 const LIMITE_MSG = 3500; // Limite máximo de caracteres por mensagem enviada
@@ -80,29 +81,58 @@ function pendenteExpirou(pendente) {
   return (Date.now() - Number(pendente.criadoEm)) > TEMPO_PENDENTE; // Compara tempo decorrido contra 5h
 }
 
-// Corta um bloco sem quebrar no meio de palavra quando houver quebra de linha ou espaço próximo
-function cortarEmLimiteLimpo(texto, limite) {
-  if (texto.length <= limite) return texto; // Já cabe dentro do limite
-  let corte = texto.lastIndexOf('\n', limite); // Prefere quebra de linha dentro do limite
-  if (corte <= Math.floor(limite * 0.5)) corte = texto.lastIndexOf(' ', limite); // Senão, busca último espaço útil
-  if (corte <= 0) corte = limite; // Fallback duro quando não há separador
-  return texto.slice(0, corte).trim(); // Retorna bloco limpo
-}
-
-// Divide um texto longo em partes respeitando quebras de linha, espaços e o limite de caracteres
+// Divide respeitando o contrato de saida: nunca corta dentro de bloco
+// protegido (codigo/LaTeX) nem no meio de frase. Bloco maior que o
+// limite sozinho e fatiado por linhas, fechando e reabrindo a cerca.
 function dividirTexto(texto, limite = LIMITE_MSG) {
-  const t = String(texto || ''); // Garante entrada em formato string
-  if (t.length <= limite) return [t]; // Retorna em parte única se já couber no limite
-  const partes = []; // Acumula os blocos divididos
-  let resto = t; // Texto restante a ser fatiado
-  while (resto.length > limite) {
-    const pedaco = cortarEmLimiteLimpo(resto, limite); // Corta no limite limpo
-    const avanco = pedaco.length || limite; // Evita loop infinito em casos extremos
-    partes.push(pedaco); // Adiciona a parte atual
-    resto = resto.slice(avanco).trim(); // Atualiza o restante
+  const t = String(texto || '');
+  if (t.length <= limite) return [t];
+  const unidades = [];
+  for (const seg of segmentos.dividirSegmentos(t)) {
+    if (seg.tipo === 'codigo') {
+      const bloco = '```\n' + seg.conteudo + '\n```';
+      if (bloco.length <= limite) { unidades.push(bloco); continue; }
+      let atual = [];
+      for (const linha of seg.conteudo.split('\n')) {
+        const candidato = '```\n' + [...atual, linha].join('\n') + '\n```';
+        if (candidato.length > limite && atual.length) {
+          unidades.push('```\n' + atual.join('\n') + '\n```');
+          atual = [linha];
+        } else atual.push(linha);
+      }
+      if (atual.length) unidades.push('```\n' + atual.join('\n') + '\n```');
+      continue;
+    }
+    if (seg.tipo !== 'texto') { unidades.push(seg.conteudo); continue; }
+    // Texto: unidades por paragrafo, depois por frase.
+    for (const paragrafo of seg.conteudo.split(/\n\s*\n/)) {
+      const p = paragrafo.trim();
+      if (!p) continue;
+      if (p.length <= limite) { unidades.push(p); continue; }
+      const frases = p.split(/(?<=[.!?…])\s+/).filter(Boolean);
+      for (const frase of frases) {
+        if (frase.length <= limite) { unidades.push(frase); continue; }
+        let resto = frase;
+        while (resto.length > limite) {
+          let corte = resto.lastIndexOf(' ', limite);
+          if (corte <= limite * 0.5) corte = limite;
+          unidades.push(resto.slice(0, corte).trim());
+          resto = resto.slice(corte).trim();
+        }
+        if (resto) unidades.push(resto);
+      }
+    }
   }
-  if (resto) partes.push(resto); // Adiciona a última parte se sobrar conteúdo
-  return partes; // Devolve lista de partes
+  const partes = [];
+  let atual = '';
+  for (const unidade of unidades) {
+    const candidato = atual ? atual + '\n\n' + unidade : unidade;
+    if (candidato.length <= limite) { atual = candidato; continue; }
+    if (atual) partes.push(atual);
+    atual = unidade;
+  }
+  if (atual) partes.push(atual);
+  return partes.length ? partes : [t.slice(0, limite)];
 }
 
 // Reage à mensagem original com ✅ ao responder
@@ -150,13 +180,13 @@ async function enviarAudioUnico(sock, destino, audio, msgOriginal) {
 }
 
 // Monta o estado de resposta pendente para continuação posterior sem perder o trecho cortado
-function criarPendente(textoCompleto, dados, primeiroEnviado) {
+function criarPendente(textoCompleto, dados, primeiroEnviado, restoExplicito) {
   const todo = String(textoCompleto || ''); // Texto completo original
   const enviado = String(primeiroEnviado || ''); // Trecho já enviado ao usuário
-  let resto = todo; // Padrão caso nada tenha sido enviado ainda
-  if (enviado && todo.startsWith(enviado)) {
+  let resto = typeof restoExplicito === 'string' ? restoExplicito : todo;
+  if (typeof restoExplicito !== 'string' && enviado && todo.startsWith(enviado)) {
     resto = todo.slice(enviado.length).trim(); // Preserva exatamente o que sobrou após o corte
-  } else if (enviado) {
+  } else if (typeof restoExplicito !== 'string' && enviado) {
     const idx = todo.indexOf(enviado); // Localiza trecho caso tenha sofrido trim inicial
     if (idx >= 0) resto = todo.slice(idx + enviado.length).trim(); // Pega o restante após o trecho enviado
   }
@@ -201,7 +231,8 @@ async function responder(sock, dados, resposta, msgOriginal) {
   const textoLongo = textoResposta.length > LIMITE_MSG || (ehGrupo && !pediuLongo && textoResposta.length > LIMITE_PRIMEIRO_GRUPO); // Avalia se precisa dividir/cortar
   if (textoLongo) {
     const limiteInicial = (ehGrupo && !pediuLongo) ? LIMITE_PRIMEIRO_GRUPO : LIMITE_MSG; // Define teto da primeira mensagem
-    const primeiroEnviado = cortarEmLimiteLimpo(textoResposta, limiteInicial); // Corta sem quebrar palavra no meio
+    const partesResposta = dividirTexto(textoResposta, limiteInicial);
+    const primeiroEnviado = partesResposta[0]; // Nunca corta dentro de bloco/frase
     const textoPrimeiro = primeiroEnviado + '\n\n' + pvMod.MENSAGENS.ofertaLonga; // Oferta de continuação no chat ou PV; orquestrador registra o pendente de PV ao receber o retorno
     try {
       const usarAudio = !!dados.usarAudio; // Obedece flag definida em leitor.js
@@ -217,7 +248,8 @@ async function responder(sock, dados, resposta, msgOriginal) {
       return { erro: true };
     }
     return {
-      respostaPendente: criarPendente(textoResposta, dados, primeiroEnviado),
+      respostaPendente: criarPendente(textoResposta, dados, primeiroEnviado,
+        partesResposta.slice(1).join('\n\n')),
       precisaEscolhaGrupo: true
     }; // Devolve pendência com o restante do texto
   }

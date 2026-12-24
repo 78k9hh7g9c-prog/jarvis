@@ -3,15 +3,11 @@
 // negrito no tema de cada topico e nas palavras destacadas no meio.
 // Emoji fica em linguagens/emoji, aqui nao mexe em emoji.
 
-function semBlocosCodigo(texto) {
-  return String(texto || '').replace(/```[\s\S]*?```/g, '');
-}
+const segmentos = require('./segmentos');
 
-function aplicarForaCodigo(texto, fn) {
-  return String(texto || '')
-    .split(/(```[\s\S]*?```)/g)
-    .map((parte, i) => (i % 2 === 1 ? parte : fn(parte)))
-    .join('');
+// Codigo/LaTeX sao segmentos protegidos: formatacao so mexe fora deles.
+function semBlocosCodigo(texto) {
+  return segmentos.textoForaProtegidos(texto);
 }
 
 // **negrito** vira *negrito* e __italico__ vira _italico_.
@@ -149,7 +145,7 @@ function garantirRotulosExplicacao(texto) {
 }
 
 function ajustarFormatacao(texto) {
-  return aplicarForaCodigo(texto, (parte) =>
+  return segmentos.aplicarForaProtegidos(texto, (parte) =>
     garantirRotulosExplicacao(
       removerResumoMarcado(
         converterNegritoItalico(parte)

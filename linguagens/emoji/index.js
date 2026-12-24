@@ -8,8 +8,10 @@ const RE_CLUSTER_EMOJI = new RegExp(`${RE_UM_EMOJI}(?:[ \\t]+${RE_UM_EMOJI})+`, 
 const RE_EMOJI_INICIO = new RegExp(`^${RE_UM_EMOJI}`, 'u');
 const RE_EMOJI_FIM = new RegExp(`${RE_UM_EMOJI}$`, 'u');
 
+const segmentos = require('../segmentos');
+
 function semBlocosCodigo(texto) {
-  return String(texto || '').replace(/```[\s\S]*?```/g, '');
+  return segmentos.textoForaProtegidos(texto);
 }
 
 function contarEmojis(texto) {
@@ -78,6 +80,10 @@ function normalizarTexto(trecho) {
 }
 
 function categoriaDoTema(texto, dominio, pergunta) {
+  // Dominio explicito (programacao/matematica) manda no emoji: "funcao"
+  // de codigo nao vira emoji de matematica.
+  const doDominioFixo = SENTIDOS_POR_DOMINIO[String(dominio || '').split('+')[0]];
+  if (doDominioFixo) return CATEGORIAS.find((c) => c.nome === doDominioFixo);
   const tema = normalizarTexto([pergunta, texto].filter(Boolean).join('\n'));
   let melhor = null;
   CATEGORIAS.forEach((categoria, ordem) => {
@@ -97,18 +103,11 @@ function categoriaDoTema(texto, dominio, pergunta) {
 }
 
 function removerEmojisForaCodigo(texto) {
-  return String(texto || '')
-    .split(/(```[\s\S]*?```)/g)
-    .map((parte, i) => {
-      if (i % 2 === 1) return parte;
-
-      return parte
-        .replace(RE_EMOJI, '')
-        .replace(/[ \t]{2,}/g, ' ')
-        .replace(/ ([.,;:!?])/g, '$1')
-        .replace(/^[ \t]+/gm, '');
-    })
-    .join('')
+  return segmentos.aplicarForaProtegidos(texto, (parte) => parte
+    .replace(RE_EMOJI, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ ([.,;:!?])/g, '$1')
+    .replace(/^[ \t]+/gm, ''))
     .replace(/\n{3,}/g, '\n\n');
 }
 

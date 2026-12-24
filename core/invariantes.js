@@ -6,7 +6,8 @@
 const { resolverLinguagem } = require('../linguagens'); // Devolve { nome, dominios, instrucao, posAjuste }
 const { ajustarEmojis } = require('../linguagens/emoji');
 const { ajustarFormatacao, temNegritoDuplo, temItalicoDuplo } = require('../linguagens/formatacao');
-const identidade = require('./identidade'); // Trava de identidade: nao inventa modelo/empresa
+const identidade = require('./identidade');
+const segmentos = require('../linguagens/segmentos'); // Trava de identidade: nao inventa modelo/empresa
 
 // Aceita linguagem como texto, como objeto { nome } ou resolve pelo texto
 function nomeDaLinguagem(valor, textoFallback = '') {
@@ -50,22 +51,26 @@ function aplicarTravasContexto(texto, contexto = {}) {
   // Identidade falsa em primeira pessoa ("sou baseado no GPT-4", "fui
   // criado pela OpenAI") nunca chega ao grupo: troca pela resposta
   // pronta e verdadeira. Falar SOBRE esses modelos e normal.
-  if (identidade.afirmacaoFalsaIdentidade(saida)) {
+  // Checagens olham so fora de codigo/LaTeX protegido.
+  const foraProtegido = segmentos.textoForaProtegidos(saida);
+  if (identidade.afirmacaoFalsaIdentidade(foraProtegido)) {
     return identidade.respostaIdentidade();
   }
   // No fluxo de acusacao com fala citada, "nao lembro" e proibido.
-  if (contexto && contexto.acusacaoComCitacao && identidade.temNaoLembro(saida)) {
-    saida = saida.replace(/n[aã]o lembro[^.!?]*/gi, 'conferi a fala citada').trim();
+  if (contexto && contexto.acusacaoComCitacao && identidade.temNaoLembro(foraProtegido)) {
+    saida = segmentos.aplicarForaProtegidos(saida, (parte) =>
+      parte.replace(/n[aã]o lembro[^.!?]*/gi, 'conferi a fala citada')).trim();
   }
   const semBase = Boolean(contexto.semBase);
   const contradicoes = Array.isArray(contexto.contradicoes) ? contexto.contradicoes : [];
   const linksPermitidos = Array.isArray(contexto.linksPermitidos) ? contexto.linksPermitidos.filter(Boolean) : [];
 
-  const urlsNaResposta = extrairUrls(saida);
+  const urlsNaResposta = extrairUrls(segmentos.textoForaProtegidos(saida));
   for (const url of urlsNaResposta) {
     const permitido = linksPermitidos.some((l) => url.startsWith(l) || l.startsWith(url));
     if (!permitido) {
-      saida = saida.split(url).join('[link nao confirmado]').trim();
+      saida = segmentos.aplicarForaProtegidos(saida, (parte) =>
+        parte.split(url).join('[link nao confirmado]')).trim();
     }
   }
 
