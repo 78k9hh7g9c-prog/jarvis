@@ -186,8 +186,11 @@ test('ponta a ponta: certeza baixa via API MP3, ambíguo pergunta, terceiro não
     assert.strictEqual(audios(e3).length, 0);
     assert.strictEqual(chamadasMp3().length, 1);
 
-    // Quem pediu escolhe 2: baixa a certa, de novo pela API MP3 do env.
-    const e4 = await enviar('2', 'm4');
+    // Quem pediu escolhe sem chamar ele: silencio, pendente nao chama.
+    const eSemChamar = await enviar('2', 'm4a');
+    assert.strictEqual(audios(eSemChamar).length, 0, '2 sem chamar nao baixa');
+    // Chamando ele, escolhe 2: baixa a certa, de novo pela API MP3 do env.
+    const e4 = await enviar('Jarves, 2', 'm4');
     assert.strictEqual(audios(e4).length, 1);
     assert.strictEqual(chamadasMp3().length, 2);
     assert.ok(chamadasMp3()[1].url.includes('id=ddddddddddd'), chamadasMp3()[1].url);

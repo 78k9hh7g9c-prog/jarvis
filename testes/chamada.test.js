@@ -1,6 +1,7 @@
 // Testes chamado x citado: tocar no nome nao e chamar.
 // Regra aprovada: terceira pessoa clara so reage 🙂, "nao e pra vc" e
-// silencio total, ambiguo erra falando. Numeros/nomes ficticios.
+// silencio total, e sem vocativo/@/citada dele com pedido nao foi
+// chamado — nome solto e ambiguo calam, so janela das 10.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -58,7 +59,7 @@ test('nao e pra ele: silencio total, sem reacao', () => {
   }
 });
 
-test('chamado de verdade e ambiguo errando falando', () => {
+test('chamado de verdade; nome solto/ambiguo sem vocativo cala', () => {
   const chamados = [
     'Jarvis, quanto e 2+2?',
     'Jarves baixa isso pra mim',
@@ -71,10 +72,10 @@ test('chamado de verdade e ambiguo errando falando', () => {
   for (const frase of chamados) {
     assert.strictEqual(nivel(frase), 'chamado', frase);
   }
-  // Ambiguo: nao da pra ter certeza, responde mesmo assim.
+  // Nome solto sem vocativo: nao chamaram ele, silencio total.
   const ambiguo = classificarChamada({ texto: 'Jarvis ontem foi engraçado', ehGrupo: true });
-  assert.strictEqual(ambiguo.nivel, 'ambiguo');
-  assert.strictEqual(ambiguo.chamado, true);
+  assert.strictEqual(ambiguo.nivel, 'sem-chamada');
+  assert.strictEqual(ambiguo.chamado, false);
   assert.strictEqual(ambiguo.reagir, false);
 
   // Marcacao @ real: pergunta e @ sozinho chamam; falando dele, reage.
@@ -82,8 +83,13 @@ test('chamado de verdade e ambiguo errando falando', () => {
   assert.strictEqual(nivel('', { mencaoReal: true }), 'chamado');
   assert.strictEqual(nivel('o Jarvis mentiu', { mencaoReal: true }), 'terceira-pessoa');
 
-  // Resposta a fala dele continua a conversa, mesmo sem pergunta.
+  // Citar fala dele com pergunta/pedido/continuacao chama; citar e
+  // soltar legenda curta ("Aqui.", "entendi") nao chama.
   assert.strictEqual(nivel('entendi, mas e o outro?', { respondeuBot: true }), 'chamado');
+  assert.strictEqual(nivel('fala mais', { respondeuBot: true }), 'chamado');
+  assert.strictEqual(nivel('voce mentiu nisso', { respondeuBot: true }), 'chamado');
+  assert.strictEqual(nivel('Aqui.', { respondeuBot: true }), 'sem-chamada');
+  assert.strictEqual(nivel('entendi', { respondeuBot: true }), 'sem-chamada');
   // Sem nome em lugar nenhum: nao foi chamado.
   assert.strictEqual(nivel('alguem viu o jogo ontem?'), 'sem-chamada');
   // PV como hoje.
@@ -94,7 +100,7 @@ test('chamado de verdade e ambiguo errando falando', () => {
 });
 
 // --- Ponta a ponta: leitor -> (reacao | silencio | orquestrador) ---
-test('ponta a ponta: reacao, silencio, resposta e fail-open', async () => {
+test('ponta a ponta: reacao, silencio, resposta e classificacao quebrada', async () => {
   function stub(caminho, exports) {
     const resolvido = require.resolve(caminho);
     require.cache[resolvido] = { id: resolvido, filename: resolvido, loaded: true, exports };
@@ -206,13 +212,14 @@ test('ponta a ponta: reacao, silencio, resposta e fail-open', async () => {
   assert.strictEqual(e2.enviadas.length, 0);
   assert.strictEqual(trocasSalvas, 0);
 
-  // Chamado de verdade e ambiguo: responde texto e salva a troca.
+  // Chamado de verdade responde e salva; nome solto cala sem salvar.
   const e3 = await processar('Jarvis, quanto e 2+2?', 'c3');
   assert.ok(textos(e3.enviadas).length >= 1, 'vocativo com pergunta responde');
+  const salvasAntes = trocasSalvas;
   const e4 = await processar('Jarvis ontem foi engraçado', 'c4');
-  assert.strictEqual(e4.dados.nivelChamada, 'ambiguo');
-  assert.ok(textos(e4.enviadas).length >= 1, 'ambiguo erra falando');
-  assert.ok(trocasSalvas >= 2, 'conversa dele salva na curta');
+  assert.strictEqual(e4.dados.nivelChamada, 'sem-chamada');
+  assert.strictEqual(e4.enviadas.length, 0, 'sem vocativo, silencio total');
+  assert.strictEqual(trocasSalvas, salvasAntes, 'sem chamada nao salva troca');
 
   // Afirmacao dirigida chega ao fluxo normal (pensamento critico).
   const e5 = await processar('Jarvis, voce errou nisso', 'c5');
@@ -232,8 +239,8 @@ test('ponta a ponta: reacao, silencio, resposta e fail-open', async () => {
   assert.strictEqual(dadosMencao.foiChamado, true);
   assert.strictEqual(dadosMencao.nivelChamada, 'chamado');
 
-  // Pendente sem nome: "sim" volta para a janela (index confere a
-  // oferta de PV) e continuacao citando o bot e chamada.
+  // Pendente sem nome: "sim" so volta para a janela, nao chama ele;
+  // continuacao citando o bot com pergunta e chamada.
   const dadosSim = lerMensagem(sockFalso([]), msgGrupo('sim', 'c8'), { paraJanela: true });
   assert.ok(dadosSim, 'aceite pendente nao some no leitor');
   assert.strictEqual(dadosSim.foiChamado, false);
@@ -246,8 +253,8 @@ test('ponta a ponta: reacao, silencio, resposta e fail-open', async () => {
   );
   assert.strictEqual(dadosContinuacao.foiChamado, true);
 
-  // Fail-open: classificacao lancando erro volta ao comportamento
-  // antigo (ouviu o nome, responde) em vez de travar calado.
+  // Classificacao lancando erro nao ressuscita conversa alheia: nome
+  // solto cala, vocativo de verdade continua chamando.
   const dadosFalha = lerMensagem(
     sockFalso([]),
     msgGrupo('o Jarvis mentiu ontem', 'c10'),
@@ -256,6 +263,15 @@ test('ponta a ponta: reacao, silencio, resposta e fail-open', async () => {
       classificadorChamada: () => { throw new Error('bug forcado'); }
     }
   );
-  assert.strictEqual(dadosFalha.foiChamado, true, 'erro na classificacao nao deixa ele mudo');
+  assert.strictEqual(dadosFalha.foiChamado, false, 'erro na classificacao nao inventa chamada');
   assert.strictEqual(dadosFalha.motivoChamada, 'classificacao-falhou');
+  const dadosFalhaVocativo = lerMensagem(
+    sockFalso([]),
+    msgGrupo('Jarvis, quanto e 2+2?', 'c11'),
+    {
+      paraJanela: true,
+      classificadorChamada: () => { throw new Error('bug forcado'); }
+    }
+  );
+  assert.strictEqual(dadosFalhaVocativo.foiChamado, true, 'vocativo chama mesmo com classificacao quebrada');
 });

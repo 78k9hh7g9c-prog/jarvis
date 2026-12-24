@@ -166,5 +166,8 @@ test('leitor: voz curta em grupo passa, musica longa sem marcacao nao', () => {
   assert.ok(voz && voz.temAudio && voz.audioPtt);
   assert.strictEqual(orquestrador.temPossivelComandoVozPara(voz), true);
   const musica = lerMensagem(sock, { ...base, message: { audioMessage: { mimetype: 'audio/mpeg', seconds: 204, ptt: false } } }, { paraJanela: true });
-  assert.strictEqual(musica, null);
+  assert.ok(musica && musica.foiChamado === false && musica.soReagir === false,
+    'musica longa sem chamar so entra na janela, silencio total');
+  const musicaSemJanela = lerMensagem(sock, { ...base, message: { audioMessage: { mimetype: 'audio/mpeg', seconds: 204, ptt: false } } });
+  assert.strictEqual(musicaSemJanela, null);
 });

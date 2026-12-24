@@ -1271,9 +1271,9 @@ async function avisarTentativaBurla(sock, dados, avaliacao) {
 
 // --- Continuar no PV de verdade ---
 // Oferta registrada por chat+quem chamou: so essa pessoa aceita ou recusa,
-// ninguem rouba o PV de quem foi ofertado. Aceite curto ("sim") sem chamar
-// o bot tambem entra, porque o index pergunta temOfertaPVPara antes de
-// descartar mensagem de grupo sem chamada.
+// ninguem rouba o PV de quem foi ofertado. Aceite so entra chamando ele
+// de novo ("Jarves, sim", @ ou citada dele): oferta pendente sozinha nao
+// ressuscita conversa de grupo sem chamada.
 function pendentePVValido(chave) {
   const pendPV = pendentesPV.get(chave);
   if (!pendPV) return null;
@@ -1798,7 +1798,11 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     }, msgOriginal);
   }
 
-  if (dados.ehGrupo && !dados.foiChamado && !pendente && !pendDl && !temOfertaPVPara(dados) && !temEsclarecimentoFinanceiroPara(dados)) return; // Em grupo, ignora fora do foco; aceite de oferta de PV entra mesmo sem chamar
+  // Porta unica tambem aqui: grupo sem chamar ele e silencio total.
+  // Pendente, oferta de PV, esclarecimento e escolha de download so
+  // continuam quando chamam ele de novo (vocativo, @ real ou citada
+  // dele com pedido); sozinhos, nao ressuscitam a conversa.
+  if (dados.ehGrupo && !dados.foiChamado) return;
 
   await enriquecerPessoas(sock, dados); // Nome de exibicao de quem foi mencionado
   classificarMensagemLuares(dados); // Luares dona x lua, com nota para o LLM
@@ -2713,8 +2717,7 @@ function classificarTipoChamada(dados) {
   try {
     if (!temPossivelComandoVozPara(dados) && (dados.soReagir || dados.nivelChamada === 'terceira-pessoa' ||
         dados.nivelChamada === 'nao-e-pra-ele' ||
-        (dados.ehGrupo && !dados.foiChamado && !temOfertaPVPara(dados) &&
-         !temEsclarecimentoFinanceiroPara(dados) && !temPendenteDownloadPara(dados)))) {
+        (dados.ehGrupo && !dados.foiChamado))) {
       return { tipo: 'citado sem chamar', recusado: false };
     }
     const avaliacao = autoridade.avaliarPedido({

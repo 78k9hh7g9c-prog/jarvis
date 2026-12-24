@@ -11,10 +11,11 @@
 // 2. "nao-e-pra-ele": disseram explicitamente que nao e pra ele
 //    ("a msg nao e pra vc", "nao te chamei"), mesmo com vocativo.
 //    Silencio total: sem texto, sem reacao, sem oferecer ajuda.
-// 3. "ambiguo": nao da para ter certeza. ERRA FALANDO (decisao da
-//    dona, para um bug nao deixar ele mudo): responde normal. Quem
-//    chama esta funcao tambem trata erro da classificacao como
-//    chamado (fail-open, comportamento antigo).
+// 3. Sem vocativo, sem @ real e sem citar fala dele com
+//    pedido/pergunta/continuacao: nao foi chamado. Silencio total,
+//    so janela das 10 — mesmo com o nome solto na frase, midia com
+//    legenda curta ("Aqui."), contexto quente ou pendente aberto.
+//    Ambiguidade nao ressuscita conversa que nao era com ele.
 //
 // "chamado" e o chamado de verdade: vocativo com pergunta/pedido,
 // afirmacao dirigida a ele ("Jarvis, voce errou nisso" segue para o
@@ -98,6 +99,7 @@ function vocativo(t) {
     if (inicio[1]) return true; // "Jarvis, ..." / "Jarvis! ..."
     if (!resto) return true;
     if (RE_PEDIDO.test(resto) || PERGUNTAS.test(resto)) return true; // "Jarves baixa isso"
+    if (/^(sinopse|resumo|letra|traducao|preco|cotacao|musica|filme|serie|anime|manga|link|audio|foto|video)\b/.test(resto)) return true; // "Jarver sinopse da serie feliz"
     if (SEGUNDA_PESSOA.test(resto)) return true; // "Jarvis voce errou nisso"
     if (t.includes('?')) return true; // "Jarvis quanto e 2+2?"
     return false;
@@ -140,7 +142,7 @@ function resultado(nivel, motivo) {
   return {
     nivel,
     motivo,
-    chamado: nivel === 'chamado' || nivel === 'ambiguo',
+    chamado: nivel === 'chamado',
     reagir: nivel === 'terceira-pessoa'
   };
 }
@@ -157,7 +159,13 @@ function pedidoNaCitacao(t) {
   if (!t) return false;
   if (t.includes('?')) return true;
   if (RE_PEDIDO.test(t) || PERGUNTAS.test(t)) return true;
-  return /\b(fala mais|continua|continuar|e ai|e o|e a|mais sobre|detalha|explica melhor)\b/.test(t);
+  // Continuacao/resposta dirigida a fala dele: "sim" citando a oferta,
+  // "voce mentiu" citando a afirmacao, "fala mais". Legenda solta
+  // ("Aqui.", "entendi", "obrigado") nao e pedido nem continuacao.
+  if (/^(sim|pode|pode mandar|manda|nao|nao precisa|continua aqui|primeira|segunda|terceira|nenhuma|nenhum|[123])\b/.test(t)) return true;
+  if (SEGUNDA_PESSOA.test(t) && /\b(mentiu|errou|errado|errada|falou|disse|fez|acha|pensa|concorda|discorda)\b/.test(t)) return true;
+  if (/\b(pediu|pediram|quer|querem) (pra|para) (voce|vc|tu)\b/.test(t)) return true; // recado dirigido a ele citando fala dele
+  return /\b(fala mais|continua|continuar|e ai|e o|e a|mais sobre|detalha|explica melhor|bem[- ]vinda|bem[- ]vindo)\b/.test(t);
 }
 
 // Classifica a chamada. Entrada:
@@ -195,11 +203,13 @@ function classificarChamada(entrada = {}) {
     return resultado('encaminhada-sem-chamada', 'encaminhada-sem-chamada');
   }
 
-  // Resposta/citacao a uma fala dele continua a conversa, mesmo sem
-  // pergunta — salvo se a mensagem atual e dirigida a outra pessoa.
+  // Citar fala dele so chama com pedido/pergunta/continuacao na
+  // mensagem atual. Citar e soltar "Aqui."/"entendi" e conversa dos
+  // outros: silencio. Dirigido a outra pessoa, so reage 🙂.
   if (entrada.respondeuBot) {
     if (outro && !voc) return resultado('terceira-pessoa', 'dirigido-a-outro');
-    return resultado('chamado', 'respondeu-bot');
+    if (voc || pedidoNaCitacao(t)) return resultado('chamado', 'respondeu-bot-pedido');
+    return resultado('sem-chamada', 'citou-bot-sem-pedido');
   }
 
   if (voc) return resultado('chamado', 'vocativo');
@@ -224,8 +234,9 @@ function classificarChamada(entrada = {}) {
   if (terceira) return resultado('terceira-pessoa', 'terceira-pessoa');
   if (outro) return resultado('terceira-pessoa', 'dirigido-a-outro');
 
-  // Nao deu para ter certeza: erra falando.
-  return resultado('ambiguo', 'ambiguo-erra-falando');
+  // Nome solto sem vocativo e sem ser terceira pessoa clara: nao
+  // chamaram ele. Silencio, so janela das 10.
+  return resultado('sem-chamada', 'nome-sem-vocativo');
 }
 
 module.exports = { classificarChamada, disseQueNaoEPraEle, temNome, temVocativo, pedidoNaCitacao };

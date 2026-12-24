@@ -146,7 +146,9 @@ test('ponta a ponta: so letra, opcoes, oferta de traducao e traduzida direto', a
     assert.strictEqual(audios(e2).length, 0);
     const buscasAntes = conta('/youtube/search');
     const transcricoesAntes = conta('/openai/v1/audio/transcriptions');
-    const e3 = await enviar('sim', 'l3');
+    const eSemChamar = await enviar('sim', 'l3a');
+    assert.strictEqual(textos(eSemChamar).length, 0, 'sim sem chamar nao ressuscita a oferta');
+    const e3 = await enviar('Jarves, sim', 'l3');
     assert.ok(textos(e3).some((t) => t.includes('*John Lennon - Imagine Todas as Pessoas* (traduzida pra português)') && t.includes('Imagine todas as pessoas')), textos(e3).join('|'));
     assert.ok(!textos(e3).some((t) => /m[uú]sica\s*:/i.test(t)), 'sem linha Musica: duplicada: ' + textos(e3).join('|'));
     assert.strictEqual(conta('/youtube/search'), buscasAntes, 'nao re-busca');
@@ -168,7 +170,7 @@ test('ponta a ponta: so letra, opcoes, oferta de traducao e traduzida direto', a
     const e6 = await enviar('Jarves, manda a letra de Amor', 'l6');
     assert.ok(textos(e6).some((t) => t.startsWith('Achei essas. Qual tu quer? ☺️🎶')), textos(e6).join('|'));
     assert.strictEqual(audios(e6).length, 0);
-    const e7 = await enviar('2', 'l7');
+    const e7 = await enviar('Jarves, 2', 'l7');
     assert.ok(textos(e7).some((t) => t.includes('E nessa loucura')), textos(e7).join('|'));
     assert.strictEqual(audios(e7).length, 0, 'escolha de letra nao manda audio');
 

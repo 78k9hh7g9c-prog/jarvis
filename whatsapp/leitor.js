@@ -353,11 +353,10 @@ function lerMensagem(sock, msg, opcoes = {}) {
   const segundosAudio = (m.audioMessage && (m.audioMessage.seconds || m.audioMessage.duration)) || 0;
   const possivelVozGrupo = temAudio && audioPtt && segundosAudio > 0 && segundosAudio <= 60;
   if (temAudio && ehGrupo && !foiMarcado && !respondeuBot && !possivelVozGrupo) {
-    // Audio encaminhado sem chamar ele ainda entra na janela das 10
-    // (silencio total, foiChamado:false mais abaixo); o resto segue
-    // ignorado como antes.
-    if (!(encaminhada && opcoes.paraJanela)) {
-      return null; // Em grupo, ignora audio que nao marca nem responde ao bot
+    // Audio sem chamar ele ainda entra na janela das 10 (silencio
+    // total, foiChamado:false mais abaixo); sem janela, nem volta.
+    if (!opcoes.paraJanela) {
+      return null; // Em grupo, ignora audio que nao chama o bot
     }
   }
 
@@ -371,10 +370,11 @@ function lerMensagem(sock, msg, opcoes = {}) {
     return (meuNumero && n === meuNumero) || (meuLidNumero && n === meuLidNumero);
   });
 
-  // Chamado x citado: terceira pessoa clara so reage 🙂, "nao e pra vc"
-  // e silencio total, ambiguo erra falando. Se a classificacao falhar
-  // por dentro, volta ao comportamento antigo (fail-open): um bug
-  // nunca deixa ele mudo.
+  // Porta unica do grupo: vocativo jarv*, @ real ao bot ou citar fala
+  // dele com pedido/pergunta/continuacao. Sem isso, silencio total e
+  // so janela das 10 — encaminhada ou nao, midia com legenda curta,
+  // contexto quente ou pendente aberto nao chamam ele. Terceira
+  // pessoa clara com o nome so reage 🙂; "nao e pra vc" cala tudo.
   let classificacao = null;
   try {
     const classificar = opcoes.classificadorChamada || chamadaMod.classificarChamada;
@@ -391,24 +391,25 @@ function lerMensagem(sock, msg, opcoes = {}) {
   } catch (e) {
     classificacao = null; // Fail-open abaixo
   }
-  const nivelChamada = classificacao ? classificacao.nivel : 'ambiguo';
+  const nivelChamada = classificacao ? classificacao.nivel : 'sem-chamada';
   const motivoChamada = classificacao ? classificacao.motivo : 'classificacao-falhou';
-  // Encaminhada em grupo: so as excecoes chamam (vocativo jarv*, @
-  // real, citar fala dele com pedido). Nem fallback de digitos nem
-  // fail-open da classificacao ressuscitam encaminhada sem chamada.
-  const excecaoEncaminhada = !encaminhada || !ehGrupo ||
-    chamadaMod.temVocativo(texto) || mencaoReal ||
-    (respondeuBot && chamadaMod.pedidoNaCitacao(normalizarTexto(texto)));
+  // Chamada de raiz, conferida aqui tambem: se a classificacao
+  // falhar por dentro, so vocativo/@ real/citada dele com pedido
+  // chamam — nome solto, citada sem pedido e "Aqui." nao ressuscitam.
+  // O fallback de digitos (item 2, quieto) segue como estava, menos
+  // em encaminhada, onde ja nao chamava.
+  const chamadaRaiz = !!(chamadaMod.temVocativo(texto) || mencaoReal ||
+    (respondeuBot && chamadaMod.pedidoNaCitacao(normalizarTexto(texto))));
+  const fallbackDigitos = !!(!encaminhada && foiMarcado && !mencaoReal && !foiChamadoPorNome &&
+    nivelChamada !== 'nao-e-pra-ele');
   let chamadoClassificado;
   if (!ehGrupo) {
     chamadoClassificado = true; // PV como hoje
-  } else if (encaminhada && !excecaoEncaminhada) {
-    chamadoClassificado = false; // Silencio total, so janela
   } else if (!classificacao) {
-    chamadoClassificado = chamouJarvFlag || respondeuBot; // Comportamento antigo
+    chamadoClassificado = chamadaRaiz || fallbackDigitos;
   } else if (classificacao.chamado) {
     chamadoClassificado = true;
-  } else if (nivelChamada !== 'nao-e-pra-ele' && nivelChamada !== 'encaminhada-sem-chamada' && foiMarcado && !mencaoReal && !foiChamadoPorNome) {
+  } else if (fallbackDigitos && nivelChamada !== 'encaminhada-sem-chamada') {
     chamadoClassificado = true; // Fallback de digitos sem nome: como estava
   } else {
     chamadoClassificado = false;
@@ -433,8 +434,8 @@ function lerMensagem(sock, msg, opcoes = {}) {
     }; // Retorna instrucao de apenas reagir 🙂 ao ser citado
   }
 
-  if (temFigurinha && !texto && !(encaminhada && ehGrupo && !foiDirecionado && opcoes.paraJanela)) {
-    if (!foiDirecionado) return null; // Ignora figurinha sem texto fora de contexto direcionado
+  if (temFigurinha && !texto && !(ehGrupo && !foiDirecionado && opcoes.paraJanela)) {
+    if (!foiDirecionado) return null; // Sem janela, figurinha sem chamar nem volta
     return {
       chatId, messageId, remetente, remetenteAlt, participant, participantAlt, quem: remetente,
       nomeRemetente, pessoas, mencionados, idsBot, timestamp: ts || Date.now(),
@@ -456,7 +457,13 @@ function lerMensagem(sock, msg, opcoes = {}) {
   const citadaEhPedido = ehReacaoCurtaFlag && foiDirecionado &&
     (foiChamadoPorNome || foiMarcado || !ehGrupo) &&
     citadaEhPerguntaOuPedido(textoCitado);
-  if (ehReacaoCurtaFlag && foiDirecionado && !citadaEhPedido) {
+  // "Jarves, sim/nao" (ou sim/nao no PV) e resposta a pergunta/oferta
+  // dele: entra no fluxo, nao vira so reacao. So nome/@ e saudacao
+  // curta continuam 🫶.
+  const respostaCurtaDirigida = ehReacaoCurtaFlag &&
+    /^(jarv\w*[,! ]*)?(sim|nao)[.!]?$/.test(normalizarTexto(texto).trim()) &&
+    (chamadaRaiz || !ehGrupo);
+  if (ehReacaoCurtaFlag && foiDirecionado && !citadaEhPedido && !respostaCurtaDirigida) {
     return {
       chatId, messageId, remetente, remetenteAlt, participant, participantAlt, quem: remetente,
       nomeRemetente, pessoas, mencionados, idsBot, timestamp: ts || Date.now(),
@@ -472,8 +479,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
     }; // Retorna instrucao de apenas reagir com coracao para reacao curta direcionada
   }
 
-  const reacaoSemChamadaOuResposta = ehReacaoCurtaFlag && !foiMarcado && !respondeuBot; // Reacao curta sem @ ou resposta ao bot
-  const foiChamado = !ehGrupo ? true : (citadaEhPedido || (!reacaoSemChamadaOuResposta && chamadoClassificado)); // Define se deve processar em grupo
+  const foiChamado = !ehGrupo ? true : (citadaEhPedido || chamadoClassificado); // Porta unica: so chamado de raiz processa em grupo
 
   if (ehGrupo && !foiChamado && !opcoes.paraJanela) {
     return null; // Em grupo, ignora mensagens nao direcionadas ao bot

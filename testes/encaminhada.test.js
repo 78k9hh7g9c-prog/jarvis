@@ -80,14 +80,15 @@ test('classificacao: encaminhada sem chamada cala, excecoes chamam', () => {
     classificarChamada({ texto: 'Aqui.', ehGrupo: false, encaminhada: true }).nivel,
     'chamado'
   );
-  // Sem encaminhada, chamado x citado como antes.
+  // Sem encaminhada, a raiz e a mesma: terceira pessoa reage, nome
+  // solto sem vocativo cala.
   assert.strictEqual(
     classificarChamada({ texto: 'o Jarvis mentiu ontem', ehGrupo: true }).nivel,
     'terceira-pessoa'
   );
   assert.strictEqual(
     classificarChamada({ texto: 'Jarvis ontem foi engracado', ehGrupo: true }).nivel,
-    'ambiguo'
+    'sem-chamada'
   );
 });
 

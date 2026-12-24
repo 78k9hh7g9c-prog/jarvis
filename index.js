@@ -7,7 +7,7 @@
 
 const { conectar } = require('./whatsapp/conexao');
 const { lerMensagem } = require('./whatsapp/leitor');
-const { orquestrar, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara } = require('./core/orquestrador');
+const { orquestrar, temPossivelComandoVozPara } = require('./core/orquestrador');
 const { registrarErro } = require('./servicos/erros');
 const logChamada = require('./core/logChamada'); // Log console: numero + tipo + fim/erro
 const { enfileirar, jaProcessou } = require('./servicos/fila');
@@ -39,21 +39,22 @@ async function onMensagem(sock, msg) {
     try { if (curta) curta.alimentarJanela(dados); } catch (e) {
       console.error('[memoria] janela situacional falhou:', e.message);
     }
-    // Encaminhada em grupo sem chamar ele: silencio total, so janela.
-    // Nem aceite de oferta pendente nem comando de voz ressuscitam.
-    if (dados.ehGrupo && dados.encaminhada && !dados.foiChamado && !dados.soReagir) return;
-    // Aceite/recusa de oferta de PV entra mesmo sem chamar o bot ("sim").
-    const respostaOfertaPV = temOfertaPVPara(dados) || temEsclarecimentoFinanceiroPara(dados) ||
-      (typeof temPendenteDownloadPara === 'function' && temPendenteDownloadPara(dados)) ||
-      (typeof temPossivelComandoVozPara === 'function' && temPossivelComandoVozPara(dados));
-    if (dados.ehGrupo && !dados.foiChamado && !dados.soReagir && !respostaOfertaPV) return;
+    // Porta unica do grupo, antes de qualquer fluxo/busca/saida:
+    // sem vocativo jarv*, @ real ou citada dele com pedido, silencio
+    // total e so janela das 10. Encaminhada ou nao, midia com legenda
+    // curta ("Aqui."), contexto quente e pendente/oferta abertos nao
+    // ressuscitam conversa que nao era com ele. Unica checagem interna
+    // e a voz curta: transcreve so pra saber se comeca chamando ele;
+    // se nao chamar, silencio do mesmo jeito.
+    const possivelVoz = typeof temPossivelComandoVozPara === 'function' && temPossivelComandoVozPara(dados);
+    if (dados.ehGrupo && !dados.foiChamado && !dados.soReagir && !possivelVoz) return;
 
     // Não responde a mesma mensagem duas vezes, mesmo que o Baileys entregue duplicado.
     if (jaProcessou(dados.messageId)) return;
 
-    // Só reagir: reação ou figurinha direcionada, só reage com 🫶 e volta, sem chamar o orquestrador e sem passar pela fila.
-    // Excecao: "Jarves, sim" aceitando oferta de PV vai para o orquestrador.
-    if (dados.soReagir && !respostaOfertaPV) {
+    // Só reagir: terceira pessoa clara 🙂 ou so o nome/@ 🫶. Volta sem
+    // chamar o orquestrador e sem passar pela fila.
+    if (dados.soReagir) {
       const inicioReacao = Date.now();
       const tipoReacao = dados.motivoReacao === 'citado-terceira-pessoa'
         ? 'citado sem chamar' : 'reacao';

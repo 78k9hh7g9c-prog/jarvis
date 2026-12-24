@@ -144,9 +144,13 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
   const eTerceiro = await enviar('sim', 'p1b', { participant: PN_OUTRO, participantAlt: '', pushName: 'Outra Pessoa' });
   assert.strictEqual(textosPV(eTerceiro.enviadas).length, 0, 'terceiro nao recebeu PV');
 
-  // 2) Aceite curto sem chamar o bot: PV pro JID de telefone resolvido,
-  // com o resto do assunto, e confirmacao curta no grupo.
-  const e2 = await enviar('sim', 'p2');
+  // 2) Aceite curto SEM chamar o bot: silencio, oferta nao ressuscita.
+  const eSemChamar = await enviar('sim', 'p2a');
+  assert.strictEqual(textosPV(eSemChamar.enviadas).length, 0, 'sim sem chamar nao manda PV');
+  assert.strictEqual(textosGrupo(eSemChamar.enviadas).length, 0, 'sim sem chamar nao responde no grupo');
+  // Chamando ele, aceite manda PV pro JID de telefone resolvido, com o
+  // resto do assunto, e confirmacao curta no grupo.
+  const e2 = await enviar('Jarves, sim', 'p2');
   const pv2 = textosPV(e2.enviadas);
   assert.strictEqual(pv2.length, 1);
   assert.strictEqual(pv2[0].destino, PN_MARCELO, 'PV no telefone resolvido, nao no LID');
@@ -157,7 +161,7 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
 
   // 3) Nova oferta, recusa: nenhum PV, ack com deboche.
   await enviar('Jarves, explica tudo de novo', 'p3');
-  const e4 = await enviar('não precisa', 'p4');
+  const e4 = await enviar('Jarves, não precisa', 'p4');
   assert.strictEqual(textosPV(e4.enviadas).length, 0);
   assert.ok(textosGrupo(e4.enviadas).includes('Beleza, fica aqui então. 😅😊'));
 
@@ -172,7 +176,7 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
   // 5) Oferta vinda do LLM: pendente registrado, aceite manda o PV.
   const e6 = await enviar('Jarves, assunto delicado aqui', 'p6');
   assert.ok(textosGrupo(e6.enviadas).some((t) => t.includes('continuar essa conversa no PV?')));
-  const e7 = await enviar('pode mandar', 'p7');
+  const e7 = await enviar('Jarves, pode mandar', 'p7');
   assert.strictEqual(textosPV(e7.enviadas).length, 1);
   assert.match(textosPV(e7.enviadas)[0].conteudo.text, /assunto delicado/);
 
