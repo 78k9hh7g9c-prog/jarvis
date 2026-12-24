@@ -40,6 +40,44 @@ function limparNome(nome) {
   return limpo;
 }
 
+// Cache de identidade da sessao: numero (PN ou LID) -> { jids, nome }.
+// Quem ja falou (pushName) fica associado aos DOIS formatos; depois, ser
+// marcado so pelo LID (ou so pelo telefone) encontra o mesmo nome. Sem
+// isto, o nome guardado sob um formato nao casava com a marcacao no outro
+// e a pessoa virava "@participante" (bug visto ao vivo).
+const cacheIdentidade = new Map();
+
+function registrarIdentidade(jids, nome) {
+  const limpos = [...new Set((jids || []).map(normalizarJid).filter(Boolean))];
+  if (!limpos.length) return null;
+  // Funde registros que a ponte PN<->LID acabou de ligar (um pode ter o
+  // nome e o outro nao).
+  const achados = [...new Set(limpos
+    .map((j) => cacheIdentidade.get(numeroDoJid(j))).filter(Boolean))];
+  let registro = achados.find((r) => r.nome) || achados[0] || null;
+  if (!registro) registro = { jids: new Set(), nome: '' };
+  for (const outro of achados) {
+    if (outro === registro) continue;
+    for (const j of outro.jids) registro.jids.add(j);
+    if (!registro.nome && outro.nome) registro.nome = outro.nome;
+  }
+  for (const j of limpos) registro.jids.add(j);
+  const nomeLimpo = limparNome(nome);
+  if (nomeLimpo && (!registro.nome || registro.nome === 'participante')) registro.nome = nomeLimpo;
+  for (const j of registro.jids) cacheIdentidade.set(numeroDoJid(j), registro);
+  return registro;
+}
+
+function identidadeConhecida(jids) {
+  let semNome = null;
+  for (const j of jids || []) {
+    const registro = cacheIdentidade.get(numeroDoJid(j));
+    if (registro && registro.nome) return registro;
+    if (registro && !semNome) semNome = registro;
+  }
+  return semNome;
+}
+
 // Monta a lista de pessoas conhecidas da conversa a partir de entradas
 // { jids: [...], nome }. Junta entradas que compartilham um JID (a mesma
 // pessoa em forma PN e LID vira uma so) e prefere o nome de exibicao real.
@@ -57,6 +95,13 @@ function montarPessoas(entradas) {
     }
     for (const j of jids) if (!pessoa.jids.includes(j)) pessoa.jids.push(j);
     if (nome && (!pessoa.nome || pessoa.nome === 'participante')) pessoa.nome = nome;
+    // Ponte PN<->LID: nome/JIDs ja vistos sob o outro formato entram junto.
+    const conhecida = identidadeConhecida(pessoa.jids);
+    if (conhecida) {
+      for (const j of conhecida.jids) if (!pessoa.jids.includes(j)) pessoa.jids.push(j);
+      if (conhecida.nome && (!pessoa.nome || pessoa.nome === 'participante')) pessoa.nome = conhecida.nome;
+    }
+    registrarIdentidade(pessoa.jids, pessoa.nome);
   }
   for (const p of pessoas) {
     if (!p.nome) p.nome = 'participante';
@@ -95,6 +140,49 @@ function sanitizarTextoParaLeitura(texto, pessoas) {
   return t.replace(/[ \t]{2,}/g, ' ').replace(/ ([,.!?;:])/g, '$1').trim();
 }
 
+// IDs de um participante do groupMetadata (Baileys 7: id, lid e
+// phoneNumber; versoes variam, entao le todos os campos plausiveis).
+function idsDoParticipante(participante) {
+  if (!participante) return [];
+  return [...new Set([participante.id, participante.lid, participante.phoneNumber]
+    .map(normalizarJid).filter(Boolean))];
+}
+
+function nomeDoParticipante(participante) {
+  if (!participante) return '';
+  return limparNome(participante.notify || participante.name || participante.pushName || '');
+}
+
+// Compara os mencionados (mentionedJid da mensagem) com os participantes
+// do grupo: o mesmo participante casa por telefone OU LID, os dois IDs
+// entram na pessoa e o nome conhecido sob qualquer formato e aproveitado.
+async function enriquecerComParticipantesGrupo(sock, dados) {
+  if (!dados || !dados.ehGrupo || !dados.chatId || !Array.isArray(dados.pessoas)) return dados;
+  if (!sock || typeof sock.groupMetadata !== 'function') return dados;
+  const precisa = dados.pessoas.some((p) => !p.nome || p.nome === 'participante' || p.jids.length < 2);
+  if (!precisa) return dados;
+  let participantes = [];
+  try {
+    const meta = await comTimeout(sock.groupMetadata(dados.chatId), 1500);
+    participantes = (meta && meta.participants) || [];
+  } catch { return dados; }
+  for (const participante of participantes) {
+    const ids = idsDoParticipante(participante);
+    if (!ids.length) continue;
+    const pessoa = dados.pessoas.find((p) => p.jids.some((j) => ids.includes(j)));
+    const conhecida = identidadeConhecida(ids);
+    const nome = nomeDoParticipante(participante) || (conhecida && conhecida.nome) || '';
+    registrarIdentidade(ids, nome);
+    if (!pessoa) continue;
+    for (const j of ids) if (!pessoa.jids.includes(j)) pessoa.jids.push(j);
+    if (nome && (!pessoa.nome || pessoa.nome === 'participante')) pessoa.nome = nome;
+    pessoa.jids.sort((a, b) => Number(ehJidTelefone(b)) - Number(ehJidTelefone(a)));
+    pessoa.jidPreferido = pessoa.jids[0];
+    registrarIdentidade(pessoa.jids, pessoa.nome);
+  }
+  return dados;
+}
+
 function comTimeout(promessa, ms) {
   return Promise.race([
     Promise.resolve(promessa),
@@ -124,12 +212,16 @@ async function resolverJidMencao(sock, pessoa, dados) {
     if (dados && dados.ehGrupo && dados.chatId && sock && typeof sock.groupMetadata === 'function') {
       const meta = await comTimeout(sock.groupMetadata(dados.chatId), 1500);
       const participantes = (meta && meta.participants) || [];
-      const achado = participantes.find((p) => {
-        const ids = [p.id, p.lid, p.phoneNumber].map(normalizarJid).filter(Boolean);
-        return ids.some((id) => pessoa.jids.includes(id));
-      });
+      const achado = participantes.find((p) =>
+        idsDoParticipante(p).some((id) => pessoa.jids.includes(id)));
       if (achado) {
-        const pn = [achado.phoneNumber, achado.id].map(normalizarJid).find(ehJidTelefone);
+        for (const j of idsDoParticipante(achado)) {
+          if (!pessoa.jids.includes(j)) pessoa.jids.push(j);
+        }
+        const nome = nomeDoParticipante(achado);
+        if (nome && (!pessoa.nome || pessoa.nome === 'participante')) pessoa.nome = nome;
+        registrarIdentidade(pessoa.jids, pessoa.nome);
+        const pn = pessoa.jids.find(ehJidTelefone);
         if (pn) return pn;
       }
     }
@@ -165,6 +257,34 @@ async function prepararTextoComMencoes(sock, texto, dados) {
       t = t.replace(re, '@@MARCAR:' + pessoas.indexOf(pessoa) + '@@');
     }
   }
+  for (const pessoa of nomesOrdenados) {
+    const primeiro = pessoa.nome.split(' ')[0];
+    if (!primeiro || primeiro === pessoa.nome) continue;
+    const unicos = nomesOrdenados.filter((p) => p.nome.split(' ')[0].toLowerCase() === primeiro.toLowerCase());
+    if (unicos.length !== 1) continue;
+    const escapado = primeiro.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp('@' + escapado + '(?![\\p{L}\\p{N}])', 'giu');
+    if (re.test(t)) {
+      paraMarcar.set(pessoa, true);
+      t = t.replace(re, '@@MARCAR:' + pessoas.indexOf(pessoa) + '@@');
+    }
+  }
+
+  // "@participante" ou nome generico do LLM havendo pessoa marcada na
+  // mensagem original: marca essa pessoa de verdade (mesmo sem nome
+  // resolvido, mentions carrega o JID). Sem marcado, sai o "@" generico:
+  // "@participante" nunca aparece na saida.
+  const mencionados = ((dados && dados.mencionados) || [])
+    .map((j) => acharPorNumero(pessoas, numeroDoJid(j)))
+    .filter(Boolean);
+  let indiceGenerico = 0;
+  t = t.replace(/@(participante|pessoa|alguem|alguém|ele|ela)\b/giu, () => {
+    while (indiceGenerico < mencionados.length && paraMarcar.has(mencionados[indiceGenerico])) indiceGenerico++;
+    const pessoa = mencionados[indiceGenerico++];
+    if (!pessoa) return 'participante';
+    paraMarcar.set(pessoa, true);
+    return '@@MARCAR:' + pessoas.indexOf(pessoa) + '@@';
+  });
 
   const mentions = [];
   for (const pessoa of paraMarcar.keys()) {
@@ -214,5 +334,9 @@ module.exports = {
   sanitizarTextoParaLeitura,
   resolverJidMencao,
   resolverJidPV,
-  prepararTextoComMencoes
+  prepararTextoComMencoes,
+  registrarIdentidade,
+  identidadeConhecida,
+  idsDoParticipante,
+  enriquecerComParticipantesGrupo
 };

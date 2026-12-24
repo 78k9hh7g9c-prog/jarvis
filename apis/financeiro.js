@@ -219,10 +219,11 @@ function candidatosNoTexto(texto) {
   }
   for (const [nome, cripto] of Object.entries(CRIPTOS)) {
     if (cercado.includes(' ' + nome + ' ')) {
-      // "sol" e "link"/"dot" sao palavras comuns: exigem contexto.
+      // "sol"/"link"/"dot" sao palavras comuns ("manda o link"): so viram
+      // cripto com contexto cripto explicito, nunca por sinal de preco
+      // solto em outra frase da janela (foi o que gerou Chainlink).
       if (['sol', 'link', 'dot', 'ada', 'eth'].includes(nome) &&
-          !contemAlgum(t, SINAIS_MERCADO) && !contemAlgum(t, SINAIS_PRECO) &&
-          !contemAlgum(t, SINAIS_VARIACAO) && !/\bcripto/.test(t)) continue;
+          !/\b(cripto|criptomoeda|moeda digital|chainlink|solana|polkadot|cardano|ethereum)\b/.test(t)) continue;
       adicionar({ tipo: 'cripto', id: cripto.id, simbolo: cripto.simbolo, nome: cripto.nome });
     }
   }
@@ -243,6 +244,20 @@ function candidatosNoTexto(texto) {
   return ativos;
 }
 
+// Token com cara de ticker mas invalido ("PETR4v", "VALE33x"): letras +
+// digito + letra(s) a mais. Nao e ativo conhecido: quem chama PERGUNTA
+// (decisao da Bun), nunca corrige sozinho nem herda outro ativo da janela.
+function detectarTickerComTypo(texto) {
+  const bruto = String(texto || '');
+  for (const m of bruto.matchAll(/\b([A-Za-z]{3,5}\d{1,2}[A-Za-z]+)\b/g)) {
+    const token = m[1].toUpperCase();
+    const base = token.replace(/[A-Z]+$/, '');
+    const sugestao = /^[A-Z]{4}\d{1,2}$/.test(base) ? base : '';
+    return { token, sugestao };
+  }
+  return null;
+}
+
 // Classificacao hibrida: candidato + intencao pelo contexto da frase e da
 // janela recente. Retorna financeiro=false para conversa comum, mesmo com
 // keyword presente.
@@ -256,6 +271,7 @@ function classificarFinanceiro(texto, opcoes = {}) {
   };
   if (!t) return vazio;
 
+  const typo = detectarTickerComTypo(bruto);
   let ativos = candidatosNoTexto(bruto);
   const temPreco = contemAlgum(t, SINAIS_PRECO);
   const temVariacao = contemAlgum(t, SINAIS_VARIACAO);
@@ -264,9 +280,29 @@ function classificarFinanceiro(texto, opcoes = {}) {
   const periodo = periodoDoTexto(t);
   const perguntaCurta = t.split(' ').filter(Boolean).length <= 7;
 
+  // Ticker com typo + intencao de preco: pergunta, sem chamar API e sem
+  // herdar ativo nenhum da janela (regra dura: token tipo ticker na
+  // mensagem nunca mistura com ativo do contexto).
+  if (typo && (temPreco || temVariacao || temMercado || /\b(quanto|qual|como esta|como ta)\b/.test(t))) {
+    return {
+      ...vazio,
+      financeiro: true,
+      intencao: 'esclarecer-ticker',
+      esclarecimento: {
+        token: typo.token,
+        sugestao: typo.sugestao,
+        pergunta: typo.sugestao
+          ? 'Quis dizer ' + typo.sugestao + '?' + DEBOCHE
+          : 'Não reconheci o código ' + typo.token + '. Qual é o código certo?' + DEBOCHE
+      },
+      motivo: 'ticker com typo: perguntar antes de consultar'
+    };
+  }
+
   // Seguimento curto ("e hoje?", "e na semana?") herda o ativo da janela.
+  // Com token tipo ticker na mensagem, nunca herda.
   let herdouContexto = false;
-  if (!ativos.length && contexto && perguntaCurta &&
+  if (!ativos.length && !typo && contexto && perguntaCurta &&
       (temPreco || temVariacao || periodo || temNoticia || /\b(e|agora|hoje|ontem)\b/.test(t))) {
     const doContexto = candidatosNoTexto(opcoes.contextoRecente || '');
     if (doContexto.length) { ativos = doContexto.slice(0, 1); herdouContexto = true; }
@@ -894,6 +930,7 @@ module.exports = {
   classificarFinanceiro,
   ehPedidoCompraVenda,
   candidatosNoTexto,
+  detectarTickerComTypo,
   descreverQuando,
   estadoMercado,
   variacaoNoPeriodo,

@@ -105,9 +105,17 @@ test('resolucao LID->telefone: lidMapping, groupMetadata e fallback LID', async 
     signalRepository: { lidMapping: { getPNForLID: async () => { throw new Error('sem cache'); } } },
     groupMetadata: async () => { throw new Error('sem metadata'); }
   };
+  // A ponte PN<->LID ficou no cache: mesmo sem resolver de novo, o
+  // telefone conhecido sob o outro formato e reaproveitado.
+  const viaCache = await pessoasUtil.resolverJidMencao(
+    semResolver, pessoasUtil.montarPessoas([{ jids: [LID_OUTRO], nome: '' }])[0],
+    { ehGrupo: true, chatId: 'grupo@g.us' });
+  assert.strictEqual(viaCache, PN_OUTRO);
+
+  const pessoaNova = pessoasUtil.montarPessoas([{ jids: ['555555555555555@lid'], nome: 'Nova' }])[0];
   const fallback = await pessoasUtil.resolverJidMencao(
-    semResolver, pessoaOutro, { ehGrupo: true, chatId: 'grupo@g.us' });
-  assert.strictEqual(fallback, LID_OUTRO); // marca com o LID, nao quebra
+    semResolver, pessoaNova, { ehGrupo: true, chatId: 'grupo@g.us' });
+  assert.strictEqual(fallback, '555555555555555@lid'); // marca com o LID, nao quebra
 });
 
 test('legenda/continuao: prepararTextoComMencoes sanitiza qualquer saida', async () => {

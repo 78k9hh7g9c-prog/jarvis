@@ -1,4 +1,4 @@
-// Testes continuar no PV de verdade + emoji de deboche nas prontas.
+// Testes continuar no PV de verdade + emoji 😅😊 nas prontas de PV.
 // Numeros todos ficticios. node --test core/pv.test.js
 const test = require('node:test');
 const assert = require('node:assert');
@@ -30,10 +30,14 @@ test('pedido direto, aceite, recusa e oferta do LLM', () => {
   assert.strictEqual(pvMod.ofertaPVnoTexto('O PV da loja fica no centro.'), false);
 });
 
-test('mensagens prontas de PV terminam com deboche', () => {
+test('mensagens prontas de PV terminam com 😅😊; querContinuar segue 🙄', () => {
   for (const msg of Object.values(pvMod.MENSAGENS)) {
-    assert.ok(msg.endsWith('🙄'), msg);
-    assert.strictEqual((msg.match(/🙄/g) || []).length, 1, msg);
+    if (msg === pvMod.MENSAGENS.querContinuar) {
+      assert.ok(msg.endsWith('🙄'), msg);
+    } else {
+      assert.ok(msg.endsWith('😅😊'), msg);
+      assert.ok(!msg.includes('🙄'), msg);
+    }
   }
 });
 
@@ -131,7 +135,7 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
 
   // 1) Resposta longa em grupo: oferta com deboche e pendente registrado.
   const e1 = await enviar('Jarves, explica tudo isso pra mim', 'p1');
-  assert.ok(textosGrupo(e1.enviadas).some((t) => t.includes('mando o resto no seu PV? 🙄')),
+  assert.ok(textosGrupo(e1.enviadas).some((t) => t.includes('mando o resto no seu PV? 😅😊')),
     'oferta saiu com deboche');
   const dadosAceite = lerMensagem(sockFalso([]), msgGrupo('sim', 'px'), { paraJanela: true });
   assert.strictEqual(temOfertaPVPara(dadosAceite), true, 'pendente de PV registrado');
@@ -149,13 +153,13 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
   assert.match(pv2[0].conteudo.text, /Continuando daqui:/);
   assert.match(pv2[0].conteudo.text, /RESTO-DO-ASSUNTO/);
   assert.doesNotMatch(pv2[0].conteudo.text, /111111111111111/);
-  assert.ok(textosGrupo(e2.enviadas).includes('Te chamei no PV. 🙄'));
+  assert.ok(textosGrupo(e2.enviadas).includes('Te chamei no PV. 😅😊'));
 
   // 3) Nova oferta, recusa: nenhum PV, ack com deboche.
   await enviar('Jarves, explica tudo de novo', 'p3');
   const e4 = await enviar('não precisa', 'p4');
   assert.strictEqual(textosPV(e4.enviadas).length, 0);
-  assert.ok(textosGrupo(e4.enviadas).includes('Beleza, fica aqui então. 🙄'));
+  assert.ok(textosGrupo(e4.enviadas).includes('Beleza, fica aqui então. 😅😊'));
 
   // 4) Pedido direto: chama no PV na hora com o contexto.
   const e5 = await enviar('Jarves, manda no PV', 'p5');
@@ -163,7 +167,7 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
   assert.strictEqual(pv5.length, 1);
   assert.strictEqual(pv5[0].destino, PN_MARCELO);
   assert.match(pv5[0].conteudo.text, /Continuando daqui:/);
-  assert.ok(textosGrupo(e5.enviadas).includes('Te chamei no PV. 🙄'));
+  assert.ok(textosGrupo(e5.enviadas).includes('Te chamei no PV. 😅😊'));
 
   // 5) Oferta vinda do LLM: pendente registrado, aceite manda o PV.
   const e6 = await enviar('Jarves, assunto delicado aqui', 'p6');
@@ -175,5 +179,5 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
   // 6) Falha no envio do PV: avisa no grupo com deboche.
   const e8 = await enviar('Jarves, chama no PV', 'p8', { falhaPV: true });
   assert.strictEqual(textosPV(e8.enviadas).length, 0);
-  assert.ok(textosGrupo(e8.enviadas).includes('Não consegui te chamar no PV. 🙄'));
+  assert.ok(textosGrupo(e8.enviadas).includes('Não consegui te chamar no PV. 😅😊'));
 });

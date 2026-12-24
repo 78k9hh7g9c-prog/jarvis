@@ -3,18 +3,20 @@
 // deteccao de oferta no texto do LLM. So manda PV com aceite ou pedido da
 // pessoa; oferta sem pendente registrado nao sai (quem registra e o
 // orquestrador, no mesmo fluxo em que a oferta e enviada).
-// Mensagem pronta do codigo termina com emoji de deboche (pedido da Bun).
+// Mensagem pronta do codigo termina com emoji de deboche (pedido da Bun),
+// exceto as do fluxo de PV, que terminam com 😅😊 (pedido posterior dela).
 
 const textoUtil = require('../ferramentas/memoria/texto'); // Normalizacao unica
 
 const DEBOCHE = ' 🙄';
+const EMOJI_PV = ' 😅😊';
 
 const MENSAGENS = {
-  confirmacaoGrupo: 'Te chamei no PV.' + DEBOCHE,
-  falhaGrupo: 'Não consegui te chamar no PV.' + DEBOCHE,
-  recusaAck: 'Beleza, fica aqui então.' + DEBOCHE,
-  jaNoPV: 'Já estamos no PV.' + DEBOCHE,
-  ofertaLonga: 'Ficou longo, é muita coisa para responder aqui. Quer que eu continue aqui ou mando o resto no seu PV?' + DEBOCHE,
+  confirmacaoGrupo: 'Te chamei no PV.' + EMOJI_PV,
+  falhaGrupo: 'Não consegui te chamar no PV.' + EMOJI_PV,
+  recusaAck: 'Beleza, fica aqui então.' + EMOJI_PV,
+  jaNoPV: 'Já estamos no PV.' + EMOJI_PV,
+  ofertaLonga: 'Ficou longo, é muita coisa para responder aqui. Quer que eu continue aqui ou mando o resto no seu PV?' + EMOJI_PV,
   querContinuar: 'Quer que eu continue?' + DEBOCHE
 };
 
@@ -67,6 +69,17 @@ function continuaAqui(texto) {
     t === 'aqui' || t === 'aqui mesmo';
 }
 
+// Pergunta sobre o PV ja enviado: "o que voce mandou no PV?", "mandou o
+// que no privado?". Nao e pedido direto nem resumo de estudo: e conversa
+// sobre a continuacao, respondida pelo orquestrador com o registro do envio.
+function perguntaSobrePV(texto) {
+  const t = normalizar(texto);
+  if (!t) return false;
+  return /\b(o que|que|qual)\b[^.?!]{0,30}\b(mandou|enviou|falou|escreveu)\b[^.?!]{0,20}\b(pv|privado)\b/.test(t) ||
+    /\b(mandou|enviou)\b[^.?!]{0,15}\b(o que|que)\b[^.?!]{0,20}\b(pv|privado)\b/.test(t) ||
+    /\b(que|o que)\b[^.?!]{0,15}\b(era|foi)\b[^.?!]{0,15}\b(pv|privado)\b/.test(t);
+}
+
 // Oferta de PV vinda no texto do LLM: "posso continuar essa conversa no
 // PV?", "quer que eu mande no privado?" Quem chama registra o pendente,
 // para a oferta nunca ser promessa vazia.
@@ -81,9 +94,11 @@ function ofertaPVnoTexto(texto) {
 module.exports = {
   MENSAGENS,
   DEBOCHE,
+  EMOJI_PV,
   pedidoDiretoPV,
   aceitePV,
   recusaPV,
   continuaAqui,
-  ofertaPVnoTexto
+  ofertaPVnoTexto,
+  perguntaSobrePV
 };

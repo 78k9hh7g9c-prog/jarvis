@@ -43,6 +43,8 @@ const linguagensMod = tentarCarregar('../linguagens'); // Resolucao e pos-ajuste
 const pendentes = new Map(); // Respostas longas aguardando continuacao por chat+remetente
 const pendentesDownload = new Map(); // Opcoes de download ou escolha de formato aguardando resposta
 const pendentesPV = new Map(); // Ofertas de continuar no PV aguardando aceite, por chat+remetente
+const pendentesFinanceiro = new Map(); // Esclarecimento de ticker com typo aguardando sim/nao/codigo
+const ultimosPV = new Map(); // Ultima continuacao enviada no PV, por chat+remetente (pra responder "o que voce mandou no PV?")
 const EXPIRACAO_DOWNLOAD_MS = 5 * 60 * 60 * 1000; // Validade de 5 horas para escolha de download
 
 // Pendentes persistidos com a mesma base das memorias: restart nao apaga a
@@ -63,6 +65,12 @@ try {
   for (const [chave, valor] of Object.entries(salvos.pendentesPV || {})) {
     if (valor && !pendenteExpirou(valor)) definirPendente(pendentesPV, chave, valor);
   }
+  for (const [chave, valor] of Object.entries(salvos.pendentesFinanceiro || {})) {
+    if (valor && !pendenteExpirou(valor)) definirPendente(pendentesFinanceiro, chave, valor);
+  }
+  for (const [chave, valor] of Object.entries(salvos.ultimosPV || {})) {
+    if (valor && !pendenteExpirou(valor)) definirPendente(ultimosPV, chave, valor);
+  }
 } catch (e) {
   console.error('[orquestrador] pendentes nao carregaram:', e.message);
 }
@@ -74,6 +82,8 @@ function salvarPendentes() {
       pendentes: Object.fromEntries(pendentes),
       pendentesDownload: Object.fromEntries(pendentesDownload),
       pendentesPV: Object.fromEntries(pendentesPV),
+      pendentesFinanceiro: Object.fromEntries(pendentesFinanceiro),
+      ultimosPV: Object.fromEntries(ultimosPV),
       ultimaAtividade: Date.now()
     });
   } catch (e) {
@@ -335,22 +345,24 @@ function resolverContextoLinguagemComCitado(dados) {
   return resolvidoTexto; // Retorna resultado base
 }
 
-// Identifica se a mensagem pede resumo ou leitura de estudo/artigo/link/texto
+// Identifica pedido EXPLICITO de resumo de estudo/material. So o texto
+// atual conta: palavra solta no citado ("Resumo rapido do que rolou...")
+// nao dispara, link sozinho nao dispara, e pergunta sobre PV/conversa
+// nunca cai aqui (bug visto ao vivo: "O que voce mandou no PV?").
 function ehPedidoResumoEstudo(dados) {
-  if (!resumoEstudoMod || typeof resumoEstudoMod.lerEResumirEstudo !== 'function') return false; // Sem servico carregado
-  const texto = String(dados && dados.texto ? dados.texto : '').trim(); // Texto atual
-  const citado = String(dados && dados.textoCitado ? dados.textoCitado : '').trim(); // Texto citado
-  const combinado = (texto + ' ' + citado).trim(); // Conteudo conjunto para analise
-  if (!combinado) return false; // Sem texto nao ha pedido de resumo
-
-  const temLink = busca && typeof busca.extrairLink === 'function'
-    ? Boolean(busca.extrairLink(combinado))
-    : /https?:\/\//i.test(combinado); // Detecta URL presente
-  const palavras = combinado.split(/\s+/).filter(Boolean); // Lista de palavras
-  const temGatilhoResumo = /\b(resum\w*|resumo|estudo|artigo|paper|pesquisa|resenha)\b/i.test(combinado)
-    || /\b(explica|explicar|resume|resumir)\b[\s\S]{0,40}\b(link|texto|estudo|artigo)\b/i.test(combinado); // Detecta intencao clara de resumo/estudo
-
-  return temGatilhoResumo || (temLink && palavras.length >= 2); // Ativa quando ha gatilho de resumo ou link com contexto
+  if (!resumoEstudoMod || typeof resumoEstudoMod.lerEResumirEstudo !== 'function') return false;
+  const texto = String(dados && dados.texto ? dados.texto : '').trim();
+  if (!texto) return false;
+  if (pvMod.perguntaSobrePV(texto)) return false;
+  const t = textoUtil.normalizar(texto);
+  const temLink = /https?:\/\//i.test(texto);
+  const pedeResumo = /\b(resume|resumir|resuma|resumo|resenha|sintetiza|sintese)\b/.test(t);
+  const objetoEstudo = /\b(link|texto|estudo|artigo|paper|material|capitulo|aula|isso|esse|essa|este|esta)\b/.test(t);
+  if (pedeResumo && (objetoEstudo || temLink || /\b(faz|faca|manda|quero|preciso)\b[^.?!]{0,20}\b(resumo|resenha|sintese)\b/.test(t))) return true;
+  // Estudo/material com verbo de leitura explicito, sem palavra "resumo".
+  if (/\b(estudo|material|artigo|paper)\b/.test(t) &&
+      /\b(le|ler|explica|explicar|analisa|analisar|estuda|estudar)\b/.test(t)) return true;
+  return false;
 }
 
 // Busca opcoes de midia por nome usando as funcoes disponiveis no modulo de busca
@@ -583,6 +595,17 @@ function pendentePVValido(chave) {
   return pendPV;
 }
 
+// Resposta ao esclarecimento de ticker ("sim", "nao", codigo certo) entra
+// mesmo sem chamar o bot e mesmo sendo reacao curta ("Jarves, sim").
+function temEsclarecimentoFinanceiroPara(dados) {
+  if (!dados || !dados.ehGrupo) return false;
+  const pendFin = pendentesFinanceiro.get(chavePendente(dados));
+  if (!pendFin || pendenteExpirou(pendFin)) return false;
+  const t = textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim();
+  return /^(sim|isso|esse|essa|pode|confirmo|nao|nunca|errado)$/.test(t) ||
+    /^\s*[A-Za-z]{4}\d{1,2}\s*$/.test(String(dados.texto || ''));
+}
+
 function temOfertaPVPara(dados) {
   if (!dados || !dados.ehGrupo) return false;
   if (!pendentePVValido(chavePendente(dados))) return false;
@@ -620,17 +643,37 @@ async function enviarContinuacaoPV(sock, dados, pendPV, pendente) {
   const resto = (pendPV && pendPV.resto) || (pendente && pendente.resto) || '';
   const contexto = (pendPV && pendPV.contexto) || contextoAssuntoPV(dados);
   const corpo = resto
-    ? 'Continuando daqui:' + pvMod.DEBOCHE + '\n\n' + resto
-    : 'Continuando daqui:' + pvMod.DEBOCHE + '\n\n' + contexto +
+    ? 'Continuando daqui:' + pvMod.EMOJI_PV + '\n\n' + resto
+    : 'Continuando daqui:' + pvMod.EMOJI_PV + '\n\n' + contexto +
       '\n\nMe fala daqui que eu sigo contigo.';
   for (const parte of dividirTexto(corpo, 3500)) {
     await enviarTextoUnico(sock, destino, parte, undefined, dados);
   }
+  definirPendente(ultimosPV, chavePendente(dados), {
+    trecho: String(resto || contexto || '').slice(0, 600),
+    criadoEm: Date.now()
+  });
   return destino;
 }
 
 // Aceite/recusa de oferta e pedido direto de PV. Retorna true se tratou.
 async function tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, concluirAmpulheta) {
+  // "O que voce mandou no PV?": responde com o registro do envio, nunca
+  // cai em resumo de estudo nem inventa conteudo.
+  if (pvMod.perguntaSobrePV(dados.texto)) {
+    const ultimo = ultimosPV.get(chave);
+    let resposta;
+    if (ultimo && !pendenteExpirou(ultimo) && ultimo.trecho) {
+      resposta = 'Mandei a continuação da conversa no seu PV: "' +
+        String(ultimo.trecho).replace(/\s+/g, ' ').slice(0, 300) + '"' + pvMod.EMOJI_PV;
+    } else {
+      resposta = 'Não tenho registro recente de ter mandado algo no seu PV. Se quiser, pede que eu mando.' + pvMod.EMOJI_PV;
+    }
+    salvarTrocaCurta(dados, resposta);
+    await responder(sock, dados, resposta, msgOriginal);
+    await concluirAmpulheta();
+    return true;
+  }
   const pendPV = pendentePVValido(chave);
   const pedidoDireto = !!dados.mandaNoPV;
 
@@ -768,15 +811,32 @@ function temaSugeridoPara(chatId, texto) {
   return '';
 }
 
-// Completa nome de pessoa mencionada com o nome que ela usou ao falar na
-// janela recente, e troca "@participante" do texto pelo nome de verdade.
-function enriquecerPessoas(dados) {
+// Completa nome de pessoa mencionada: compara o mentionedJid com os
+// participantes do grupo (telefone OU LID), aproveita o nome de quem ja
+// falou na janela sob qualquer formato e troca "@participante" do texto
+// pelo nome de verdade. Sem nome, o placeholder fica so no texto interno;
+// a saida marca pelo JID (prepararTextoComMencoes), nunca "@participante".
+async function enriquecerPessoas(sock, dados) {
   if (!Array.isArray(dados.pessoas) || !dados.pessoas.length) return;
+  try {
+    await pessoasUtil.enriquecerComParticipantesGrupo(sock, dados);
+  } catch {}
   const janela = memoriaSegura('janela-pessoas', () => (curta ? curta.buscarJanela(dados.chatId) : []), []);
   for (const item of janela) {
     if (!item.remetente || !item.nome || item.nome === 'participante') continue;
-    const pessoa = pessoasUtil.acharPorNumero(dados.pessoas, pessoasUtil.numeroDoJid(item.remetente));
+    pessoasUtil.registrarIdentidade([item.remetente, item.remetenteAlt], item.nome);
+    const pessoa = pessoasUtil.acharPorNumero(dados.pessoas, pessoasUtil.numeroDoJid(item.remetente)) ||
+      pessoasUtil.acharPorNumero(dados.pessoas, pessoasUtil.numeroDoJid(item.remetenteAlt));
     if (pessoa && pessoa.nome === 'participante') pessoa.nome = item.nome;
+  }
+  // Cache de identidade pode ter nome sob o outro formato apos a ponte.
+  for (const pessoa of dados.pessoas) {
+    if (pessoa.nome !== 'participante') continue;
+    const conhecida = pessoasUtil.identidadeConhecida(pessoa.jids);
+    if (conhecida && conhecida.nome) {
+      pessoa.nome = conhecida.nome;
+      for (const j of conhecida.jids) if (!pessoa.jids.includes(j)) pessoa.jids.push(j);
+    }
   }
   const mencionados = dados.mencionados || [];
   let indice = 0;
@@ -890,9 +950,9 @@ async function orquestrar(sock, dados, msgOriginal) {
     pendDl = null; // Limpa referencia local
   }
 
-  if (dados.ehGrupo && !dados.foiChamado && !pendente && !pendDl && !temOfertaPVPara(dados)) return; // Em grupo, ignora fora do foco; aceite de oferta de PV entra mesmo sem chamar
+  if (dados.ehGrupo && !dados.foiChamado && !pendente && !pendDl && !temOfertaPVPara(dados) && !temEsclarecimentoFinanceiroPara(dados)) return; // Em grupo, ignora fora do foco; aceite de oferta de PV entra mesmo sem chamar
 
-  enriquecerPessoas(dados); // Nome de exibicao de quem foi mencionado
+  await enriquecerPessoas(sock, dados); // Nome de exibicao de quem foi mencionado
   classificarMensagemLuares(dados); // Luares dona x lua, com nota para o LLM
 
   // Autoridade e so de quem enviou (ehDona por numero/LID). Recado alegado
@@ -1101,6 +1161,53 @@ async function orquestrar(sock, dados, msgOriginal) {
         console.error('[financeiro] classificacao falhou:', e.message);
         classificacaoFinanceira = null;
       }
+    }
+    // Resposta ao esclarecimento de ticker ("sim", "nao", codigo certo).
+    const pendFin = pendentesFinanceiro.get(chave);
+    if (pendFin && financeiro && !pendenteExpirou(pendFin)) {
+      const respostaCurta = textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim();
+      const codigoResposta = (String(dados.texto || '').match(/\b([A-Za-z]{4}\d{1,2})\b/) || [])[1];
+      if (/^(sim|isso|esse|essa|pode|confirmo)$/.test(respostaCurta) && pendFin.sugestao) {
+        apagarPendente(pendentesFinanceiro, chave);
+        classificacaoFinanceira = {
+          financeiro: true, escopoCompraVenda: false,
+          ativos: [{ tipo: 'b3', simbolo: pendFin.sugestao, nome: pendFin.sugestao }],
+          periodo: pendFin.periodo || null, querContexto: false, querAnalise: false,
+          intencao: 'cotacao', motivo: 'ticker confirmado apos esclarecimento'
+        };
+      } else if (/^(nao|nunca|errado)$/.test(respostaCurta)) {
+        definirPendente(pendentesFinanceiro, chave, { ...pendFin, sugestao: '', criadoEm: Date.now() });
+        const pergunta = 'Beleza, qual é o código certo?' + pvMod.DEBOCHE;
+        salvarTrocaCurta(dados, pergunta);
+        await responder(sock, dados, pergunta, msgOriginal);
+        await concluirAmpulheta();
+        return;
+      } else if (codigoResposta && !financeiro.detectarTickerComTypo(dados.texto)) {
+        apagarPendente(pendentesFinanceiro, chave);
+        classificacaoFinanceira = {
+          financeiro: true, escopoCompraVenda: false,
+          ativos: [{ tipo: 'b3', simbolo: codigoResposta.toUpperCase(), nome: codigoResposta.toUpperCase() }],
+          periodo: pendFin.periodo || null, querContexto: false, querAnalise: false,
+          intencao: 'cotacao', motivo: 'codigo corrigido apos esclarecimento'
+        };
+      } else if (classificacaoFinanceira && classificacaoFinanceira.esclarecimento) {
+        // Novo typo: atualiza o pendente abaixo.
+      } else {
+        apagarPendente(pendentesFinanceiro, chave); // Assunto mudou: nao prende a conversa
+      }
+    }
+    if (classificacaoFinanceira && classificacaoFinanceira.esclarecimento) {
+      definirPendente(pendentesFinanceiro, chave, {
+        token: classificacaoFinanceira.esclarecimento.token,
+        sugestao: classificacaoFinanceira.esclarecimento.sugestao,
+        periodo: classificacaoFinanceira.periodo || null,
+        criadoEm: Date.now()
+      });
+      const pergunta = classificacaoFinanceira.esclarecimento.pergunta;
+      salvarTrocaCurta(dados, pergunta);
+      await responder(sock, dados, pergunta, msgOriginal);
+      await concluirAmpulheta();
+      return;
     }
     if (classificacaoFinanceira && classificacaoFinanceira.escopoCompraVenda) {
       let textoEscopo = financeiro.FRASE_ESCOPO;
@@ -1354,4 +1461,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, enviarMidiasBaixadas, temOfertaPVPara };
+module.exports = { orquestrar, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, ehPedidoResumoEstudo };

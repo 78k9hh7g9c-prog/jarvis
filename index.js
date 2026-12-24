@@ -7,7 +7,7 @@
 
 const { conectar } = require('./whatsapp/conexao');
 const { lerMensagem } = require('./whatsapp/leitor');
-const { orquestrar, temOfertaPVPara } = require('./core/orquestrador');
+const { orquestrar, temOfertaPVPara, temEsclarecimentoFinanceiroPara } = require('./core/orquestrador');
 const { registrarErro } = require('./servicos/erros');
 const { enfileirar, jaProcessou } = require('./servicos/fila');
 
@@ -39,7 +39,7 @@ async function onMensagem(sock, msg) {
       console.error('[memoria] janela situacional falhou:', e.message);
     }
     // Aceite/recusa de oferta de PV entra mesmo sem chamar o bot ("sim").
-    const respostaOfertaPV = temOfertaPVPara(dados);
+    const respostaOfertaPV = temOfertaPVPara(dados) || temEsclarecimentoFinanceiroPara(dados);
     if (dados.ehGrupo && !dados.foiChamado && !dados.soReagir && !respostaOfertaPV) return;
 
     // Não responde a mesma mensagem duas vezes, mesmo que o Baileys entregue duplicado.
