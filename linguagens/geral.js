@@ -1,17 +1,22 @@
-/// linguagens/geral.js
-// Domínio padrão para conversas gerais, mantendo limpeza rigorosa de LaTeX cru e formatação WhatsApp.
-
-const { INSTRUCAO_LATEX, converterLatexParaWhatsapp } = require('./latex');
+// linguagens/geral.js
+const latexMod = require('./latex');
 const { ajustarFormatacao } = require('./formatacao');
 const { ajustarEmojis } = require('./emoji');
 
+const converterLatex =
+  typeof latexMod.converterLatexParaWhatsapp === 'function'
+    ? latexMod.converterLatexParaWhatsapp
+    : typeof latexMod.limparLatex === 'function'
+      ? latexMod.limparLatex
+      : (texto) => String(texto || '');
+
 const INSTRUCAO_GERAL = [
   'Responda com clareza, precisão e coerência com o contexto da conversa no WhatsApp.',
-  INSTRUCAO_LATEX
-].join(' ');
+  latexMod.INSTRUCAO_LATEX || ''
+].join(' ').trim();
 
 function posAjusteGeral(texto) {
-  const comLatex = converterLatexParaWhatsapp(texto);
+  const comLatex = converterLatex(texto);
   const formatado = ajustarFormatacao(comLatex);
   return ajustarEmojis(formatado, 'geral');
 }
