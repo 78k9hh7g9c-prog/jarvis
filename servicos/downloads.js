@@ -8,6 +8,7 @@ const path = require('path'); // Modulo nativo para montar caminhos de arquivos
 const os = require('os'); // Modulo nativo para acessar o diretorio temporario do sistema
 const { buscarMidia, extrairIdYouTube } = require('../apis/midia'); // Consulta a API de midia e extrai ID do YouTube
 const { registrarErro } = require('./erros'); // Registra erros no console sem salvar em disco
+const { validarUrlPublica } = require('./urlSegura'); // Bloqueia SSRF (rede interna/localhost)
 
 const TIMEOUT_MS = Number(process.env.DOWNLOAD_TIMEOUT_MS || 30000); // Tempo limite de download por item em ms
 const MAX_ALBUM_ITEMS = Number(process.env.MAX_ALBUM_ITEMS || 15); // Limite maximo de itens baixados em album/carrossel
@@ -111,6 +112,99 @@ function detectarExtensao(tipo, url = '') {
   return padrao[tipo] || 'bin'; // Fallback generico caso nao haja correspondencia
 }
 
+// Identifica o tipo real do arquivo baixado: magic bytes mandam, depois
+// Content-Type, extensao e por fim o tipo que a API declarou. Isso evita
+// mandar foto como video (video de 0 segundos) quando a API erra o tipo.
+function detectarTipoArquivo(buffer, dicas = {}) {
+  const b = Buffer.isBuffer(buffer) ? buffer : Buffer.alloc(0);
+  const comecaCom = (...bytes) => bytes.every((byte, i) => b[i] === byte);
+  const textoEm = (inicio, fim) => b.slice(inicio, fim).toString('latin1');
+  const ct = String(dicas.contentType || '').toLowerCase().split(';')[0].trim();
+  const ext = String(dicas.extensao || '').toLowerCase().replace(/^\./, '');
+  const tipoApi = String(dicas.tipo || '').toLowerCase();
+
+  let detectado = null;
+  if (comecaCom(0xff, 0xd8, 0xff)) detectado = { tipo: 'image', extensao: 'jpg', mimetype: 'image/jpeg' };
+  else if (comecaCom(0x89, 0x50, 0x4e, 0x47)) detectado = { tipo: 'image', extensao: 'png', mimetype: 'image/png' };
+  else if (textoEm(0, 6) === 'GIF87a' || textoEm(0, 6) === 'GIF89a') detectado = { tipo: 'gif', extensao: 'gif', mimetype: 'image/gif' };
+  else if (textoEm(0, 4) === 'RIFF' && textoEm(8, 12) === 'WEBP') detectado = { tipo: 'image', extensao: 'webp', mimetype: 'image/webp' };
+  else if (textoEm(0, 4) === 'RIFF' && textoEm(8, 12) === 'WAVE') detectado = { tipo: 'musica', extensao: 'wav', mimetype: 'audio/wav' };
+  else if (textoEm(0, 3) === 'ID3' || comecaCom(0xff, 0xfb) || comecaCom(0xff, 0xf3) || comecaCom(0xff, 0xf2)) {
+    detectado = { tipo: 'musica', extensao: 'mp3', mimetype: 'audio/mpeg' };
+  } else if (textoEm(0, 4) === 'OggS') detectado = { tipo: 'musica', extensao: 'ogg', mimetype: 'audio/ogg' };
+  else if (comecaCom(0x1a, 0x45, 0xdf, 0xa3)) detectado = { tipo: 'video', extensao: 'webm', mimetype: 'video/webm' };
+  else if (textoEm(4, 8) === 'ftyp') {
+    const marca = textoEm(8, 12); // Brand do container MP4/MOV/M4A
+    if (/^M4[ABP]/.test(marca)) detectado = { tipo: 'musica', extensao: 'm4a', mimetype: 'audio/mp4' };
+    else if (marca.startsWith('qt')) detectado = { tipo: 'video', extensao: 'mov', mimetype: 'video/quicktime' };
+    else detectado = { tipo: 'video', extensao: 'mp4', mimetype: 'video/mp4' };
+  }
+
+  if (!detectado && ct && ct !== 'application/octet-stream') {
+    const porCt = {
+      'image/jpeg': ['image', 'jpg'], 'image/png': ['image', 'png'],
+      'image/webp': ['image', 'webp'], 'image/gif': ['gif', 'gif'],
+      'video/mp4': ['video', 'mp4'], 'video/webm': ['video', 'webm'],
+      'video/quicktime': ['video', 'mov'], 'audio/mpeg': ['musica', 'mp3'],
+      'audio/mp4': ['musica', 'm4a'], 'audio/ogg': ['musica', 'ogg'],
+      'audio/wav': ['musica', 'wav'], 'audio/x-wav': ['musica', 'wav']
+    }[ct];
+    if (porCt) detectado = { tipo: porCt[0], extensao: porCt[1], mimetype: ct };
+    else if (ct.startsWith('image/')) detectado = { tipo: 'image', extensao: ext || 'jpg', mimetype: ct };
+    else if (ct.startsWith('video/')) detectado = { tipo: 'video', extensao: ext || 'mp4', mimetype: ct };
+    else if (ct.startsWith('audio/')) detectado = { tipo: 'musica', extensao: ext || 'mp3', mimetype: ct };
+  }
+
+  if (!detectado) {
+    const porExt = {
+      jpg: ['image', 'image/jpeg'], jpeg: ['image', 'image/jpeg'], png: ['image', 'image/png'],
+      webp: ['image', 'image/webp'], gif: ['gif', 'image/gif'],
+      mp4: ['video', 'video/mp4'], webm: ['video', 'video/webm'], mov: ['video', 'video/quicktime'],
+      mp3: ['musica', 'audio/mpeg'], m4a: ['musica', 'audio/mp4'],
+      ogg: ['musica', 'audio/ogg'], wav: ['musica', 'audio/wav']
+    }[ext];
+    if (porExt) detectado = { tipo: porExt[0], extensao: ext, mimetype: porExt[1] };
+  }
+
+  if (!detectado) {
+    if (tipoApi === 'image' || tipoApi === 'gif' || tipoApi === 'video' || tipoApi === 'musica') {
+      const padrao = {
+        image: ['jpg', 'image/jpeg'], gif: ['gif', 'image/gif'],
+        video: ['mp4', 'video/mp4'], musica: ['mp3', 'audio/mpeg']
+      }[tipoApi];
+      detectado = { tipo: tipoApi, extensao: ext || padrao[0], mimetype: padrao[1] };
+    } else {
+      detectado = { tipo: 'document', extensao: ext || 'bin', mimetype: ct || 'application/octet-stream' };
+    }
+  }
+
+  // GIF de verdade (bytes GIF) vai como documento; MP4 marcado como gif pela
+  // API toca como GIF no WhatsApp via gifPlayback no envio.
+  detectado.gif = detectado.tipo === 'gif' || tipoApi === 'gif' || ext === 'gif';
+  return detectado;
+}
+
+// Baixa uma URL de midia validando o destino (anti-SSRF) e revalidando cada
+// redirecionamento (max. 5), sem quebrar CDN assinada publica.
+async function baixarUrlMidia(urlInicial) {
+  let atual = String(urlInicial || '');
+  for (let salto = 0; salto <= 5; salto++) {
+    const validacao = await validarUrlPublica(atual); // Confere esquema, host e IPs resolvidos
+    if (!validacao.ok) throw new Error('URL de midia bloqueada (' + validacao.motivo + ')');
+    const resp = await fetch(validacao.url, {
+      redirect: 'manual', // Redirecionamento e tratado aqui para revalidar o destino
+      signal: AbortSignal.timeout(TIMEOUT_MS) // Aplica timeout na requisicao de download do arquivo
+    });
+    if (resp.status >= 300 && resp.status < 400 && resp.headers.get('location')) {
+      if (salto === 5) throw new Error('Redirecionamentos demais ao baixar midia');
+      atual = new URL(resp.headers.get('location'), validacao.url).toString(); // Resolve destino relativo ou absoluto
+      continue;
+    }
+    return resp;
+  }
+  throw new Error('Redirecionamentos demais ao baixar midia');
+}
+
 // Gera identificador unico para a subpasta temporaria do download
 function criarIdPasta() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; // Combina timestamp e sufixo aleatorio
@@ -147,24 +241,29 @@ async function processarDownload(texto, textoCitado) {
 
     for (let i = 0; i < itensLimitados.length; i++) {
       const item = itensLimitados[i]; // Item atual da midia
-      const resp = await fetch(item.url, {
-        signal: AbortSignal.timeout(TIMEOUT_MS) // Aplica timeout na requisicao de download do arquivo
-      });
+      const resp = await baixarUrlMidia(item.url); // Baixa validando destino e redirecionamentos
 
       if (!resp.ok) {
         throw new Error(`Falha ao baixar item ${i + 1} (HTTP ${resp.status})`); // Falha HTTP no download
       }
 
       const buffer = Buffer.from(await resp.arrayBuffer()); // Converte resposta binaria em Buffer Node.js
-      const ext = item.extensao || detectarExtensao(item.tipo, item.url); // Resolve extensao do arquivo
-      const caminho = path.join(pasta, `item-${i + 1}.${ext}`); // Caminho completo do arquivo temporario
+      const extDeclarada = item.extensao || detectarExtensao(item.tipo, item.url); // Extensao sugerida pela API/URL
+      const real = detectarTipoArquivo(buffer, {
+        tipo: item.tipo,
+        extensao: extDeclarada,
+        contentType: resp.headers.get('content-type')
+      }); // Tipo real pelos bytes (foto nao vira video)
+      const caminho = path.join(pasta, `item-${i + 1}.${real.extensao}`); // Caminho completo do arquivo temporario
       fs.writeFileSync(caminho, buffer); // Grava o arquivo na pasta temporaria
 
       arquivos.push({
-        tipo: item.tipo,
+        tipo: real.tipo,
         titulo: item.titulo || resultado.titulo || `midia-${i + 1}`,
         caminho,
-        extensao: ext
+        extensao: real.extensao,
+        mimetype: real.mimetype,
+        gif: real.gif
       }); // Armazena metadados do arquivo salvo
     }
 
@@ -173,7 +272,7 @@ async function processarDownload(texto, textoCitado) {
     return {
       caminho: primeiro.caminho, // Caminho do primeiro arquivo baixado
       pasta, // Pasta temporaria para limpeza posterior
-      tipo: resultado.tipo || primeiro.tipo, // Tipo geral ou do primeiro item
+      tipo: arquivos.length > 1 ? 'album' : primeiro.tipo, // Album ou tipo real do item unico
       titulo: resultado.titulo || primeiro.titulo, // Titulo da midia
       arquivos, // Todos os arquivos baixados
       totalOriginal: (resultado.itens || []).length, // Quantidade total encontrada antes do corte
@@ -193,6 +292,8 @@ module.exports = {
   ehMusica,
   ehVideo,
   decidirTipo,
+  detectarExtensao,
+  detectarTipoArquivo,
   processarDownload,
   apagarArquivo,
   apagarPasta

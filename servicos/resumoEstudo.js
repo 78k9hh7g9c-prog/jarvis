@@ -4,6 +4,7 @@
 const https = require('https'); // Cliente HTTPS nativo do Node.js
 const http = require('http'); // Cliente HTTP nativo do Node.js
 const { extrairLink, buscarParaProvar, cortarTrecho } = require('../apis/busca'); // Reutiliza utilitarios e busca verificada
+const { validarUrlPublica, criarLookupFixo } = require('./urlSegura'); // Bloqueia SSRF (rede interna/localhost)
 
 const LIMITE_TEXTO_ESTUDO = 4500; // Limite de caracteres extraidos para nao estourar contexto
 
@@ -26,22 +27,20 @@ function htmlParaTexto(html) {
     .trim(); // Normaliza espacos e quebras de linha
 }
 
-// Baixa o conteudo textual direto de uma URL publica com timeout e limite de tamanho
-function baixarTextoUrl(link, timeoutMs = 12000) {
+// Baixa o conteudo textual direto de uma URL publica com timeout e limite de tamanho.
+// Valida o destino antes de conectar e a cada redirecionamento (max. 5 saltos),
+// para o bot nao ser usado para acessar rede interna/localhost (SSRF).
+async function baixarTextoUrl(link, timeoutMs = 12000, redirectsRestantes = 5) {
+  const validacao = await validarUrlPublica(link); // Confere esquema, host e IPs resolvidos
+  if (!validacao.ok) {
+    return { ok: false, texto: '', motivo: validacao.motivo }; // Nao conecta em destino interno/invalido
+  }
+  const urlObj = validacao.url; // URL ja validada
+
   return new Promise((resolve) => {
-    let urlObj; // Objeto URL validado
-    try {
-      urlObj = new URL(String(link || '').trim()); // Valida sintaxe da URL
-    } catch {
-      return resolve({ ok: false, texto: '', motivo: 'url_invalida' }); // Rejeita URL malformada
-    }
-
-    if (urlObj.protocol !== 'https:' && urlObj.protocol !== 'http:') {
-      return resolve({ ok: false, texto: '', motivo: 'protocolo_nao_suportado' }); // Aceita apenas HTTP/HTTPS
-    }
-
     const cliente = urlObj.protocol === 'http:' ? http : https; // Seleciona cliente de rede
     const req = cliente.get(urlObj, {
+      lookup: criarLookupFixo(validacao.enderecos), // Conecta so nos IPs validados
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; JarvisEstudoBot/1.0)',
         'Accept': 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8'
@@ -57,7 +56,10 @@ function baixarTextoUrl(link, timeoutMs = 12000) {
         } catch {
           return resolve({ ok: false, texto: '', motivo: 'redirect_invalido' }); // Falha ao resolver destino
         }
-        return baixarTextoUrl(destino, timeoutMs).then(resolve); // Segue redirecionamento
+        if (redirectsRestantes <= 0) {
+          return resolve({ ok: false, texto: '', motivo: 'redirects_demais' }); // Corta loop de redirecionamento
+        }
+        return baixarTextoUrl(destino, timeoutMs, redirectsRestantes - 1).then(resolve); // Segue redirecionamento revalidando o destino
       }
 
       if (status < 200 || status >= 300) {

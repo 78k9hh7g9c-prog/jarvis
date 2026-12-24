@@ -7,6 +7,7 @@ const https = require('https'); // Cliente HTTPS nativo do Node.js
 const { LIMITE_TRECHO, cortarTrecho, buscarNoTavily } = require('./fontes/tavily'); // Fonte primaria Tavily
 const { buscarNoDuckDuckGo } = require('./fontes/duckduckgo'); // Fonte complementar DuckDuckGo
 const { buscarNaWikipedia } = require('./fontes/wikipedia'); // Fonte enciclopedica Wikipedia
+const { validarUrlPublica, criarLookupFixo } = require('../servicos/urlSegura'); // Bloqueia SSRF (rede interna/localhost)
 
 const MAX_TRECHOS_PROVA = 3; // Maximo de trechos retornados na busca factual
 
@@ -142,15 +143,19 @@ function buscarNoYoutube3(termo) {
   });
 }
 
-// Verifica se uma URL responde com sucesso ou bloqueio esperado de bot (403/429/405)
-function verificarLink(link) {
+// Verifica se uma URL responde com sucesso ou bloqueio esperado de bot (403/429/405).
+// So conecta em destino publico validado (anti-SSRF); nao segue redirecionamento.
+async function verificarLink(link) {
+  const validacao = await validarUrlPublica(link); // Confere esquema, host e IPs resolvidos
+  if (!validacao.ok) return false; // Rejeita URL invalida ou de rede interna sem conectar
+  const url = validacao.url; // URL ja validada
+  const lookup = criarLookupFixo(validacao.enderecos); // Conecta so nos IPs validados
+
   return new Promise((resolve) => {
-    const url = parsearUrlSegura(link); // Valida URL antes de conectar
-    if (!url) return resolve(false); // Rejeita URL invalida
     const lib = url.protocol === 'http:' ? http : https; // Seleciona modulo conforme esquema
 
     const tentar = (metodo, headers, jaTentouGet) => {
-      const req = lib.request(url, { method: metodo, headers, timeout: 8000 }, (res) => {
+      const req = lib.request(url, { method: metodo, headers, timeout: 8000, lookup }, (res) => {
         const codigo = res.statusCode || 0; // Status HTTP
         res.resume(); // Descarta corpo para liberar socket
         if (codigo >= 200 && codigo < 400) return resolve(true); // Resposta valida

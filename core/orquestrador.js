@@ -43,6 +43,67 @@ async function reagirMensagem(sock, msgOriginal, emoji) {
   } catch {}
 }
 
+// Envia todos os arquivos baixados, cada um no tipo certo (foto como imagem,
+// nao como video de 0 segundos; album/carrossel inteiro, em sequencia), e so
+// limpa os temporarios depois de enviar todos.
+async function enviarMidiasBaixadas(sock, dados, resDl, msgOriginal) {
+  const arquivos = (Array.isArray(resDl.arquivos) && resDl.arquivos.length)
+    ? resDl.arquivos
+    : [{ caminho: resDl.caminho, tipo: resDl.tipo, titulo: resDl.titulo }]; // Fallback item unico
+  let enviados = 0;
+  let ultimoErro = null;
+  try {
+    for (let i = 0; i < arquivos.length; i++) {
+      const arquivo = arquivos[i];
+      try {
+        const buffer = fs.readFileSync(arquivo.caminho); // Le arquivo baixado para memoria
+        const tipo = arquivo.tipo || resDl.tipo;
+        const legenda = i === 0 ? 'Aqui.' : undefined; // Legenda so no primeiro item
+        const opcoes = i === 0 ? { quoted: msgOriginal } : undefined; // Cita so a primeira
+        let conteudo;
+        if (tipo === 'musica' || tipo === 'audio') {
+          conteudo = { audio: buffer, mimetype: arquivo.mimetype || 'audio/mpeg' };
+        } else if (tipo === 'image') {
+          conteudo = { image: buffer, caption: legenda, mimetype: arquivo.mimetype || 'image/jpeg' };
+        } else if (tipo === 'gif' && arquivo.mimetype !== 'video/mp4') {
+          // GIF de verdade nao toca como video no WhatsApp; vai como documento
+          conteudo = {
+            document: buffer,
+            mimetype: 'image/gif',
+            fileName: 'gif.gif',
+            caption: legenda
+          };
+        } else if (tipo === 'video' || tipo === 'gif') {
+          conteudo = {
+            video: buffer,
+            caption: legenda,
+            mimetype: arquivo.mimetype || 'video/mp4',
+            gifPlayback: !!(arquivo.gif || tipo === 'gif') // MP4 de GIF toca em loop
+          };
+        } else {
+          const nome = String(arquivo.titulo || 'arquivo').replace(/[^\wÀ-ÿ -]/g, '').trim().slice(0, 60) || 'arquivo';
+          conteudo = {
+            document: buffer,
+            mimetype: arquivo.mimetype || 'application/octet-stream',
+            fileName: nome + (arquivo.extensao ? '.' + arquivo.extensao : ''),
+            caption: legenda
+          };
+        }
+        await sock.sendMessage(dados.chatId, conteudo, opcoes);
+        enviados++;
+      } catch (e) {
+        ultimoErro = e; // Um item falhar nao impede os outros do album
+        if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-enviarMidia', e, { chatId: dados.chatId });
+      }
+    }
+  } finally {
+    if (downloads && downloads.apagarPasta) downloads.apagarPasta(resDl.pasta); // Limpa diretorio temporario
+    else if (downloads && downloads.apagarArquivo) downloads.apagarArquivo(resDl.caminho); // Limpa arquivo temporario
+  }
+  if (!enviados) throw ultimoErro || new Error('Nao consegui enviar a midia baixada.');
+  return enviados;
+}
+
 // Gera chave unica por chat e remetente para isolar estados pendentes
 function chavePendente(dados) {
   return dados.chatId + '|' + dados.remetente; // Combina chatId e remetente
@@ -341,14 +402,7 @@ async function orquestrar(sock, dados, msgOriginal) {
           const textoParaBaixar = 'baixa ' + formatoEscolhido + ' ' + linkAlvo; // Monta comando com formato definido
           const resDl = downloads ? await downloads.processarDownload(textoParaBaixar, '') : null; // Executa download
           if (resDl && resDl.caminho) {
-            const buffer = fs.readFileSync(resDl.caminho); // Le arquivo baixado para memoria
-            if (resDl.tipo === 'musica') {
-              await sock.sendMessage(dados.chatId, { audio: buffer, mimetype: 'audio/mpeg' }, { quoted: msgOriginal }); // Envia audio MP3
-            } else {
-              await sock.sendMessage(dados.chatId, { video: buffer, caption: 'Aqui.' }, { quoted: msgOriginal }); // Envia video MP4
-            }
-            if (downloads.apagarPasta) downloads.apagarPasta(resDl.pasta); // Limpa diretorio temporario
-            else if (downloads.apagarArquivo) downloads.apagarArquivo(resDl.caminho); // Limpa arquivo temporario
+            await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal); // Envia cada arquivo no tipo certo (album inteiro)
             await concluirAmpulheta(); // Finaliza ampulheta
             return;
           }
@@ -379,14 +433,7 @@ async function orquestrar(sock, dados, msgOriginal) {
         const textoParaBaixar = 'baixa ' + tipo + ' ' + escolhida.link; // Monta comando de download com link verificado
         const resDl = downloads ? await downloads.processarDownload(textoParaBaixar, '') : null; // Executa download
         if (resDl && resDl.caminho) {
-          const buffer = fs.readFileSync(resDl.caminho); // Le arquivo baixado para memoria
-          if (resDl.tipo === 'musica') {
-            await sock.sendMessage(dados.chatId, { audio: buffer, mimetype: 'audio/mpeg' }, { quoted: msgOriginal }); // Envia audio MP3
-          } else {
-            await sock.sendMessage(dados.chatId, { video: buffer, caption: 'Aqui.' }, { quoted: msgOriginal }); // Envia video MP4
-          }
-          if (downloads.apagarPasta) downloads.apagarPasta(resDl.pasta); // Limpa diretorio temporario
-          else if (downloads.apagarArquivo) downloads.apagarArquivo(resDl.caminho); // Limpa arquivo temporario
+          await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal); // Envia cada arquivo no tipo certo (album inteiro)
           await concluirAmpulheta(); // Finaliza ampulheta
           return;
         }
@@ -490,14 +537,7 @@ async function orquestrar(sock, dados, msgOriginal) {
             return;
           }
           if (resDl.caminho) {
-            const buffer = fs.readFileSync(resDl.caminho); // Le arquivo pronto para envio
-            if (resDl.tipo === 'musica') {
-              await sock.sendMessage(dados.chatId, { audio: buffer, mimetype: 'audio/mpeg' }, { quoted: msgOriginal }); // Envia MP3
-            } else {
-              await sock.sendMessage(dados.chatId, { video: buffer, caption: 'Aqui.' }, { quoted: msgOriginal }); // Envia video
-            }
-            if (downloads.apagarPasta) downloads.apagarPasta(resDl.pasta); // Remove pasta temporaria
-            else if (downloads.apagarArquivo) downloads.apagarArquivo(resDl.caminho); // Remove arquivo temporario
+            await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal); // Envia cada arquivo no tipo certo (album inteiro)
             await concluirAmpulheta(); // Finaliza ampulheta
             return;
           }
@@ -656,4 +696,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar };
+module.exports = { orquestrar, enviarMidiasBaixadas };

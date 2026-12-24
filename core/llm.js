@@ -5,6 +5,7 @@ const config = require('../config/config'); // Configuracoes centrais do projeto
 const { registrarErro } = require('../servicos/erros'); // Registro centralizado de falhas
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'; // Endpoint de chat completions da Groq
+const GROQ_TIMEOUT_MS = Number(process.env.GROQ_TIMEOUT_MS) > 0 ? Number(process.env.GROQ_TIMEOUT_MS) : 60000; // Prazo maximo por chamada a Groq
 const FUSO_HORARIO = 'America/Recife'; // Fuso horario padrao de operacao
 
 let PERSONALIDADE = ''; // Instrucao de personalidade carregada externamente
@@ -68,7 +69,8 @@ async function chamarGroq(mensagens, opcoes = {}) {
           messages: mensagens,
           temperature: 0.7,
           max_tokens: 3000
-        })
+        }),
+        signal: AbortSignal.timeout(GROQ_TIMEOUT_MS) // Nao trava a conversa se a Groq pendurar
       }); // Envia requisicao ao endpoint da Groq
 
       if (res.status === 401 || res.status === 429) {
@@ -85,8 +87,10 @@ async function chamarGroq(mensagens, opcoes = {}) {
       const texto = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content; // Extrai conteudo gerado
       if (texto) return String(texto).trim(); // Retorna resposta limpa quando obtida
     } catch (e) {
-      registrarErro('llm-chamarGroq', e, { modelo: config.groqModel, tentativa: i + 1 }); // Registra falha de rede ou parse
-      ultimoErro = e; // Atualiza ultimo erro
+      registrarErro('llm-chamarGroq', e, { modelo: config.groqModel, tentativa: i + 1 }); // Registra falha de rede, timeout ou parse
+      ultimoErro = (e && (e.name === 'TimeoutError' || e.name === 'AbortError'))
+        ? new Error('Groq nao respondeu em ' + Math.round(GROQ_TIMEOUT_MS / 1000) + 's (timeout).')
+        : e; // Timeout vira erro recuperavel: tenta a proxima chave
       continue; // Tenta proxima chave da fila
     }
   }

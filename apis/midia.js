@@ -182,13 +182,15 @@ function extrairCandidatosTikTokResult(dados, preferenciaTipo = '') {
     || (dados && dados.title)
     || 'tiktok-midia'; // Titulo principal disponivel
 
+  // Video e audio aqui sao alternativas do mesmo post, nao album: devolve so
+  // o formato preferido (ou o que existir), senao baixa e envia os dois.
   const candidatos = []; // Itens montados para retorno
   if (preferenciaTipo === 'musica') {
     if (urlAudio) candidatos.push(criarItemMidia(urlAudio, 'musica', tituloBase, 'mp3'));
-    if (urlVideo) candidatos.push(criarItemMidia(urlVideo, 'video', tituloBase));
+    else if (urlVideo) candidatos.push(criarItemMidia(urlVideo, 'video', tituloBase));
   } else {
     if (urlVideo) candidatos.push(criarItemMidia(urlVideo, 'video', tituloBase));
-    if (urlAudio) candidatos.push(criarItemMidia(urlAudio, 'musica', tituloBase, 'mp3'));
+    else if (urlAudio) candidatos.push(criarItemMidia(urlAudio, 'musica', tituloBase, 'mp3'));
   }
 
   const filtrados = candidatos.filter(Boolean); // Remove itens nulos

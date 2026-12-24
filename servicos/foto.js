@@ -10,6 +10,10 @@ const os = require('os');
 const config = require('../config/config');
 const { registrarErro } = require('./erros');
 
+const GROQ_TIMEOUT_MS = Number(process.env.GROQ_VISION_TIMEOUT_MS || process.env.GROQ_TIMEOUT_MS) > 0
+  ? Number(process.env.GROQ_VISION_TIMEOUT_MS || process.env.GROQ_TIMEOUT_MS)
+  : 60000; // Prazo maximo por chamada de visao a Groq
+
 function apagarArquivo(caminho) {
   try {
     if (caminho && fs.existsSync(caminho)) fs.unlinkSync(caminho);
@@ -69,7 +73,8 @@ async function descreverFoto(caminho, pergunta) {
             }
           ],
           max_tokens: 500
-        })
+        }),
+        signal: AbortSignal.timeout(GROQ_TIMEOUT_MS) // Nao trava a conversa se a Groq pendurar
       });
       if (resp.status === 401 || resp.status === 429) {
         ultimoErro = new Error('Groq visão chave falhou: ' + resp.status);
@@ -84,7 +89,9 @@ async function descreverFoto(caminho, pergunta) {
       return (saida || 'Não consegui descrever a foto.').trim();
     } catch (e) {
       registrarErro('foto-descreverFoto', e, {});
-      ultimoErro = e;
+      ultimoErro = (e && (e.name === 'TimeoutError' || e.name === 'AbortError'))
+        ? new Error('Groq visao nao respondeu em ' + Math.round(GROQ_TIMEOUT_MS / 1000) + 's (timeout).')
+        : e; // Timeout vira erro recuperavel: tenta a proxima chave
       continue;
     }
   }
