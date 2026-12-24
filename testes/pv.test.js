@@ -13,7 +13,7 @@ process.env.JARVES_MEMORIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-p
 const pvMod = require('../core/pv');
 
 test('pedido direto, aceite, recusa e oferta do LLM', () => {
-  for (const frase of ['Jarves, manda no PV', 'continua no privado', 'me chama no PV', 'segue no pv']) {
+  for (const frase of ['Jarves, manda no PV', 'Jarves, manda no meu PV', 'continua no privado', 'me chama no PV', 'me chama no meu privado', 'segue no pv']) {
     assert.strictEqual(pvMod.pedidoDiretoPV(frase), true, frase);
   }
   assert.strictEqual(pvMod.pedidoDiretoPV('fala do pv da loja'), false);
@@ -30,15 +30,13 @@ test('pedido direto, aceite, recusa e oferta do LLM', () => {
   assert.strictEqual(pvMod.ofertaPVnoTexto('O PV da loja fica no centro.'), false);
 });
 
-test('mensagens prontas de PV terminam com 😅😊; querContinuar segue 🙄', () => {
-  for (const msg of Object.values(pvMod.MENSAGENS)) {
-    if (msg === pvMod.MENSAGENS.querContinuar) {
-      assert.ok(msg.endsWith('🙄'), msg);
-    } else {
-      assert.ok(msg.endsWith('😅😊'), msg);
-      assert.ok(!msg.includes('🙄'), msg);
-    }
+test('emoji de PV so no PV; mensagem no grupo leva 🙄', () => {
+  assert.ok(pvMod.MENSAGENS.jaNoPV.endsWith('😅😊'));
+  for (const chave of ['confirmacaoGrupo', 'falhaGrupo', 'recusaAck', 'ofertaLonga', 'querContinuar']) {
+    assert.ok(pvMod.MENSAGENS[chave].endsWith('🙄'), chave);
+    assert.ok(!pvMod.MENSAGENS[chave].includes('😅😊'), chave);
   }
+  assert.match(pvMod.MENSAGENS.falhaGrupo, /Me chama lá no PV/);
 });
 
 // --- Ponta a ponta: leitor -> orquestrador -> responder, sock falso ---
@@ -135,7 +133,7 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
 
   // 1) Resposta longa em grupo: oferta com deboche e pendente registrado.
   const e1 = await enviar('Jarves, explica tudo isso pra mim', 'p1');
-  assert.ok(textosGrupo(e1.enviadas).some((t) => t.includes('mando o resto no seu PV? 😅😊')),
+  assert.ok(textosGrupo(e1.enviadas).some((t) => t.includes('mando o resto no seu PV? 🙄')),
     'oferta saiu com deboche');
   const dadosAceite = lerMensagem(sockFalso([]), msgGrupo('sim', 'px'), { paraJanela: true });
   assert.strictEqual(temOfertaPVPara(dadosAceite), true, 'pendente de PV registrado');
@@ -157,13 +155,13 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
   assert.match(pv2[0].conteudo.text, /Continuando daqui:/);
   assert.match(pv2[0].conteudo.text, /RESTO-DO-ASSUNTO/);
   assert.doesNotMatch(pv2[0].conteudo.text, /111111111111111/);
-  assert.ok(textosGrupo(e2.enviadas).includes('Te chamei no PV. 😅😊'));
+  assert.ok(textosGrupo(e2.enviadas).includes('Te chamei no PV. 🙄'));
 
   // 3) Nova oferta, recusa: nenhum PV, ack com deboche.
   await enviar('Jarves, explica tudo de novo', 'p3');
   const e4 = await enviar('Jarves, não precisa', 'p4');
   assert.strictEqual(textosPV(e4.enviadas).length, 0);
-  assert.ok(textosGrupo(e4.enviadas).includes('Beleza, fica aqui então. 😅😊'));
+  assert.ok(textosGrupo(e4.enviadas).includes('Beleza, fica aqui então. 🙄'));
 
   // 4) Pedido direto: chama no PV na hora com o contexto.
   const e5 = await enviar('Jarves, manda no PV', 'p5');
@@ -171,7 +169,7 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
   assert.strictEqual(pv5.length, 1);
   assert.strictEqual(pv5[0].destino, PN_MARCELO);
   assert.match(pv5[0].conteudo.text, /Continuando daqui:/);
-  assert.ok(textosGrupo(e5.enviadas).includes('Te chamei no PV. 😅😊'));
+  assert.ok(textosGrupo(e5.enviadas).includes('Te chamei no PV. 🙄'));
 
   // 5) Oferta vinda do LLM: pendente registrado, aceite manda o PV.
   const e6 = await enviar('Jarves, assunto delicado aqui', 'p6');
@@ -183,5 +181,5 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
   // 6) Falha no envio do PV: avisa no grupo com deboche.
   const e8 = await enviar('Jarves, chama no PV', 'p8', { falhaPV: true });
   assert.strictEqual(textosPV(e8.enviadas).length, 0);
-  assert.ok(textosGrupo(e8.enviadas).includes('Não consegui te chamar no PV. 😅😊'));
+  assert.ok(textosGrupo(e8.enviadas).some((t) => t.startsWith('Não consegui te chamar no PV. Me chama lá no PV')));
 });

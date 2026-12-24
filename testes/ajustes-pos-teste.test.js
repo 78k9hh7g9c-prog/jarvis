@@ -78,15 +78,16 @@ test('financeiro: PETR4v pergunta, nao herda ativo da janela nem vira Chainlink'
   assert.match(desconhecido.esclarecimento.pergunta, /Qual é o código certo\?/);
 });
 
-test('PV: pergunta sobre o PV e mensagens prontas com 😅😊', () => {
+test('PV: pergunta sobre o PV; emoji de PV so no PV, grupo com 🙄', () => {
   assert.strictEqual(pvMod.perguntaSobrePV('O que você mandou no PV?'), true);
   assert.strictEqual(pvMod.perguntaSobrePV('mandou o que no privado?'), true);
   assert.strictEqual(pvMod.perguntaSobrePV('manda no PV'), false);
   for (const msg of [pvMod.MENSAGENS.confirmacaoGrupo, pvMod.MENSAGENS.falhaGrupo,
-    pvMod.MENSAGENS.recusaAck, pvMod.MENSAGENS.jaNoPV, pvMod.MENSAGENS.ofertaLonga]) {
-    assert.ok(msg.endsWith('😅😊'), msg);
-    assert.ok(!msg.includes('🙄'), msg);
+    pvMod.MENSAGENS.recusaAck, pvMod.MENSAGENS.ofertaLonga]) {
+    assert.ok(msg.endsWith('🙄'), msg);
+    assert.ok(!msg.includes('😅😊'), msg);
   }
+  assert.ok(pvMod.MENSAGENS.jaNoPV.endsWith('😅😊'));
   assert.ok(pvMod.MENSAGENS.querContinuar.endsWith('🙄')); // generica, nao e so de PV
 });
 
@@ -193,7 +194,7 @@ test('ponta a ponta: PETR4v pergunta e sim cota; PV nao cai em resumo; oi marca 
   // 3) Manda no PV e depois pergunta o que mandou: responde do registro,
   // sem cair no resumo de estudo mesmo citando "Resumo rapido...".
   const e3 = await enviar('Jarves, manda no PV', 'a3');
-  assert.ok(textos(e3).includes('Te chamei no PV. 😅😊'));
+  assert.ok(textos(e3).includes('Te chamei no PV. 🙄'));
   const pvEnviado = e3.find((x) => x.destino === PN_QUEM);
   assert.ok(pvEnviado, 'PV enviado');
   assert.match(pvEnviado.conteudo.text, /^Continuando daqui: 😅😊/);

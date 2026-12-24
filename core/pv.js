@@ -11,12 +11,13 @@ const textoUtil = require('./texto'); // Normalizacao unica
 const DEBOCHE = ' 🙄';
 const EMOJI_PV = ' 😅😊';
 
+// Emoji de PV (😅😊) so no PV; mensagem no grupo leva o deboche geral.
 const MENSAGENS = {
-  confirmacaoGrupo: 'Te chamei no PV.' + EMOJI_PV,
-  falhaGrupo: 'Não consegui te chamar no PV.' + EMOJI_PV,
-  recusaAck: 'Beleza, fica aqui então.' + EMOJI_PV,
+  confirmacaoGrupo: 'Te chamei no PV.' + DEBOCHE,
+  falhaGrupo: 'Não consegui te chamar no PV. Me chama lá no PV que eu continuo contigo.' + DEBOCHE,
+  recusaAck: 'Beleza, fica aqui então.' + DEBOCHE,
   jaNoPV: 'Já estamos no PV.' + EMOJI_PV,
-  ofertaLonga: 'Ficou longo, é muita coisa para responder aqui. Quer que eu continue aqui ou mando o resto no seu PV?' + EMOJI_PV,
+  ofertaLonga: 'Ficou longo, é muita coisa para responder aqui. Quer que eu continue aqui ou mando o resto no seu PV?' + DEBOCHE,
   querContinuar: 'Quer que eu continue?' + DEBOCHE
 };
 
@@ -31,8 +32,9 @@ function normalizar(texto) {
 function pedidoDiretoPV(texto) {
   const t = normalizar(texto);
   if (!t) return false;
-  return /\b(manda|mandar|mande|continua|continuar|continue|chama|chamar|chame|fala|falar|segue|seguir|responde|responder|vem|vai)\b[^.]{0,25}\b(no|pro|pra o|para o|para|pra)\s+(pv|privado)\b/.test(t) ||
-    /\bme\s+chama\s+(no|pro)\s+(pv|privado)\b/.test(t);
+  return /\b(manda|mandar|mande|continua|continuar|continue|chama|chamar|chame|fala|falar|segue|seguir|responde|responder|vem|vai)\b[^.]{0,25}\b(no|pro|pra o|para o|para|pra)\s+(meu\s+|seu\s+)?(pv|privado)\b/.test(t) ||
+    /\bme\s+(chama|manda)\s+(no|pro|pra)\s+(meu\s+)?(pv|privado)\b/.test(t) ||
+    /\b(manda|chama)\s+(pra mim|para mim)\s+(no|pro)\s+(meu\s+)?(pv|privado)\b/.test(t);
 }
 
 const ACEITES = new Set([

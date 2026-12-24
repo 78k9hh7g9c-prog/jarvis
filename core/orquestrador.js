@@ -375,15 +375,16 @@ async function responderDatasFontesCitada(dados) {
 }
 
 // Sinopse com base: busca factual antes de responder; sem base, honesto.
-async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContexto, continuacao, instrucaoLinguagem }) {
+async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContexto, tipoContexto, baseGuardada, continuacao, instrucaoLinguagem }) {
   const { titulo, tipo, consulta } = obraMod.montarConsultaObra({
     texto,
     descricaoFoto,
     textoCitado: dados.textoCitado,
-    tituloContexto
+    tituloContexto,
+    tipoContexto
   });
   if (!consulta) {
-    return { textoResposta: obraMod.respostaSemBaseObra(''), contextoInvariantes: { semBase: false, contradicoes: [], linksPermitidos: [] } };
+    return { textoResposta: obraMod.respostaSemBaseObra(''), contextoInvariantes: { semBase: false, contradicoes: [], linksPermitidos: [], obra: true } };
   }
   // Cascata de entretenimento: principal do tipo pedido, depois as outras
   // fontes sucessivamente; so sem resultado compativel em nenhuma cai na
@@ -400,11 +401,32 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
       { blocoRefinado: '', semBase: true, contradicoes: [], linksPermitidos: [] };
     console.log(`[entretenimento] fonte=busca-factual tipoPedido=${tipo} resultado=${obraMod.temBaseObra(baseFactual) ? 'achou' : 'nao-achou'}`);
   }
+  // Fonte caiu agora mas a base completa da mesma obra esta guardada:
+  // usa ela, nunca a cabeca do modelo.
+  if (!obraMod.temBaseObra(baseFactual) && obraMod.temBaseObra(baseGuardada) &&
+      obraMod.tituloExato(titulo, baseGuardada)) {
+    baseFactual = baseGuardada;
+  }
   if (!obraMod.temBaseObra(baseFactual)) {
-    return { textoResposta: obraMod.respostaSemBaseObra(titulo), contextoInvariantes: { semBase: false, contradicoes: [], linksPermitidos: baseFactual.linksPermitidos || [] } };
+    return { textoResposta: obraMod.respostaSemBaseObra(titulo), contextoInvariantes: { semBase: false, contradicoes: [], linksPermitidos: baseFactual.linksPermitidos || [], obra: true } };
   }
   const tipoEncontrado = baseFactual.tipoEncontrado || tipo;
-  registrarUltimaObra(dados, { titulo: baseFactual.titulo || titulo, tipo: tipoEncontrado, consulta });
+  // Base completa guardada por chat+remetente pra continuacao.
+  registrarUltimaObra(dados, {
+    ...baseFactual, titulo: baseFactual.titulo || titulo, tipo: tipoEncontrado, consulta
+  });
+  // Fato direto (elenco/anos/temporadas/nota/plataforma) sai da base,
+  // deterministicamente, sem LLM completar.
+  const fato = obraMod.respostaFatoObra(texto, baseFactual);
+  if (fato) {
+    return {
+      textoResposta: fato,
+      contextoInvariantes: {
+        semBase: false, contradicoes: baseFactual.contradicoes,
+        linksPermitidos: baseFactual.linksPermitidos, obra: true
+      }
+    };
+  }
   const contextoFotoFala = obraMod.montarContextoFotoFala({
     descricaoFoto,
     texto,
@@ -423,7 +445,8 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
     contextoInvariantes: {
       semBase: false,
       contradicoes: baseFactual.contradicoes,
-      linksPermitidos: baseFactual.linksPermitidos
+      linksPermitidos: baseFactual.linksPermitidos,
+      obra: true
     }
   };
 }
@@ -1363,9 +1386,11 @@ async function tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, conclui
     let resposta;
     if (ultimo && !pendenteExpirou(ultimo) && ultimo.trecho) {
       resposta = 'Mandei a continuação da conversa no seu PV: "' +
-        String(ultimo.trecho).replace(/\s+/g, ' ').slice(0, 300) + '"' + pvMod.EMOJI_PV;
+        String(ultimo.trecho).replace(/\s+/g, ' ').slice(0, 300) + '"' +
+        (dados.ehGrupo ? pvMod.DEBOCHE : pvMod.EMOJI_PV);
     } else {
-      resposta = 'Não tenho registro recente de ter mandado algo no seu PV. Se quiser, pede que eu mando.' + pvMod.EMOJI_PV;
+      resposta = 'Não tenho registro recente de ter mandado algo no seu PV. Se quiser, pede que eu mando.' +
+        (dados.ehGrupo ? pvMod.DEBOCHE : pvMod.EMOJI_PV);
     }
     salvarTrocaCurta(dados, resposta);
     await responder(sock, dados, resposta, msgOriginal);
@@ -1977,9 +2002,16 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
 
     // Continua resposta longa anterior quando solicitado
     if (pendente && (dados.querContinuar || dados.mandaNoPV || dados.texto === '')) {
-      const r = await continuarResposta(sock, dados, pendente, msgOriginal); // Avanca continuacao
-      if (r.fim || r.expirado || r.parado || r.semPendente) apagarPendente(pendentes, chave); // Encerra pendente concluido
-      else if (r.pendenteAtualizado) definirPendente(pendentes, chave, r.pendenteAtualizado); // Atualiza estado da continuacao
+      try {
+        const r = await continuarResposta(sock, dados, pendente, msgOriginal); // Avanca continuacao
+        if (r.fim || r.expirado || r.parado || r.semPendente) apagarPendente(pendentes, chave); // Encerra pendente concluido
+        else if (r.pendenteAtualizado) definirPendente(pendentes, chave, r.pendenteAtualizado); // Atualiza estado da continuacao
+      } catch (e) {
+        // PV sem destino/falha: avisa no grupo e pede pra chamar no PV.
+        // Nunca cola a continuacao no grupo nem confirma envio falso.
+        if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-continuacao-pv', e, { fatal: true });
+        await responder(sock, dados, pvMod.MENSAGENS.falhaGrupo, msgOriginal);
+      }
       await concluirAmpulheta(); // Finaliza ampulheta
       return;
     }
@@ -2452,7 +2484,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       if (temFotoReal && (msgOriginal || msgFotoCitada)) {
         if (fotoServico && fotoServico.processarFoto) {
           const msgParaFoto = dados.temFoto ? msgOriginal : msgFotoCitada; // Seleciona mensagem com imagem
-          const pedeSinopse = obraMod.ehPedidoSinopseObra(dados.texto, { temFoto: true });
+          const pedeSinopse = obraMod.ehPedidoSinopseObra(dados.texto, { temFoto: true }) || obraMod.ehPerguntaObra(dados.texto);
           const descricao = await fotoServico.processarFoto(sock, msgParaFoto,
             pedeSinopse
               ? 'Leia o titulo da obra escrito nesta foto exatamente como aparece (poster/capa/print) e descreva a foto de forma literal e direta, sem inventar detalhe.'
@@ -2460,8 +2492,12 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
           if (pedeSinopse) {
             // Foto citada manda no titulo ("feliz" + poster Happy! = Happy!);
             // elenco/trama/datas so com base da busca factual.
+            const ultimaFoto = pegarUltimaObra(dados);
             const sinopse = await responderSinopseObra({
-              dados, texto: dados.texto, descricaoFoto: descricao, instrucaoLinguagem
+              dados, texto: dados.texto, descricaoFoto: descricao, instrucaoLinguagem,
+              tituloContexto: ultimaFoto ? ultimaFoto.titulo : '',
+              tipoContexto: ultimaFoto ? ultimaFoto.tipo : '',
+              baseGuardada: ultimaFoto, continuacao: Boolean(ultimaFoto)
             });
             textoResposta = sinopse.textoResposta;
             contextoInvariantes = sinopse.contextoInvariantes;
@@ -2582,13 +2618,21 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
         }
         }
       } else if (obraMod.ehPedidoSinopseObra(dados.texto) ||
-          (obraMod.ehFalaMais(dados.texto) && pegarUltimaObra(dados))) {
+          obraMod.ehPerguntaObraDireta(dados.texto) ||
+          obraMod.ehContinuacaoObra(dados.texto, pegarUltimaObra(dados), dados.textoCitado)) {
+        // Continuacao/pergunta sobre a obra conhecida NAO cai na conversa
+        // comum: volta pra fonte (ou base completa guardada) sempre.
         const ultima = pegarUltimaObra(dados);
-        const continuacao = obraMod.ehFalaMais(dados.texto) && Boolean(ultima);
+        const continuacao = Boolean(ultima) &&
+          obraMod.ehContinuacaoObra(dados.texto, ultima, dados.textoCitado);
         const sinopse = await responderSinopseObra({
           dados,
-          texto: continuacao ? ('fala mais sobre ' + (ultima.titulo || ultima.consulta)) : dados.texto,
+          texto: obraMod.ehFalaMais(dados.texto) && ultima
+            ? ('fala mais sobre ' + (ultima.titulo || ultima.consulta))
+            : dados.texto,
           tituloContexto: continuacao ? ultima.titulo : '',
+          tipoContexto: continuacao ? ultima.tipo : '',
+          baseGuardada: continuacao ? ultima : null,
           continuacao,
           instrucaoLinguagem
         });
@@ -2676,6 +2720,12 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       } catch (e) {
         console.log('[emoji] invariantes falhou, usando reserva:', e.message);
       }
+    }
+    if (contextoInvariantes && contextoInvariantes.obra) {
+      // 🎬...🍿 da obra e deterministico ate o fim: pos-ajuste/invariantes
+      // nao tiram o fechamento (texto curto perdia o 🍿).
+      textoResposta = obraMod.aplicarEmojiObra(textoResposta);
+      emojiAplicado = true;
     }
     if (!emojiAplicado) {
       // linguagens/invariantes fora do ar nao apagam o emoji em silencio.

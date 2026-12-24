@@ -27,12 +27,18 @@ async function fetchJson(fetchImpl, url, opcoes = {}) {
   return resp.json();
 }
 
-function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], anos, generos, sinopse, elenco, link }) {
+function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], anos, generos, sinopse, elenco, link, temporadas, episodios, nota, plataforma, status, duracao }) {
   const linhas = [`Fonte: ${fonte}`, `Titulo: ${titulo}`];
   if (tipoEncontrado) linhas.push(`Tipo: ${tipoEncontrado}`);
   if (anos) linhas.push(`Anos: ${anos}`);
   if (generos && generos.length) linhas.push(`Generos: ${generos.join(', ')}`);
   if (elenco && elenco.length) linhas.push(`Elenco: ${elenco.join(', ')}`);
+  if (temporadas) linhas.push(`Temporadas: ${temporadas}`);
+  if (episodios) linhas.push(`Episodios: ${episodios}`);
+  if (nota) linhas.push(`Nota na fonte: ${nota}`);
+  if (plataforma) linhas.push(`Canal/plataforma na fonte: ${plataforma}`);
+  if (status) linhas.push(`Status: ${status}`);
+  if (duracao) linhas.push(`Duracao: ${duracao}`);
   if (sinopse) linhas.push(`Sinopse da fonte: ${sinopse}`);
   if (link) linhas.push(`Link: ${link}`);
   return {
@@ -40,7 +46,9 @@ function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], an
     linksPermitidos: link ? [link] : [], fonte, titulo, tipoEncontrado,
     titulosAlternativos: titulosAlternativos.filter(Boolean),
     anos: anos || '', generos: generos || [], elenco: elenco || [],
-    sinopse: sinopse || ''
+    sinopse: sinopse || '', temporadas: temporadas || 0,
+    episodios: episodios || 0, nota: nota || '',
+    plataforma: plataforma || '', status: status || '', duracao: duracao || ''
   };
 }
 
@@ -119,7 +127,11 @@ async function buscarSerieTVMaze(titulo, fetchImpl = fetch, contexto = '') {
       ...blocoObra({
         fonte: 'TVMaze', titulo: show.name, tipoEncontrado: 'serie', anos,
         generos: show.genres || [], sinopse: limparHtml(show.summary),
-        elenco, link: show.url || ''
+        elenco, link: show.url || '',
+        nota: show.rating && show.rating.average ? String(show.rating.average) : '',
+        plataforma: (show.network && show.network.name) || (show.webChannel && show.webChannel.name) || '',
+        status: show.status || '',
+        duracao: show.averageRuntime || show.runtime ? `${show.averageRuntime || show.runtime} min` : ''
       }),
       relevancia: Number(score) || 0,
       canal: (show.network && show.network.name) || (show.webChannel && show.webChannel.name) || '',
@@ -128,29 +140,45 @@ async function buscarSerieTVMaze(titulo, fetchImpl = fetch, contexto = '') {
   });
   const escolhido = escolherExato(titulo, candidatos, contexto);
   if (!escolhido) return null;
-  // Lista de busca nao traz elenco: busca o cast da obra escolhida.
-  if (!escolhido.elenco.length && escolhido.idFonte) {
+  // Lista de busca nao traz elenco/temporadas: busca cast e seasons da
+  // obra escolhida pra base completa (continuacao nao inventa fato).
+  if (escolhido.idFonte && (!escolhido.elenco.length || !escolhido.temporadas)) {
+    let elenco = escolhido.elenco;
+    let temporadas = escolhido.temporadas || 0;
+    let episodios = escolhido.episodios || 0;
     try {
-      const cast = await fetchJson(fetchImpl,
-        `https://api.tvmaze.com/shows/${escolhido.idFonte}/cast`);
-      if (Array.isArray(cast) && cast.length) {
-        const elenco = cast.slice(0, 6).map((c) => {
-          const pessoa = c.person && c.person.name;
-          const personagem = c.character && c.character.name;
-          return pessoa && personagem ? `${pessoa} como ${personagem}` : pessoa;
-        }).filter(Boolean);
-        if (elenco.length) {
-          return blocoObra({
-            fonte: escolhido.fonte, titulo: escolhido.titulo,
-            tipoEncontrado: escolhido.tipoEncontrado,
-            titulosAlternativos: escolhido.titulosAlternativos,
-            anos: escolhido.anos, generos: escolhido.generos,
-            sinopse: escolhido.sinopse, elenco,
-            link: escolhido.linksPermitidos[0] || ''
-          });
+      if (!elenco.length) {
+        const cast = await fetchJson(fetchImpl,
+          `https://api.tvmaze.com/shows/${escolhido.idFonte}/cast`);
+        if (Array.isArray(cast) && cast.length) {
+          elenco = cast.slice(0, 6).map((c) => {
+            const pessoa = c.person && c.person.name;
+            const personagem = c.character && c.character.name;
+            return pessoa && personagem ? `${pessoa} como ${personagem}` : pessoa;
+          }).filter(Boolean);
         }
       }
     } catch { /* sem elenco, sinopse da lista ja basta */ }
+    try {
+      const seasons = await fetchJson(fetchImpl,
+        `https://api.tvmaze.com/shows/${escolhido.idFonte}/seasons`);
+      if (Array.isArray(seasons) && seasons.length) {
+        temporadas = seasons.length;
+        episodios = seasons.reduce((n, t) => n + (Number(t.episodeOrder) || 0), 0);
+      }
+    } catch { /* sem temporadas na fonte: nao confirma, nao inventa */ }
+    if (elenco.length || temporadas) {
+      return blocoObra({
+        fonte: escolhido.fonte, titulo: escolhido.titulo,
+        tipoEncontrado: escolhido.tipoEncontrado,
+        titulosAlternativos: escolhido.titulosAlternativos,
+        anos: escolhido.anos, generos: escolhido.generos,
+        sinopse: escolhido.sinopse, elenco, temporadas, episodios,
+        nota: escolhido.nota, plataforma: escolhido.plataforma,
+        status: escolhido.status, duracao: escolhido.duracao,
+        link: escolhido.linksPermitidos[0] || ''
+      });
+    }
   }
   return escolhido;
 }
@@ -164,7 +192,7 @@ async function buscarAniList(titulo, tipo, fetchImpl = fetch, contexto = '') {
         title { romaji english native }
         synonyms
         startDate { year } endDate { year }
-        genres description(asHtml: false) siteUrl episodes chapters
+        genres description(asHtml: false) siteUrl episodes chapters averageScore status duration
         characters(sort: ROLE, perPage: 6) { nodes { name { full } } }
       }
     }
@@ -189,7 +217,11 @@ async function buscarAniList(titulo, tipo, fetchImpl = fetch, contexto = '') {
           ...(media.title ? [media.title.romaji, media.title.english, media.title.native] : []),
           ...(media.synonyms || [])
         ], anos, generos: media.genres || [],
-        sinopse: limparHtml(media.description), elenco, link: media.siteUrl || ''
+        sinopse: limparHtml(media.description), elenco, link: media.siteUrl || '',
+        episodios: media.episodes || media.chapters || 0,
+        nota: media.averageScore ? String(media.averageScore) + '/100' : '',
+        status: media.status || '',
+        duracao: media.duration ? `${media.duration} min` : ''
       }),
       relevancia: -i
     };
@@ -233,6 +265,9 @@ async function buscarFilmeTMDB(titulo, fetchImpl = fetch, chave = process.env.TM
     anos: String(base.release_date || filme.release_date || '').slice(0, 4),
     generos: (base.genres || []).map((g) => g.name).filter(Boolean),
     sinopse: base.overview || filme.overview || '', elenco,
+    nota: base.vote_average ? String(base.vote_average) + '/10' : '',
+    status: base.status || '',
+    duracao: base.runtime ? `${base.runtime} min` : '',
     link: 'https://www.themoviedb.org/movie/' + filme.id
   });
 }

@@ -306,19 +306,71 @@ async function prepararTextoComMencoes(sock, texto, dados) {
   return { texto: t, mentions };
 }
 
-// Destino do PV de quem chamou: JID de telefone resolvido (participantAlt
-// ja vem em pessoas, lidMapping, groupMetadata), fallback o proprio LID.
-// Nunca devolve numero cru para texto: isto e so o destino do envio.
+// Destino do PV de quem chamou: SO JID de telefone resolvido de verdade
+// (participantAlt, cache de identidade, lidMapping do Baileys ou
+// participantes do grupo). LID nao resolvido devolve '' — quem chama
+// avisa no grupo e pede pra pessoa chamar no PV, nunca confirma envio
+// que nao aconteceu nem cola a continuacao no grupo.
 async function resolverJidPV(sock, dados) {
   if (!dados) return '';
+  const candidatos = [dados.remetente, dados.remetenteAlt, dados.participant, dados.participantAlt]
+    .map(normalizarJid).filter(Boolean);
+  const pnDireto = candidatos.find(ehJidTelefone);
+  if (pnDireto) return pnDireto;
+
   const pessoas = dados.pessoas || [];
   const pessoa = acharPorNumero(pessoas, numeroDoJid(dados.remetente)) ||
     acharPorNumero(pessoas, numeroDoJid(dados.remetenteAlt));
-  if (pessoa) {
-    const jid = await resolverJidMencao(sock, pessoa, dados);
-    if (jid) return jid;
+  const jidsConhecidos = [...new Set([
+    ...candidatos,
+    ...((pessoa && pessoa.jids) || [])
+  ].map(normalizarJid).filter(Boolean))];
+  const pnPessoa = jidsConhecidos.find(ehJidTelefone);
+  if (pnPessoa) return pnPessoa;
+
+  const conhecida = identidadeConhecida(jidsConhecidos);
+  if (conhecida) {
+    const pnCache = [...conhecida.jids].find(ehJidTelefone);
+    if (pnCache) return pnCache;
   }
-  return normalizarJid(dados.remetenteAlt) || normalizarJid(dados.remetente) || '';
+
+  const lids = jidsConhecidos.filter(ehLid);
+  // Mapa LID->PN do Baileys.
+  try {
+    const lidMapping = sock && sock.signalRepository && sock.signalRepository.lidMapping;
+    if (lidMapping && typeof lidMapping.getPNForLID === 'function') {
+      for (const lid of lids) {
+        const pn = await comTimeout(lidMapping.getPNForLID(lid), 1500);
+        const limpo = normalizarJid(typeof pn === 'string' ? pn : pn && (pn.pn || pn.jid || pn.phoneNumber));
+        if (ehJidTelefone(limpo)) {
+          registrarIdentidade([lid, limpo], pessoa && pessoa.nome);
+          return limpo;
+        }
+      }
+    }
+  } catch {}
+
+  // Participantes do grupo: casa pelo LID e pega o telefone do mesmo
+  // participante (id, lid ou phoneNumber, com ou sem dominio).
+  try {
+    if (dados.ehGrupo && dados.chatId && sock && typeof sock.groupMetadata === 'function') {
+      const meta = await comTimeout(sock.groupMetadata(dados.chatId), 3000);
+      const participantes = (meta && meta.participants) || [];
+      for (const participante of participantes) {
+        const ids = idsDoParticipante(participante);
+        const foneCru = digitos(participante && participante.phoneNumber);
+        if (foneCru && !ids.some(ehJidTelefone)) ids.push(foneCru + '@s.whatsapp.net');
+        if (!ids.some((id) => jidsConhecidos.includes(id))) continue;
+        const pn = ids.find(ehJidTelefone);
+        if (pn) {
+          registrarIdentidade([...jidsConhecidos, ...ids], nomeDoParticipante(participante) || (pessoa && pessoa.nome));
+          return pn;
+        }
+      }
+    }
+  } catch {}
+
+  return ''; // LID nao resolvido: sem PV, sem confirmacao falsa.
 }
 
 module.exports = {

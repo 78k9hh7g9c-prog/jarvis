@@ -31,6 +31,50 @@ function ehPedidoSinopseObra(texto, opcoes = {}) {
   return false;
 }
 
+const FATOS_OBRA = /\b(quem faz|quem interpreta|elenco|ator|atriz|atores|personagem|personagens|temporada|temporadas|episodio|episodios|ano|anos|lancamento|estreia|estreou|lancou|saiu|onde assistir|plataforma|streaming|nota|avaliacao|imdb|rotten|diretor|diretora|criador|criadora|autor|autora|final|acaba|termina|renovada|cancelada|genero|duracao|trama|historia|sinopse|resenha|enredo)\b/;
+const REFERENCIA_OBRA = /\b(isso|essa|esse|ela|ele|dela|dele|disso|dessa|desse|ainda|tambem|serie|filme|anime|manga|livro|obra)\b/;
+const OUTRO_ASSUNTO = /\b(baixa|baixar|download|musica|letra|pdf|link|dolar|real|bitcoin|acao|acoes|bolsa|transcreve|resume esse|traduz esse|agenda|lembrete)\b/;
+
+// Pergunta factual sobre obra (com ou sem pedir sinopse): elenco, anos,
+// temporadas, onde assistir, nota... Nao pode cair na conversa comum.
+function ehPerguntaObra(texto) {
+  const t = limparPedido(texto);
+  if (!t || OUTRO_ASSUNTO.test(t)) return false;
+  return FATOS_OBRA.test(t) && (REFERENCIA_OBRA.test(t) || /\b(quem|qual|quais|quantos|quantas|quando|onde|como)\b/.test(t));
+}
+
+// Continuacao da obra conhecida: qualquer pergunta/referencia ao assunto
+// em aberto volta pra fonte. Ex.: "E ainda tem coisas sobre conspiracoes
+// da alta sociedade ne?", "e o elenco?", "quantas temporadas tem?".
+function ehContinuacaoObra(texto, ultima, textoCitado = '') {
+  if (!ultima || (!ultima.titulo && !ultima.consulta)) return false;
+  const t = limparPedido(texto);
+  if (!t || OUTRO_ASSUNTO.test(t)) return false;
+  if (ehFalaMais(texto) || ehPedidoSinopseObra(texto) || ehPerguntaObra(texto)) return true;
+  const titulo = limparPedido(ultima.titulo || '');
+  if (titulo && (' ' + t + ' ').includes(' ' + titulo + ' ')) return true;
+  const citado = limparPedido(textoCitado);
+  if (titulo && citado && (' ' + citado + ' ').includes(' ' + titulo + ' ') &&
+      /\b(quem|qual|quais|quantos|quantas|quando|onde|como|porque|por que|tem|e|ainda)\b/.test(t)) return true;
+  // Referencia curta ao assunto aberto ("e ainda tem...?", "tem isso
+  // nela?", "e o final?") com cara de pergunta/continuação.
+  const pergunta = /\?/.test(String(texto || '')) ||
+    /^(e|ainda|mas|entao|tem|quem|qual|quais|quantos|quantas|quando|onde|como|porque|por que)\b/.test(t);
+  if (pergunta && (REFERENCIA_OBRA.test(t) || /^(e|ainda|mas|entao)\b/.test(t)) &&
+      t.split(' ').length <= 16) return true;
+  return false;
+}
+
+// Pergunta direta nomeando a obra ("quantas temporadas tem Happy!?",
+// "qual o elenco da serie X?"): tambem vai pra fonte, sem ultima obra.
+function ehPerguntaObraDireta(texto) {
+  if (!ehPerguntaObra(texto)) return false;
+  const { titulo } = montarConsultaObra({ texto });
+  const uteis = limparPedido(titulo).split(' ')
+    .filter((p) => p && !REFERENCIA_OBRA.test(p) && p.length > 1);
+  return uteis.length > 0;
+}
+
 function ehFalaMais(texto) {
   const t = limparPedido(texto);
   return /^(fala|conta|diz|explica|detalha|continua|segue)( mais| ai| disso| dela| dele| sobre isso)?( por favor| pfv)?$/.test(t) ||
@@ -69,19 +113,22 @@ const PALAVRAS_PEDIDO = new Set([
   'filme', 'livro', 'anime', 'manga', 'novela', 'temporada', 'obra', 'da',
   'do', 'de', 'dessa', 'desse', 'disso', 'dela', 'dele', 'essa', 'esse',
   'isso', 'me', 'manda', 'conta', 'fala', 'quero', 'saber', 'sobre', 'o',
-  'a', 'e', 'que', 'qual', 'pra', 'para', 'mim', 'ai', 'por', 'favor'
+  'a', 'e', 'que', 'qual', 'pra', 'para', 'mim', 'ai', 'por', 'favor',
+  'elenco', 'ator', 'atriz', 'personagem', 'temporadas', 'episodios',
+  'quem', 'quantos', 'quantas', 'quando', 'onde', 'assistir', 'nota',
+  'anos', 'ano', 'tem', 'ainda', 'coisas', 'sobre'
 ]);
 
 // Consulta factual da obra: titulo da foto vence a palavra do pedido
 // ("feliz" citando o poster de Happy! busca Happy!, nao uma obra "Feliz").
-function montarConsultaObra({ texto = '', descricaoFoto = '', textoCitado = '', tituloContexto = '' } = {}) {
+function montarConsultaObra({ texto = '', descricaoFoto = '', textoCitado = '', tituloContexto = '', tipoContexto = '' } = {}) {
   const tituloFoto = extrairTituloDaFoto(descricaoFoto);
   const titulo = tituloFoto || String(tituloContexto || '').trim();
   const tipo = /\bfilme\b/.test(limparPedido(texto)) ? 'filme'
     : /\blivro\b/.test(limparPedido(texto)) ? 'livro'
     : /\banime\b/.test(limparPedido(texto)) ? 'anime'
     : /\bmanga\b/.test(limparPedido(texto)) ? 'manga'
-    : 'serie';
+    : (tipoContexto || 'serie');
   if (titulo) {
     return { titulo, tipo, consulta: `${titulo} ${tipo} sinopse elenco anos temporadas` };
   }
@@ -109,8 +156,10 @@ function montarPromptObra({ texto = '', titulo = '', descricaoFoto = '', context
   const corrigiu = tipoPedido && tipoEncontrado && tipoPedido !== tipoEncontrado;
   return [
     continuacao
-      ? 'A pessoa pediu pra falar mais da obra da conversa. Continue SOMENTE com o material de busca abaixo.'
+      ? 'A pessoa fez uma pergunta de continuacao sobre a obra da conversa (falar mais da obra). Responda a pergunta SOMENTE com o material da fonte abaixo, buscado de novo agora.'
       : 'A pessoa pediu a sinopse de uma obra. Responda SOMENTE com o material de busca abaixo.',
+    'Elenco, personagens, datas, anos, temporadas, episodios, nota, plataforma/canal, genero e trama: so afirme o que estiver EXPLICITAMENTE no material. O que nao estiver, diga "nao confirmei isso na fonte" — nunca complete de cabeca nem use conhecimento proprio da obra.',
+    'Se a pergunta for sobre um elemento da trama que a sinopse da fonte nao menciona (ex.: conspiracoes), diga que a fonte nao confirma esse elemento e resuma so o que a sinopse confirma. Nao afirme que nao tem, nao invente estrutura de episodios, temas, critica, trilha nem onde assistir.',
     corrigiu
       ? `A pessoa chamou de ${ROTULO_TIPO[tipoPedido] || tipoPedido}, mas a fonte confirma que e ${ROTULO_TIPO[tipoEncontrado] || tipoEncontrado}: abra corrigindo o tipo com naturalidade (ex.: "Achei como ${ROTULO_TIPO[tipoEncontrado] || tipoEncontrado}, nao ${ROTULO_TIPO[tipoPedido] || tipoPedido}:") e siga com a sinopse da fonte.`
       : '',
@@ -162,7 +211,54 @@ function filtrarBaseFactualPorTitulo(base, titulo) {
   };
 }
 
+// Fato direto sai deterministicamente da base, sem LLM completar:
+// elenco/anos/temporadas/nota/plataforma so se a fonte trouxe.
+function respostaFatoObra(texto, base) {
+  if (!base) return null;
+  const t = limparPedido(texto);
+  const titulo = base.titulo || 'essa obra';
+  const naoConfirmado = (o) => `🎬 Não confirmei ${o} de ${titulo} na fonte agora, então não vou inventar. 🍿`;
+  if (/\b(elenco|ator|atriz|atores|quem faz|quem interpreta|personagem|personagens)\b/.test(t)) {
+    return (base.elenco && base.elenco.length)
+      ? aplicarEmojiObra(`Elenco de ${titulo} segundo a fonte (${base.fonte || 'fonte da obra'}): ${base.elenco.join(', ')}.`)
+      : naoConfirmado('o elenco');
+  }
+  if (/\b(temporada|temporadas|episodio|episodios|quantos|quantas)\b/.test(t) && /\b(temporada|episodio)/.test(t)) {
+    const partes = [];
+    if (base.temporadas) partes.push(`${base.temporadas} temporada(s)`);
+    if (base.episodios) partes.push(`${base.episodios} episódio(s)`);
+    return partes.length
+      ? aplicarEmojiObra(`${titulo} tem ${partes.join(' e ')} segundo a fonte (${base.fonte || 'fonte da obra'}).`)
+      : naoConfirmado('temporadas/episódios');
+  }
+  if (/\b(ano|anos|quando|lancamento|estreia|estreou|lancou|saiu)\b/.test(t)) {
+    return base.anos
+      ? aplicarEmojiObra(`${titulo} é de ${base.anos} segundo a fonte (${base.fonte || 'fonte da obra'}).`)
+      : naoConfirmado('o ano');
+  }
+  if (/\b(nota|avaliacao|imdb|rotten)\b/.test(t)) {
+    return base.nota
+      ? aplicarEmojiObra(`A nota de ${titulo} na fonte (${base.fonte || 'fonte da obra'}) é ${base.nota}.`)
+      : naoConfirmado('a nota');
+  }
+  if (/\b(onde assistir|plataforma|streaming|canal)\b/.test(t)) {
+    return base.plataforma
+      ? aplicarEmojiObra(`A fonte (${base.fonte || 'fonte da obra'}) indica ${base.plataforma} como canal/plataforma de ${titulo}; catálogo atual eu não confirmei.`)
+      : naoConfirmado('onde assistir');
+  }
+  if (/\bgenero\b/.test(t)) {
+    return (base.generos && base.generos.length)
+      ? aplicarEmojiObra(`Gêneros de ${titulo} segundo a fonte: ${base.generos.join(', ')}.`)
+      : naoConfirmado('o gênero');
+  }
+  return null;
+}
+
 module.exports = {
+  ehPerguntaObra,
+  ehPerguntaObraDireta,
+  ehContinuacaoObra,
+  respostaFatoObra,
   ehPedidoSinopseObra,
   ehFalaMais,
   extrairTituloDaFoto,

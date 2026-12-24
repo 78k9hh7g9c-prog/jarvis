@@ -254,12 +254,14 @@ async function continuarResposta(sock, dados, pendente, msgOriginal) {
   const restoNovo = partes.slice(1).join('\n\n').trim(); // Texto que ainda restará após este envio
   const textoEnviar = pedaco + (restoNovo ? '\n\n' + pvMod.MENSAGENS.querContinuar : ''); // Pergunta se deve continuar caso ainda haja texto
   if (dados.mandaNoPV) {
-    const destino = await pessoasUtil.resolverJidPV(sock, dados); // PV pelo JID de telefone resolvido, fallback LID
+    const destino = await pessoasUtil.resolverJidPV(sock, dados); // So telefone resolvido; LID cru nao e destino
+    if (!destino) throw new Error('sem destino de PV'); // Quem chama avisa no grupo, sem colar continuacao
     await enviarTextoUnico(sock, destino, textoEnviar, undefined, dados); // Envia no PV sem citar mensagem do grupo
     if (!restoNovo) return { fim: true }; // Encerra pendência se acabou o texto
     return { enviadoNoPV: true, pendenteAtualizado: { ...pendente, resto: restoNovo, noPV: true, criadoEm: pendente.criadoEm } }; // Atualiza pendência marcando envio no PV
   }
   const destino = pendente.noPV ? await pessoasUtil.resolverJidPV(sock, dados) : dados.chatId; // Mantém PV se já tinha ido para o PV, senão usa o chat atual
+  if (!destino) throw new Error('sem destino de PV');
   const quoted = pendente.noPV ? undefined : msgOriginal; // Só cita mensagem original quando responde no mesmo chat
   await enviarTextoUnico(sock, destino, textoEnviar, quoted, dados); // Envia próximo bloco
   if (!restoNovo) return { fim: true }; // Encerra pendência quando não há mais resto
