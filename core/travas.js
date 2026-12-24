@@ -1,7 +1,7 @@
 // core/travas.js
 // Regras deterministicas complementares de permissao, links, memoria, disputa e limpeza final.
 
-const textoUtil = require('../ferramentas/memoria/texto'); // Normalizar/opiniao: uma versao so
+const textoUtil = require('./texto'); // Normalizar/opiniao: uma versao so
 
 const tirarAcento = textoUtil.tirarAcento;
 const normalizarForte = textoUtil.normalizar;

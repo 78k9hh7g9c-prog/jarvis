@@ -17,7 +17,7 @@ function tentarCarregar(caminho) {
   }
 }
 
-const textoUtil = require('../ferramentas/memoria/texto'); // Normalizar/opiniao compartilhados
+const textoUtil = require('./texto'); // Normalizar/opiniao compartilhados
 const luaresMod = require('./luares'); // Luares (dona) x lua/luar (astro)
 const autoridade = require('./autoridade'); // Recado da dona nao e autorizacao; interno barrado antes do LLM
 const pvMod = require('./pv'); // Continuar no PV de verdade: pedido, aceite, recusa, oferta

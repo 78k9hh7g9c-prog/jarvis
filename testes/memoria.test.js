@@ -8,7 +8,7 @@ const path = require('path');
 const { criarCurta } = require('../ferramentas/memoria/curta');
 const { criarFatos } = require('../ferramentas/memoria/fatos');
 const { criarTemas } = require('../ferramentas/memoria/temas');
-const textoUtil = require('../ferramentas/memoria/texto');
+const textoUtil = require('../core/texto');
 
 function pastaTemp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-memoria-'));

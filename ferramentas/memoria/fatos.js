@@ -9,7 +9,7 @@
 // JARV: nao procura "jarv" aqui. O leitor.js ja detectou e ja limpou.
 
 const { criarArmazemJson, caminhoMemoria } = require('./base');
-const textoUtil = require('./texto');
+const textoUtil = require('../../core/texto');
 
 const DISPUTA_TTL_MS = 5 * 60 * 60 * 1000;
 const MAX_FATOS_POR_GRUPO = 50;

@@ -4,7 +4,7 @@
 const MAX_TRECHOS_REFINADOS = 3; // Limite maximo de trechos filtrados por busca
 const LIMITE_TOTAL_REFINADO = 5000; // Teto maximo de caracteres do texto refinado final
 
-const textoUtil = require('../ferramentas/memoria/texto'); // Normalizar/palavras-chave compartilhados
+const textoUtil = require('./texto'); // Normalizar/palavras-chave compartilhados
 
 const normalizarTexto = textoUtil.normalizarTexto;
 

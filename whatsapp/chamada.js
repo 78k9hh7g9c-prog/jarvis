@@ -21,7 +21,7 @@
 // fluxo de pensamento critico que ja existe), marcacao @ com
 // pergunta/pedido, resposta/citacao a fala dele e PV.
 
-const { tirarAcento } = require('../ferramentas/memoria/texto');
+const { tirarAcento } = require('../core/texto');
 
 const NOME = 'jarv[a-z]*';
 

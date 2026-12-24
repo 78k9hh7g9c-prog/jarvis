@@ -9,7 +9,7 @@
 // aqui, de forma deterministica, ANTES do LLM. Segredo (chave, senha,
 // token, .env) nao sai para ninguem, nem para a dona falando direto.
 
-const textoUtil = require('../ferramentas/memoria/texto'); // Normalizacao unica
+const textoUtil = require('./texto'); // Normalizacao unica
 
 // Mensagem pronta do codigo termina com emoji de deboche (pedido da Bun).
 const DEBOCHE = ' 🙄';
