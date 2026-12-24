@@ -3,6 +3,7 @@
 
 const pessoasUtil = require('./pessoas'); // Nome de exibicao e mencoes sem LID cru
 const pvMod = require('../core/pv'); // Pedido direto de continuar no PV
+const chamadaMod = require('./chamada'); // Chamado de verdade x so citado (terceira pessoa)
 
 let INICIO = Date.now(); // Marca o instante de inicializacao para ignorar mensagens antigas
 
@@ -302,10 +303,68 @@ function lerMensagem(sock, msg, opcoes = {}) {
     return null; // Em grupo, ignora audio que nao marca nem responde ao bot
   }
 
-  const foiChamadoPorNome = chamouJarv(texto); // Verifica chamada pelo nome
-  const chamouJarvFlag = foiChamadoPorNome || foiMarcado; // Marca chamada explicita ao bot
+  const foiChamadoPorNome = chamouJarv(texto); // Verifica se o nome dele aparece no texto
+  const chamouJarvFlag = foiChamadoPorNome || foiMarcado; // Nome ou marcacao (inclui fallback de digitos)
   const ehReacaoCurtaFlag = ehReacaoCurta(texto); // Marca reacao curta
-  const foiDirecionado = !ehGrupo || chamouJarvFlag || foiMarcado || respondeuBot; // Indica direcionamento ao bot
+
+  // Marcacao @ real (mentionedJid exato), sem o fallback de digitos.
+  const mencaoReal = mencionados.some((j) => {
+    const n = normalizarNumero(j);
+    return (meuNumero && n === meuNumero) || (meuLidNumero && n === meuLidNumero);
+  });
+
+  // Chamado x citado: terceira pessoa clara so reage 🙂, "nao e pra vc"
+  // e silencio total, ambiguo erra falando. Se a classificacao falhar
+  // por dentro, volta ao comportamento antigo (fail-open): um bug
+  // nunca deixa ele mudo.
+  let classificacao = null;
+  try {
+    const classificar = opcoes.classificadorChamada || chamadaMod.classificarChamada;
+    classificacao = classificar({
+      texto,
+      textoCitado,
+      ehGrupo,
+      mencaoReal,
+      respondeuBot,
+      nomesConhecidos: pessoas.map((p) => p.nome),
+      temMidia: temFoto || temVideo || temAudio || temDocumento || temFigurinha
+    });
+  } catch (e) {
+    classificacao = null; // Fail-open abaixo
+  }
+  const nivelChamada = classificacao ? classificacao.nivel : 'ambiguo';
+  const motivoChamada = classificacao ? classificacao.motivo : 'classificacao-falhou';
+  let chamadoClassificado;
+  if (!ehGrupo) {
+    chamadoClassificado = true; // PV como hoje
+  } else if (!classificacao) {
+    chamadoClassificado = chamouJarvFlag || respondeuBot; // Comportamento antigo
+  } else if (classificacao.chamado) {
+    chamadoClassificado = true;
+  } else if (nivelChamada !== 'nao-e-pra-ele' && foiMarcado && !mencaoReal && !foiChamadoPorNome) {
+    chamadoClassificado = true; // Fallback de digitos sem nome: como estava
+  } else {
+    chamadoClassificado = false;
+  }
+  const foiDirecionado = !ehGrupo || chamadoClassificado; // Indica direcionamento ao bot
+
+  // Citado em terceira pessoa: nao responde texto, so reage 🙂.
+  // Figurinha sem texto mantem o comportamento atual (🫶 direcionada).
+  if (ehGrupo && classificacao && classificacao.reagir && !chamadoClassificado && !(temFigurinha && !texto)) {
+    return {
+      chatId, messageId, remetente, remetenteAlt, participant, participantAlt, quem: remetente,
+      nomeRemetente, pessoas, mencionados, timestamp: ts || Date.now(),
+      texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
+      ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
+      marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: false,
+      nivelChamada, motivoChamada,
+      soReagir: true, reagirCom: '🙂', motivoReacao: 'citado-terceira-pessoa',
+      temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temFigurinha,
+      duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
+      tamanhoDesejado: 'curto', querContinuar: false, mandaNoPV: false, querVoz: false, querTexto: false, usarAudio: false,
+      formatoIncerto: false, perguntarSeContinuaEmAudio: false
+    }; // Retorna instrucao de apenas reagir 🙂 ao ser citado
+  }
 
   if (temFigurinha && !texto) {
     if (!foiDirecionado) return null; // Ignora figurinha sem texto fora de contexto direcionado
@@ -315,6 +374,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
       ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: true,
+      nivelChamada, motivoChamada,
       soReagir: true, reagirCom: '🫶', motivoReacao: 'figurinha',
       temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temFigurinha,
       duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
@@ -330,6 +390,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
       ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: true,
+      nivelChamada, motivoChamada,
       soReagir: true, reagirCom: '🫶', motivoReacao: 'reacao',
       temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temFigurinha,
       duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
@@ -339,7 +400,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   }
 
   const reacaoSemChamadaOuResposta = ehReacaoCurtaFlag && !foiMarcado && !respondeuBot; // Reacao curta sem @ ou resposta ao bot
-  const foiChamado = !ehGrupo ? true : (!reacaoSemChamadaOuResposta && (chamouJarvFlag || respondeuBot)); // Define se deve processar em grupo
+  const foiChamado = !ehGrupo ? true : (!reacaoSemChamadaOuResposta && chamadoClassificado); // Define se deve processar em grupo
 
   if (ehGrupo && !foiChamado && !opcoes.paraJanela) {
     return null; // Em grupo, ignora mensagens nao direcionadas ao bot
@@ -406,6 +467,8 @@ function lerMensagem(sock, msg, opcoes = {}) {
     marcouBot: respondeuBot,
     respondeuBot,
     ehReacaoCurta: ehReacaoCurtaFlag,
+    nivelChamada,
+    motivoChamada,
     soReagir: false,
     reagirCom: '',
     motivoReacao: '',

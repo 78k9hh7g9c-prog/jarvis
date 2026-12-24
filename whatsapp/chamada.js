@@ -1,0 +1,205 @@
+// whatsapp/chamada.js
+// Tocar no nome do Jarves nao e o mesmo que chamar o Jarves.
+// Classifica, de forma deterministica, a mensagem de grupo em tres
+// niveis (regra discutida e aprovada pela dona):
+//
+// 1. "terceira-pessoa": falam DELE, nao com ele ("o Jarvis mentiu",
+//    "chamou o Jarvis de mentiroso", nome so no texto citado com a
+//    mensagem atual dirigida a outra pessoa). Nao responde texto;
+//    reage 🙂 na mensagem. So entra na janela das 10, nao salva troca
+//    na curta, nao vira fato.
+// 2. "nao-e-pra-ele": disseram explicitamente que nao e pra ele
+//    ("a msg nao e pra vc", "nao te chamei"), mesmo com vocativo.
+//    Silencio total: sem texto, sem reacao, sem oferecer ajuda.
+// 3. "ambiguo": nao da para ter certeza. ERRA FALANDO (decisao da
+//    dona, para um bug nao deixar ele mudo): responde normal. Quem
+//    chama esta funcao tambem trata erro da classificacao como
+//    chamado (fail-open, comportamento antigo).
+//
+// "chamado" e o chamado de verdade: vocativo com pergunta/pedido,
+// afirmacao dirigida a ele ("Jarvis, voce errou nisso" segue para o
+// fluxo de pensamento critico que ja existe), marcacao @ com
+// pergunta/pedido, resposta/citacao a fala dele e PV.
+
+const { tirarAcento } = require('../ferramentas/memoria/texto');
+
+const NOME = 'jarv[a-z]*';
+
+function limpar(texto) {
+  return tirarAcento(String(texto || '')).toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function temNome(t) {
+  return new RegExp('\\b' + NOME + '\\b').test(t);
+}
+
+// "Nao e pra voce" explicito vence vocativo, mencao e citacao.
+const NAO_E_PRA_ELE = [
+  /\bnao (e|era|foi) (pra|para) (vc|voce|ti)\b/,
+  /\b(mensagem|msg) nao (e|era|foi) (pra|para) (vc|voce|ti)\b/,
+  /\bnao (e|era) com (vc|voce|ti)\b/,
+  /\bnao te chamei\b/,
+  /\bnao chamei (vc|voce)\b/,
+  /\bninguem te chamou\b/,
+  /\bnao (falei|estava falando|tava falando) com (vc|voce|ti)\b/,
+  /\bnao te perguntei\b/,
+  /\bso citei (seu nome|o nome dele|vc|voce|ele)\b/,
+  /\bso mencionei (seu nome|o nome dele|vc|voce|ele)\b/,
+  /\b(era|foi) so (um )?exemplo\b/,
+  /\bso (um )?exemplo\b/,
+  /\bnao precisa responder\b/,
+  /\bnao era (pra|para) (vc|voce) responder\b/
+];
+
+function disseQueNaoEPraEle(t) {
+  return NAO_E_PRA_ELE.some((re) => re.test(t));
+}
+
+// Verbos de pedido/comando dirigidos a ele logo apos o nome.
+const PEDIDOS = [
+  'baixa', 'baixar', 'manda', 'mandar', 'explica', 'explicar', 'faz', 'fazer',
+  'cria', 'criar', 'resume', 'resumir', 'traduz', 'traduzir', 'procura',
+  'procurar', 'busca', 'buscar', 'olha', 'olhar', 'vem', 'ajuda', 'ajudar',
+  'responde', 'responder', 'conta', 'contar', 'mostra', 'mostrar', 'gera',
+  'gerar', 'escreve', 'escrever', 'calcula', 'calcular', 'pesquisa',
+  'pesquisar', 'toca', 'envia', 'enviar', 'continua', 'continuar', 'para',
+  'espera', 'escuta', 've', 'diz', 'fala', 'falar', 'chama', 'chamar',
+  'lembra', 'lembrar', 'apaga', 'apagar', 'salva', 'salvar', 'verifica',
+  'confere', 'analisa', 'descreve', 'le', 'ler', 'ouve', 'pensa', 'decide'
+];
+const RE_PEDIDO = new RegExp('^(' + PEDIDOS.join('|') + ')\\b');
+
+const PERGUNTAS = /^(quanto|quantos|quantas|qual|quais|quem|onde|quando|como|por ?que|o que|que|cade|sera|pode|consegue|sabe|quer|vai|ta|esta|tem|foi|e verdade)\b/;
+const SEGUNDA_PESSOA = /\b(voce|vc|tu|te|teu|tua|seu|sua|contigo)\b/;
+
+// Falando DELE em terceira pessoa: artigo/preposicao antes do nome, nome
+// como objeto de verbo de terceiro, ou nome + verbo em terceira pessoa
+// sem vocativo ("Jarvis mentiu", "o Jarvis caiu", "pergunta pro Jarvis").
+function terceiraPessoa(t) {
+  if (new RegExp('\\b(o|a|esse|essa|este|esta|aquele|aquela|meu|minha|do|da|de|pro|pra o|pra a|para o|para a|ao|no|na|com o|com a)\\s+' + NOME + '\\b').test(t)) return true;
+  if (new RegExp('\\b(chamou|chama|fala|falou|pergunta|perguntou|perguntar|pede|pediu|pedir|diz|disse|viu|conhece|usa|usou|testa|testou|queria|quer)\\s+(o\\s+|a\\s+|pro\\s+|pra\\s+|para\\s+)?' + NOME + '\\b').test(t)) return true;
+  // Nome no inicio seguido de verbo/afirmacao em terceira pessoa, sem
+  // virgula de vocativo e sem pergunta: "jarvis mentiu ontem".
+  if (new RegExp('^' + NOME + '\\s+(mentiu|caiu|errou|falou|disse|fez|e|foi|era|ta|esta|tava|pode|consegue|sabe|quer|mora|trabalha|serve|funciona|respondeu|demorou|sumiu|voltou|chegou)\\b').test(t) && !t.includes('?')) return true;
+  // Comparacao/opiniao sobre ele: "jarvis e melhor que..."
+  if (new RegExp('\\b' + NOME + '\\s+(e|eh)\\s+(melhor|pior|mais|muito|bem|um|uma|o|a)\\b').test(t)) return true;
+  return false;
+}
+
+// Vocativo de verdade: nome no inicio (com saudacao opcional) seguido de
+// pontuacao, pedido, pergunta ou segunda pessoa; nome entre virgulas;
+// nome no fim apos virgula; ou so o nome chamando.
+function vocativo(t) {
+  const semSaudacao = t.replace(/^(oi|ola|eai|e ai|opa|fala|bom dia|boa tarde|boa noite|hey|ei)[,!\s]+/, '');
+  if (new RegExp('^@?' + NOME + '[?!.]*$').test(semSaudacao)) return true; // "Jarvis" / "Jarvis?"
+  const inicio = semSaudacao.match(new RegExp('^@?' + NOME + '\\b\\s*([,!:?])?\\s*(.*)$'));
+  if (inicio) {
+    const resto = (inicio[2] || '').trim();
+    if (inicio[1]) return true; // "Jarvis, ..." / "Jarvis! ..."
+    if (!resto) return true;
+    if (RE_PEDIDO.test(resto) || PERGUNTAS.test(resto)) return true; // "Jarves baixa isso"
+    if (SEGUNDA_PESSOA.test(resto)) return true; // "Jarvis voce errou nisso"
+    if (t.includes('?')) return true; // "Jarvis quanto e 2+2?"
+    return false;
+  }
+  // "..., Jarvis, ..." / "..., Jarvis?" / "baixa isso, Jarvis"
+  if (new RegExp(',\\s*@?' + NOME + '\\b\\s*([,?!.]|$)').test(t)) return true;
+  if (new RegExp('\\b' + NOME + '\\s*\\?\\s*$').test(t) && !terceiraPessoa(t)) return true;
+  return false;
+}
+
+// Mensagem dirigida a outra pessoa pelo nome no inicio ("Fulano, ..."),
+// sem vocativo ao Jarves. Palavras comuns de inicio de frase nao contam.
+const INICIOS_COMUNS = new Set([
+  'eu', 'voce', 'vc', 'ele', 'ela', 'isso', 'isto', 'ontem', 'hoje', 'amanha',
+  'alguem', 'a', 'o', 'um', 'uma', 'nao', 'sim', 'mas', 'entao', 'bora',
+  'vamos', 'ta', 'que', 'quem', 'como', 'quando', 'onde', 'por', 'pra',
+  'para', 'se', 'ja', 'so', 'era', 'foi', 'tem', 'pode', 'quer', 'oi', 'ola',
+  'opa', 'eai', 'ei', 'hey', 'bom', 'boa', 'essa', 'esse', 'aquele', 'aquela',
+  'tambem', 'aqui', 'ali', 'depois', 'antes', 'agora', 'sempre', 'nunca',
+  'entendi', 'verdade', 'certo', 'beleza', 'valeu', 'obrigado', 'obrigada',
+  'concordo', 'discordo', 'calma', 'espera', 'olha', 'veja', 'fala', 'diz',
+  'conta', 'explica', 'tipo', 'assim', 'ne', 'pois', 'porque', 'e'
+]);
+
+function dirigidoAOutro(textoOriginal, t, nomesConhecidos) {
+  const m = String(textoOriginal || '').trim().match(/^@?([\p{L}][\p{L}'-]*)\s*(,|:)/u);
+  if (!m) return false;
+  const nome = limpar(m[1]);
+  if (!nome || INICIOS_COMUNS.has(nome) || new RegExp('^' + NOME + '$').test(nome)) return false;
+  // Nome de pessoa conhecida da conversa no inicio e sinal forte de
+  // que a mensagem e para ela. Sem essa lista, so nome capitalizado
+  // conta (palavra comum minuscula no inicio nao e vocativo a outro).
+  const conhecidos = (nomesConhecidos || []).map((n) => limpar(n).split(' ')[0]).filter(Boolean);
+  if (conhecidos.length && !conhecidos.includes(nome)) return false;
+  if (!conhecidos.length && !/^[\p{Lu}]/u.test(m[1])) return false;
+  return !vocativo(t);
+}
+
+function resultado(nivel, motivo) {
+  return {
+    nivel,
+    motivo,
+    chamado: nivel === 'chamado' || nivel === 'ambiguo',
+    reagir: nivel === 'terceira-pessoa'
+  };
+}
+
+// Classifica a chamada. Entrada:
+// { texto, textoCitado, ehGrupo, mencaoReal, respondeuBot, temMidia }
+// mencaoReal = @ real ao bot (mentionedJid exato), sem o fallback de
+// digitos (esse segue como estava, fora do escopo desta regra).
+// Saida: { nivel, motivo, chamado, reagir }
+function classificarChamada(entrada = {}) {
+  const textoOriginal = String(entrada.texto || '');
+  const t = limpar(textoOriginal);
+  const citadoT = limpar(entrada.textoCitado || '');
+  const nomeNoTexto = temNome(t);
+  const nomeNoCitado = temNome(citadoT);
+  const temContextoDele = nomeNoTexto || entrada.mencaoReal || entrada.respondeuBot;
+
+  if (!entrada.ehGrupo) return resultado('chamado', 'pv');
+
+  // "A msg nao e pra vc" e silencio total, mesmo com vocativo/mencao.
+  if (temContextoDele && disseQueNaoEPraEle(t)) {
+    return resultado('nao-e-pra-ele', 'nao-e-pra-ele');
+  }
+
+  const voc = nomeNoTexto && vocativo(t);
+  const terceira = nomeNoTexto && !voc && terceiraPessoa(t);
+  const outro = dirigidoAOutro(textoOriginal, t, entrada.nomesConhecidos);
+
+  // Resposta/citacao a uma fala dele continua a conversa, mesmo sem
+  // pergunta — salvo se a mensagem atual e dirigida a outra pessoa.
+  if (entrada.respondeuBot) {
+    if (outro && !voc) return resultado('terceira-pessoa', 'dirigido-a-outro');
+    return resultado('chamado', 'respondeu-bot');
+  }
+
+  if (voc) return resultado('chamado', 'vocativo');
+
+  // Marcacao @ real: so fica no nivel 1 se for claramente falando dele
+  // em terceira pessoa, sem pergunta nem segunda pessoa. No resto
+  // (pergunta, pedido, midia, @ sozinho, afirmacao) erra falando,
+  // como ja era.
+  if (entrada.mencaoReal) {
+    if (terceira && !t.includes('?') && !SEGUNDA_PESSOA.test(t)) {
+      return resultado('terceira-pessoa', 'mencao-terceira-pessoa');
+    }
+    return resultado('chamado', 'mencao-real');
+  }
+
+  if (!nomeNoTexto) {
+    // Nome so dentro do texto citado: a conversa e com o autor citado,
+    // nao com ele. Sem nome em lugar nenhum, nao foi chamado.
+    if (nomeNoCitado && citadoT) return resultado('terceira-pessoa', 'nome-so-no-citado');
+    return resultado('sem-chamada', 'sem-nome');
+  }
+  if (terceira) return resultado('terceira-pessoa', 'terceira-pessoa');
+  if (outro) return resultado('terceira-pessoa', 'dirigido-a-outro');
+
+  // Nao deu para ter certeza: erra falando.
+  return resultado('ambiguo', 'ambiguo-erra-falando');
+}
+
+module.exports = { classificarChamada, disseQueNaoEPraEle, temNome };
