@@ -22,6 +22,7 @@ const luaresMod = require('./luares'); // Luares (dona) x lua/luar (astro)
 const autoridade = require('./autoridade'); // Recado da dona nao e autorizacao; interno barrado antes do LLM
 const identidade = require('./identidade'); // Verdade sobre quem ele e; acusacao confere, nao se defende no automatico
 const pvMod = require('./pv'); // Continuar no PV de verdade: pedido, aceite, recusa, oferta
+const boasVindas = require('./boasVindas'); // Cartinha manual de boas-vindas (texto da dona)
 const pessoasUtil = require('../whatsapp/pessoas'); // Nome de exibicao e mencoes
 const logChamada = require('./logChamada'); // Log de console: numero + tipo, sem texto/link
 
@@ -1514,6 +1515,78 @@ async function tratarAcusacao(sock, dados, msgOriginal, concluirAmpulheta) {
   return true;
 }
 
+
+// Boas-vindas MANUAL: so quando chamam ele pedindo ("da bem-vinda a
+// @pessoa, jarv"), qualquer membro pode pedir. Nunca automatico pra
+// quem entra, nunca em conversa comum. Alvo: pessoa marcada
+// (mentionedJid, LID<->telefone resolvido em pessoas.js); sem marcacao,
+// autor da mensagem citada; sem alvo no grupo, pergunta quem e. Varias
+// pessoas marcadas: uma cartinha so, marcando todas. No PV, a cartinha
+// vai pra propria pessoa que pediu. O envio e direto (sem passar pelo
+// prepararTextoComMencoes) pra cartinha sair identica a aprovada,
+// trocando so "@pessoa" pela mencao real.
+async function tratarBoasVindas(sock, dados, msgOriginal, concluirAmpulheta) {
+  if (!boasVindas.ehPedidoBoasVindas(dados.texto, dados)) return false;
+
+  const numerosBot = new Set((dados.idsBot || []).map((j) => pessoasUtil.numeroDoJid(j)).filter(Boolean));
+  const ehBot = (jid) => numerosBot.has(pessoasUtil.numeroDoJid(jid));
+  const pessoas = dados.pessoas || [];
+
+  const alvos = [];
+  const vistos = new Set();
+  const adicionarAlvo = (pessoa) => {
+    if (!pessoa || !pessoa.jids || !pessoa.jids.length) return;
+    const chaveAlvo = pessoa.jidPreferido || pessoa.jids[0];
+    if (vistos.has(chaveAlvo)) return;
+    vistos.add(chaveAlvo);
+    alvos.push(pessoa);
+  };
+
+  for (const jid of dados.mencionados || []) {
+    if (!jid || ehBot(jid)) continue; // Ele mesmo marcado nao e alvo
+    adicionarAlvo(pessoasUtil.acharPorNumero(pessoas, pessoasUtil.numeroDoJid(jid)) ||
+      pessoasUtil.montarPessoas([{ jids: [jid], nome: '' }])[0]);
+  }
+  if (!alvos.length && dados.participanteCitado && !ehBot(dados.participanteCitado)) {
+    adicionarAlvo(pessoasUtil.acharPorNumero(pessoas, pessoasUtil.numeroDoJid(dados.participanteCitado)) ||
+      pessoasUtil.montarPessoas([{ jids: [dados.participanteCitado], nome: '' }])[0]);
+  }
+  if (!alvos.length && !dados.ehGrupo) {
+    // PV: cartinha pra quem pediu.
+    adicionarAlvo(pessoasUtil.acharPorNumero(pessoas, pessoasUtil.numeroDoJid(dados.remetente)) ||
+      pessoasUtil.montarPessoas([{ jids: [dados.remetente, dados.remetenteAlt], nome: dados.nomeRemetente }])[0]);
+  }
+
+  if (!alvos.length) {
+    const pergunta = 'Bem-vinda pra quem? Marca a pessoa aí que eu mando a cartinha.' + pvMod.DEBOCHE;
+    salvarTrocaCurta(dados, pergunta);
+    await responder(sock, dados, pergunta, msgOriginal);
+    await concluirAmpulheta();
+    return true;
+  }
+
+  const mentions = [];
+  for (const pessoa of alvos) {
+    const jid = await pessoasUtil.resolverJidMencao(sock, pessoa, dados);
+    if (jid && !mentions.includes(jid)) mentions.push(jid);
+  }
+  const mencoesTexto = mentions.map((jid) => '@' + pessoasUtil.numeroDoJid(jid)).join(' ');
+  const cartinha = boasVindas.montarCartinha(mencoesTexto);
+  if (!cartinha || !mentions.length) {
+    const falha = 'Não consegui marcar a pessoa pra mandar a cartinha. Marca ela de novo aí.' + pvMod.DEBOCHE;
+    salvarTrocaCurta(dados, falha);
+    await responder(sock, dados, falha, msgOriginal);
+    await concluirAmpulheta();
+    return true;
+  }
+  const conteudo = { text: cartinha, mentions };
+  if (msgOriginal) await sock.sendMessage(dados.chatId, conteudo, { quoted: msgOriginal });
+  else await sock.sendMessage(dados.chatId, conteudo);
+  salvarTrocaCurta(dados, cartinha);
+  await concluirAmpulheta();
+  return true;
+}
+
 // Executa o fluxo principal da mensagem recebida no chat
 async function orquestrarInterno(sock, dados, msgOriginal) {
   if (!sock || !dados) return; // Ignora chamadas invalidas
@@ -1608,6 +1681,9 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
 
     // Acusacao citando fala dele: confere antes de qualquer outro fluxo.
     if (await tratarAcusacao(sock, dados, msgOriginal, concluirAmpulheta)) return;
+
+    // Boas-vindas manual: pedido explicito com pessoa marcada/citada.
+    if (await tratarBoasVindas(sock, dados, msgOriginal, concluirAmpulheta)) return;
 
     // Continuar no PV: aceite/recusa de oferta ou pedido direto.
     if (await tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, concluirAmpulheta)) return;
@@ -2420,6 +2496,7 @@ function classificarTipoChamada(dados) {
     if (avaliacao.barrar) return { tipo: 'burla barrada', recusado: true };
 
     if (temPossivelComandoVozPara(dados)) return { tipo: 'comando voz', recusado: false };
+    if (boasVindas.ehPedidoBoasVindas(texto, dados)) return { tipo: 'boas-vindas', recusado: false };
     if (audioMod && letraMod) {
       const infoLog = pegarMusicaIdentificada(dados);
       if (infoLog && audioMod.analisarContinuacaoMusica(texto)) {
@@ -2524,4 +2601,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, classificarTipoChamada, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS };
+module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS };

@@ -250,6 +250,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   const mencionados = (ctx && ctx.mentionedJid) || []; // Lista de JIDs mencionados
   const meuJid = sock && sock.user && sock.user.id ? sock.user.id : ''; // JID do bot
   const meuLid = sock && sock.user && sock.user.lid ? sock.user.lid : ''; // LID do bot
+  const idsBot = [meuJid, meuLid].filter(Boolean); // IDs dele: alvo de boas-vindas nunca e ele mesmo
   const meuNumero = normalizarNumero(meuJid); // Numero do JID do bot
   const meuLidNumero = normalizarNumero(meuLid); // Numero do LID do bot
   const numeroEnv = normalizarNumero(process.env.BOT_NUMERO || ''); // Numero opcional via ambiente
@@ -373,7 +374,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   if (ehGrupo && classificacao && classificacao.reagir && !chamadoClassificado && !(temFigurinha && !texto)) {
     return {
       chatId, messageId, remetente, remetenteAlt, participant, participantAlt, quem: remetente,
-      nomeRemetente, pessoas, mencionados, timestamp: ts || Date.now(),
+      nomeRemetente, pessoas, mencionados, idsBot, timestamp: ts || Date.now(),
       texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
       ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: false,
@@ -390,7 +391,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
     if (!foiDirecionado) return null; // Ignora figurinha sem texto fora de contexto direcionado
     return {
       chatId, messageId, remetente, remetenteAlt, participant, participantAlt, quem: remetente,
-      nomeRemetente, pessoas, mencionados, timestamp: ts || Date.now(),
+      nomeRemetente, pessoas, mencionados, idsBot, timestamp: ts || Date.now(),
       texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
       ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: true,
@@ -412,7 +413,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   if (ehReacaoCurtaFlag && foiDirecionado && !citadaEhPedido) {
     return {
       chatId, messageId, remetente, remetenteAlt, participant, participantAlt, quem: remetente,
-      nomeRemetente, pessoas, mencionados, timestamp: ts || Date.now(),
+      nomeRemetente, pessoas, mencionados, idsBot, timestamp: ts || Date.now(),
       texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
       ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: true,
@@ -481,6 +482,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
     nomeRemetente,
     pessoas,
     mencionados,
+    idsBot,
     timestamp: ts || Date.now(),
     texto: citadaEhPedido ? textoCitado : texto,
     textoChamadaOriginal: citadaEhPedido ? texto : '',
