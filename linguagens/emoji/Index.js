@@ -1,6 +1,6 @@
 // linguagens/emoji/index.js
 // Emoji so no comeco e no final. Corpo de explicacao fica sem emoji,
-// com destaque em negrito feito pelo invariantes.
+// com destaque em negrito feito pela formatacao.
 
 const RE_UM_EMOJI = String.raw`\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}(?:\uFE0F)?)*`;
 const RE_EMOJI = new RegExp(RE_UM_EMOJI, 'gu');
@@ -40,17 +40,18 @@ function quantosEmojisDevemTer(texto) {
 }
 
 const SENTIDOS_GERAL = [
+  [/quantitative easing|politica monetaria|banco central|bce|fed|juros|inflacao|deflacao|liquidez/, '🏦'],
   [/experiencia|trajetoria|caminho|pratica/, '🧭'],
   [/reflexao|ideia|aprendizado/, '💡'],
   [/empatia|relacao|escuta/, '🤝'],
   [/moderacao|equilibrio|limite/, '⚖️'],
-  [/inteligencia emocional|\bqe\b|emocao|sentimento/, '❤️'],
+  [/inteligencia emocional|emocao|sentimento/, '❤️'],
   [/consciencia|percepcao|atencao/, '👁️'],
   [/\bqi\b|inteligencia|logica|raciocinio/, '🧮'],
   [/decisao|escolha|objetivo/, '🎯'],
-  [/risco|perigo|alerta/, '⚠️'],
+  [/risco|perigo|alerta|colateral/, '⚠️'],
   [/tempo|prazo|espera/, '⏳'],
-  [/dinheiro|custo|preco/, '💰'],
+  [/dinheiro|custo|preco|ativo|ativos|credito/, '💰'],
   [/busca|pesquisa|fonte/, '🔎'],
   [/memoria|lembranca/, '🧠'],
   [/estudo|conhecimento|leitura/, '📚'],
