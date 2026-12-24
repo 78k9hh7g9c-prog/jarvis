@@ -10,7 +10,8 @@ const zlib = require('zlib');
 const { validarUrlPublica, criarLookupFixo } = require('./urlSegura');
 
 const LIMITE_BYTES = 20 * 1024 * 1024; // Teto do download (PDF de TCC cabe; gigante nao trava)
-const LIMITE_TEXTO = 60000; // Teto do texto extraido guardado em memoria
+const LIMITE_TEXTO = 60000;
+const TIMEOUT_PADRAO_MS = 120000; // PDF grande: ate 2 min (pedido da Bun)
 
 function htmlParaTexto(html) {
   return String(html || '')
@@ -297,8 +298,8 @@ function interpretarConteudo(corpo, contentType, urlFinal) {
 // Le um link (HTML, texto puro ou PDF), seguindo redirect/encurtado
 // com revalidacao SSRF a cada salto. opcoes: timeoutMs, limiteBytes,
 // redirects, resolver (DNS mock), transporte (mock de rede p/ teste).
-async function lerLink(link, opcoes = {}) {
-  const timeoutMs = opcoes.timeoutMs || 20000;
+async function lerLinkUmaVez(link, opcoes = {}) {
+  const timeoutMs = opcoes.timeoutMs || TIMEOUT_PADRAO_MS;
   const limiteBytes = opcoes.limiteBytes || LIMITE_BYTES;
   let atual = String(link || '').trim();
   let redirects = opcoes.redirects === undefined ? 5 : opcoes.redirects;
@@ -328,6 +329,24 @@ async function lerLink(link, opcoes = {}) {
   }
 }
 
+// Timeout ganha 1 retry automatico (repositorio lento acorda na 2a).
+// Log por tentativa: host, status, tamanho e tempo, sem URL/query.
+async function lerLink(link, opcoes = {}) {
+  const tentativas = opcoes.tentativas === undefined ? 2 : Math.max(1, opcoes.tentativas);
+  let resultado = null;
+  for (let tentativa = 1; tentativa <= tentativas; tentativa++) {
+    const inicio = Date.now();
+    resultado = await lerLinkUmaVez(link, opcoes);
+    let host = '';
+    try { host = new URL(resultado.urlFinal || link).hostname; } catch {}
+    console.log('[LEITURA] tentativa=' + tentativa + ' host=' + host +
+      ' ok=' + Boolean(resultado.ok) + ' motivo=' + (resultado.motivo || '') +
+      ' tipo=' + (resultado.tipo || '') + ' ms=' + (Date.now() - inicio));
+    if (resultado.motivo !== 'timeout') break;
+  }
+  return resultado;
+}
+
 // Mensagem honesta por motivo, sem inventar conteudo.
 function mensagemFalhaLeitura(motivo) {
   const mensagens = {
@@ -346,6 +365,7 @@ function mensagemFalhaLeitura(motivo) {
 module.exports = {
   LIMITE_BYTES,
   LIMITE_TEXTO,
+  TIMEOUT_PADRAO_MS,
   htmlParaTexto,
   extrairTextoPdf,
   interpretarConteudo,

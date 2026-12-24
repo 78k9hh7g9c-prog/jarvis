@@ -3,7 +3,7 @@
 // ou PDF, via leituraLink) ou texto colado, sem inventar dados.
 
 const { extrairLink, buscarParaProvar } = require('../apis/busca');
-const { lerLink, htmlParaTexto, mensagemFalhaLeitura } = require('./leituraLink');
+const { lerLink, htmlParaTexto, mensagemFalhaLeitura, interpretarConteudo, LIMITE_BYTES } = require('./leituraLink');
 
 const LIMITE_TEXTO_ESTUDO = 9000;
 
@@ -24,7 +24,7 @@ function amostrarTexto(texto, limite = LIMITE_TEXTO_ESTUDO) {
 }
 
 // Compatibilidade: leitura direta de URL agora e o lerLink completo.
-async function baixarTextoUrl(link, timeoutMs = 20000, opcoes = {}) {
+async function baixarTextoUrl(link, timeoutMs, opcoes = {}) {
   const leitura = await lerLink(link, { ...opcoes, timeoutMs });
   return {
     ok: leitura.ok,
@@ -71,7 +71,7 @@ async function lerEResumirEstudo(entrada, opcoes = {}) {
 
   if (link) {
     const leitura = await ler(link, {
-      timeoutMs: opcoes.timeoutMs || 20000,
+      timeoutMs: opcoes.timeoutMs,
       limiteBytes: opcoes.limiteBytes,
       resolver: opcoes.resolver,
       transporte: opcoes.transporte
@@ -122,14 +122,36 @@ async function lerEResumirEstudo(entrada, opcoes = {}) {
     return { ok: true, resumo: '', trechosBase: [baseTexto], promptEstrito, origem, aviso };
   }
   const resumoGerado = await resumirFn(promptEstrito, { baseTexto, origem, link, trechosBase: [baseTexto] });
+  // Depois de resumir, o texto bruto nao fica retido no resultado.
   return {
     ok: true,
     resumo: String(resumoGerado || '').trim(),
-    trechosBase: [baseTexto],
-    promptEstrito,
+    trechosBase: [],
+    promptEstrito: '',
     origem,
     aviso
   };
+}
+
+// Documento PDF enviado no WhatsApp ("resume isso" + arquivo):
+// mesmo extrator/mensagem honesta do link, sem prometer o que nao le.
+async function resumirBuffer(buffer, opcoes = {}) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
+  if (!buf.length) return { ok: false, resumo: '', origem: 'documento', motivo: 'vazio', aviso: 'Nao consegui ler esse documento. Manda de novo ou cola o texto. 🙄' };
+  if (buf.length > (opcoes.limiteBytes || LIMITE_BYTES)) {
+    return { ok: false, resumo: '', origem: 'documento', motivo: 'arquivo_grande_demais', aviso: mensagemFalhaLeitura('arquivo_grande_demais') };
+  }
+  const leitura = interpretarConteudo(buf, opcoes.mimetype || 'application/pdf', opcoes.nomeArquivo || 'documento.pdf');
+  if (!leitura.ok) {
+    return { ok: false, resumo: '', origem: 'documento', motivo: leitura.motivo, aviso: mensagemFalhaLeitura(leitura.motivo) };
+  }
+  const baseTexto = amostrarTexto(leitura.texto);
+  const promptEstrito = montarPromptResumoEstrito(baseTexto, 'documento_' + leitura.tipo);
+  if (typeof opcoes.gerarResumo !== 'function') {
+    return { ok: true, resumo: '', trechosBase: [baseTexto], promptEstrito, origem: 'documento_' + leitura.tipo, aviso: '' };
+  }
+  const resumo = await opcoes.gerarResumo(promptEstrito, { baseTexto, origem: 'documento_' + leitura.tipo, trechosBase: [baseTexto] });
+  return { ok: true, resumo: String(resumo || '').trim(), trechosBase: [], promptEstrito: '', origem: 'documento_' + leitura.tipo, aviso: '' };
 }
 
 module.exports = {
@@ -138,5 +160,6 @@ module.exports = {
   baixarTextoUrl,
   amostrarTexto,
   montarPromptResumoEstrito,
-  lerEResumirEstudo
+  lerEResumirEstudo,
+  resumirBuffer
 };

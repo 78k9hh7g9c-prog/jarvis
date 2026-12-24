@@ -273,6 +273,55 @@ function pegarMsgFotoCitada(msgOriginal) {
   return null; // Nenhuma foto citada encontrada
 }
 
+// Documento citado (PDF enviado antes, "resume isso" citando ele).
+function pegarMsgDocumentoCitada(msgOriginal) {
+  try {
+    const m = (msgOriginal && msgOriginal.message) || {};
+    const ctx = (m.extendedTextMessage && m.extendedTextMessage.contextInfo) ||
+      (m.documentMessage && m.documentMessage.contextInfo) ||
+      (m.imageMessage && m.imageMessage.contextInfo) || null;
+    const q = ctx && ctx.quotedMessage ? ctx.quotedMessage : null;
+    const doc = q && (q.documentMessage ||
+      (q.documentWithCaptionMessage && q.documentWithCaptionMessage.message &&
+        q.documentWithCaptionMessage.message.documentMessage));
+    if (doc) return { key: msgOriginal.key, message: { documentMessage: doc }, documento: doc };
+  } catch {}
+  return null;
+}
+
+async function baixarBufferDocumento(sock, msg) {
+  if (!sock || typeof sock.downloadMediaMessage !== 'function') return null;
+  const bruto = await sock.downloadMediaMessage(msg);
+  if (Buffer.isBuffer(bruto)) return bruto;
+  if (typeof bruto === 'string') return Buffer.from(bruto, 'base64');
+  if (bruto && (typeof bruto.on === 'function' || typeof bruto[Symbol.asyncIterator] === 'function')) {
+    const partes = [];
+    for await (const pedaco of bruto) partes.push(Buffer.isBuffer(pedaco) ? pedaco : Buffer.from(pedaco));
+    return Buffer.concat(partes);
+  }
+  return null;
+}
+
+// "manda a letra dessa musica" + print: le titulo/artista da foto
+// (mensagem ou citada) antes de buscar. Nome explicito na legenda
+// vence a foto: quem chama so usa isto quando o nome veio vazio
+// ("dessa/essa" sozinho nao e nome de musica).
+async function resolverNomeMusicaDaFoto(sock, dados, msgOriginal) {
+  const msgFotoCitada = !dados.temFoto ? pegarMsgFotoCitada(msgOriginal) : null;
+  const msgParaFoto = dados.temFoto ? msgOriginal : msgFotoCitada;
+  if (!msgParaFoto) return { nome: '', tinhaFoto: false };
+  if (!fotoServico || typeof fotoServico.identificarMusicaNaFoto !== 'function') {
+    return { nome: '', tinhaFoto: true };
+  }
+  try {
+    const achada = await fotoServico.identificarMusicaNaFoto(sock, msgParaFoto);
+    return { nome: (achada && achada.nome) || '', tinhaFoto: true };
+  } catch (e) {
+    if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-foto-musica', e, {});
+    return { nome: '', tinhaFoto: true };
+  }
+}
+
 // Verifica se o remetente atual corresponde a dona configurada
 function eDona(dados) {
   if (donaMod && donaMod.ehDona) return donaMod.ehDona(dados); // Delega ao modulo da dona
@@ -351,6 +400,17 @@ function resolverContextoLinguagemComCitado(dados) {
 // palavra solta no citado nao dispara, link sozinho nao dispara, e
 // pergunta sobre PV/conversa nunca cai aqui. "Resume isso ai" e
 // variantes naturais tambem sao pedido (alvo resolvido a parte).
+// "tenta de novo" citando a falha do resumo: reexecuta o ultimo
+// pedido/link, nunca cai no LLM prometendo funcao que nao existe.
+function ehTentaDeNovoResumo(dados) {
+  const t = textoUtil.normalizar(String((dados && dados.texto) || ''))
+    .replace(/\bjarv\w*\b/g, '').replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!/^(tenta|tentar|tente)( de novo| novamente| outra vez| ai)?( por favor| pfv)?$/.test(t) &&
+      !/^de novo( por favor| pfv)?$/.test(t)) return false;
+  const citado = textoUtil.normalizar(String((dados && dados.textoCitado) || ''));
+  return /(demorou demais|nao consegui|sem inventar|resumir|esse link|esse pdf|documento)/.test(citado);
+}
+
 function ehPedidoResumoEstudo(dados) {
   if (!resumoEstudoMod || typeof resumoEstudoMod.lerEResumirEstudo !== 'function') return false;
   const texto = String(dados && dados.texto ? dados.texto : '').trim();
@@ -358,6 +418,7 @@ function ehPedidoResumoEstudo(dados) {
   if (pvMod.perguntaSobrePV(texto)) return false;
   const t = textoUtil.normalizar(texto).replace(/\bjarv\w*\b/g, '').trim();
   const temLink = /https?:\/\//i.test(texto);
+  if (ehTentaDeNovoResumo(dados)) return true;
   // Variantes naturais: "resume isso ai", "resume ai", "faz resumo disso".
   if (/^(resume|resumir|resuma)\s+(isso|esse|essa|ai|aqui|disso|desse|dessa|pra mim|para mim)\b/.test(t)) return true;
   if (/^(faz|faca|manda|quero|preciso( de)?)\s+(um\s+)?(resumo|resenha|sintese)\s+(disso|desse|dessa|deste|desta|do|da|de|pra mim|para mim|ai|aqui)\b/.test(t)) return true;
@@ -381,6 +442,19 @@ function resolverAlvoResumo(dados, janela) {
     const m = String(txt || '').match(/https?:\/\/[^\s)\]}]+/i);
     return m ? m[0].replace(/[.,;!?)\]"']+$/, '') : '';
   };
+  if (ehTentaDeNovoResumo(dados)) {
+    const linkCitadoRetry = linkDe(citado);
+    if (linkCitadoRetry) return { entrada: linkCitadoRetry, origemAlvo: 'retry_citado_link' };
+    for (const msg of (Array.isArray(janela) ? janela : []).slice().reverse()) {
+      const txt = String((msg && msg.texto) || '').trim();
+      if (!txt || msg.quem === 'bot' || txt === texto.trim()) continue;
+      const link = linkDe(txt);
+      if (link && /\b(resume|resumir|resuma|resumo)\b/i.test(textoUtil.normalizar(txt))) {
+        return { entrada: link, origemAlvo: 'retry_janela_link' };
+      }
+    }
+    return { ambiguo: true, pergunta: 'Manda o link de novo que eu tento resumir outra vez. 🙄' };
+  }
   if (citado) {
     const linkCitado = linkDe(citado);
     if (linkCitado) return { entrada: linkCitado, origemAlvo: 'citado_link' };
@@ -1485,11 +1559,17 @@ async function orquestrar(sock, dados, msgOriginal) {
         ? letraMod.analisarPedidoLetra(dados.texto)
         : null;
       if (pedidoLetra) {
-        const nomeLetra = letraMod.extrairNomeLetra(dados.texto, busca && busca.limparNome);
+        let nomeLetra = letraMod.extrairNomeLetra(dados.texto, busca && busca.limparNome);
         if (!nomeLetra) {
-          await responder(sock, dados, 'Manda o nome da música que eu busco a letra. ☺️🎶', msgOriginal);
-          await concluirAmpulheta();
-          return;
+          const daFoto = await resolverNomeMusicaDaFoto(sock, dados, msgOriginal);
+          nomeLetra = daFoto.nome;
+          if (!nomeLetra) {
+            await responder(sock, dados, daFoto.tinhaFoto
+              ? 'Não consegui ler o nome da música nessa foto. Manda o nome certinho, com o artista se souber. ☺️🎶'
+              : 'Manda o nome da música que eu busco a letra. ☺️🎶', msgOriginal);
+            await concluirAmpulheta();
+            return;
+          }
         }
         const resultadoLetra = await buscarOpcoesMidiaPorNome(nomeLetra, 'musica');
         if (resultadoLetra.erroBusca) {
@@ -1561,7 +1641,7 @@ async function orquestrar(sock, dados, msgOriginal) {
             return;
           }
         } else {
-          const nome = busca && typeof busca.limparNome === 'function'
+          let nome = busca && typeof busca.limparNome === 'function'
             ? busca.limparNome(dados.texto)
             : String(dados.texto || '').trim();
           const tipo = downloads.ehPedidoMusicaPorNome && downloads.ehPedidoMusicaPorNome(dados.texto)
@@ -1574,6 +1654,16 @@ async function orquestrar(sock, dados, msgOriginal) {
             await responder(sock, dados, 'Quer como musica ou como video? Responde musica ou video que eu baixo.', msgOriginal);
             await concluirAmpulheta();
             return;
+          }
+          if (!nome && tipo === 'musica') {
+            const daFoto = await resolverNomeMusicaDaFoto(sock, dados, msgOriginal);
+            nome = daFoto.nome;
+            if (!nome && daFoto.tinhaFoto) {
+              await responder(sock, dados,
+                'Não consegui ler o nome da música nessa foto. Manda o nome certinho, com o artista se souber. 🤨', msgOriginal);
+              await concluirAmpulheta();
+              return;
+            }
           }
           if (!nome) {
             await responder(sock, dados, tipo === 'musica'
@@ -1672,14 +1762,16 @@ async function orquestrar(sock, dados, msgOriginal) {
       } else if (ehPedidoResumoEstudo(dados)) {
         const janelaResumo = memoriaSegura('janela-resumo', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
           .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
-        const alvoResumo = resolverAlvoResumo(dados, janelaResumo);
+        // Documento PDF na mensagem ou citado: resume o arquivo mesmo.
+        const msgDocCitada = !dados.temDocumento ? pegarMsgDocumentoCitada(msgOriginal) : null;
+        const msgDocumento = dados.temDocumento ? msgOriginal : msgDocCitada;
+        const alvoResumo = msgDocumento ? { entrada: 'documento' } : resolverAlvoResumo(dados, janelaResumo);
         if (alvoResumo.ambiguo) {
           contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [] };
           textoResposta = alvoResumo.pergunta;
         } else {
         const entradaEstudo = alvoResumo.entrada;
-        const resEstudo = await resumoEstudoMod.lerEResumirEstudo(entradaEstudo, {
-          gerarResumo: async (promptEstrito, meta) => {
+        const gerarResumoEstudo = async (promptEstrito, meta) => {
             let baseFinal = promptEstrito; // Prompt estrito padrao
             if (refinadorMod && typeof refinadorMod.refinarTrechos === 'function' && Array.isArray(meta.trechosBase)) {
               const refinado = await refinadorMod.refinarTrechos(entradaEstudo, meta.trechosBase); // Refina base quando refinador existir
@@ -1693,9 +1785,28 @@ async function orquestrar(sock, dados, msgOriginal) {
               }
             }
             return llm.responder(baseFinal + instrucaoLinguagem, dados.textoCitado); // Gera resumo ancorado no material
+          };
+        let resEstudo;
+        if (msgDocumento && typeof resumoEstudoMod.resumirBuffer === 'function') {
+          const docMeta = (msgDocumento.message && msgDocumento.message.documentMessage) || msgDocumento.documento || {};
+          let bufferDoc = null;
+          try { bufferDoc = await baixarBufferDocumento(sock, msgDocumento); } catch (e) {
+            if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-documento', e, {});
           }
-        }); // Executa leitura e resumo sem inventar dados ausentes
+          resEstudo = bufferDoc
+            ? await resumoEstudoMod.resumirBuffer(bufferDoc, {
+                mimetype: docMeta.mimetype || 'application/pdf',
+                nomeArquivo: docMeta.fileName || 'documento.pdf',
+                gerarResumo: gerarResumoEstudo
+              })
+            : { ok: false, aviso: 'Nao consegui baixar esse documento pra resumir. Manda de novo ou cola o texto. 🙄' };
+        } else {
+          resEstudo = await resumoEstudoMod.lerEResumirEstudo(entradaEstudo, { gerarResumo: gerarResumoEstudo });
+        }
 
+        // Limpeza: texto bruto extraido nao fica guardado, so o resumo
+        // vai pra conversa/memoria curta.
+        if (resEstudo) { resEstudo.trechosBase = []; resEstudo.promptEstrito = ''; }
         if (!resEstudo || !resEstudo.ok) {
           // Aviso honesto ja diz tudo: sem semBase, senao a trava final
           // cola um segundo aviso ("nao ha base suficiente...").
@@ -1814,4 +1925,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink };
+module.exports = { orquestrar, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo };

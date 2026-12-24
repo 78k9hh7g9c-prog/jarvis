@@ -42,7 +42,8 @@ function limparNome(texto) {
   }
   const parar = new Set([
     'baixa', 'baixar', 'baixe', 'baixem', 'pega', 'pegar', 'manda', 'mandar', 'mp3', 'audio', 'som', 'em',
-    'essa', 'esse', 'esta', 'este', 'musica', 'video', 'clipe', 'pfv', 'aqui',
+    'essa', 'esse', 'esta', 'este', 'dessa', 'desse', 'dessas', 'desses', 'nessa', 'nesse',
+    'isso', 'isto', 'nisso', 'aquela', 'aquele', 'musica', 'video', 'clipe', 'pfv', 'aqui',
     'jarves', 'jarvis', 'jarv', 'a', 'o', 'de', 'do', 'da', 'dos', 'das', 'um', 'uma'
   ]); // Palavras soltas sem valor de busca
   const palavras = nome

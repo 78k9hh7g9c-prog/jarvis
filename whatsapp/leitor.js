@@ -310,6 +310,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   const msgCitada = ctx && ctx.quotedMessage ? desembruhar(ctx.quotedMessage) : null; // Mensagem citada desembrulhada
   const temFotoCitada = !!(msgCitada && msgCitada.imageMessage); // Indica foto na mensagem citada
   const temVideoCitada = !!(msgCitada && msgCitada.videoMessage); // Indica video na mensagem citada
+  const temDocumentoCitado = !!(msgCitada && msgCitada.documentMessage); // Documento na citada (PDF pra resumir)
 
   if (temAudio && ehGrupo && !foiMarcado && !respondeuBot) {
     return null; // Em grupo, ignora audio que nao marca nem responde ao bot
@@ -371,7 +372,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: false,
       nivelChamada, motivoChamada,
       soReagir: true, reagirCom: '🙂', motivoReacao: 'citado-terceira-pessoa',
-      temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temFigurinha,
+      temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temDocumentoCitado, temFigurinha,
       duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
       tamanhoDesejado: 'curto', querContinuar: false, mandaNoPV: false, querVoz: false, querTexto: false, usarAudio: false,
       formatoIncerto: false, perguntarSeContinuaEmAudio: false
@@ -388,7 +389,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: true,
       nivelChamada, motivoChamada,
       soReagir: true, reagirCom: '🫶', motivoReacao: 'figurinha',
-      temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temFigurinha,
+      temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temDocumentoCitado, temFigurinha,
       duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
       tamanhoDesejado: 'curto', querContinuar: false, mandaNoPV: false, querVoz: false, querTexto: false, usarAudio: false,
       formatoIncerto: false, perguntarSeContinuaEmAudio: false
@@ -410,7 +411,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: true,
       nivelChamada, motivoChamada,
       soReagir: true, reagirCom: '🫶', motivoReacao: 'reacao',
-      temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temFigurinha,
+      temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temDocumentoCitado, temFigurinha,
       duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
       tamanhoDesejado: 'curto', querContinuar: false, mandaNoPV: false, querVoz: false, querTexto: false, usarAudio: false,
       formatoIncerto: false, perguntarSeContinuaEmAudio: false
@@ -498,6 +499,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
     temVideo,
     temAudio,
     temDocumento,
+    temDocumentoCitado,
     temFigurinha,
     duracaoAudio,
     temLink,

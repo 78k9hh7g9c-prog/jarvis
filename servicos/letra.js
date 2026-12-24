@@ -54,6 +54,7 @@ function extrairNomeLetra(texto, limparNome) {
     .replace(/\b(pra|para|em)\s+portugues\b/g, ' ')
     .replace(/\b(letra|traduz|traduzir|traduzida|traduzido|traducao|transcreve|transcrever|transcricao)\b/g, ' ')
     .replace(/\b(manda|mandar|pega|pegar|quero|preciso|baixa|baixar|mostra|mostrar|passa|passar)\b/g, ' ')
+    .replace(/\b(dessa|desse|dessas|desses|nessa|nesse|essa|esse|esta|este|isso|isto|nisso|aquela|aquele)\b/g, ' ')
     .replace(/\bqual\s+(e\s+)?a\b/g, ' ')
     .replace(/\s+/g, ' ').trim();
   return typeof limparNome === 'function' ? limparNome(t) : t;

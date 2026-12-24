@@ -115,9 +115,38 @@ async function processarFoto(sock, msg, pergunta) {
   }
 }
 
+// Print de player/Spotify/YouTube: extrai titulo + artista escritos na
+// foto pra buscar a musica certa ("manda a letra dessa musica" + print).
+// Sem nome legivel devolve null, nunca chuta.
+function parsearMusicaDaFoto(texto) {
+  const bruto = String(texto || '').trim();
+  const m = bruto.match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  let dados;
+  try { dados = JSON.parse(m[0]); } catch { return null; }
+  const limpar = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const titulo = limpar(dados.titulo || dados.title);
+  const artista = limpar(dados.artista || dados.artist);
+  const invalido = /^(nao consegui|nao identificado|desconhecid|sem nome|n\/a|null|nenhum)/i;
+  if (!titulo || invalido.test(titulo)) return null;
+  return { titulo, artista: invalido.test(artista) ? '' : artista,
+    nome: [titulo, artista].filter((x) => x && !invalido.test(x)).join(' ') };
+}
+
+async function identificarMusicaNaFoto(sock, msg) {
+  const resposta = await processarFoto(sock, msg,
+    'Esta foto e um print de musica (player, Spotify, YouTube ou parecido). ' +
+    'Leia SOMENTE o titulo da musica e o nome do artista escritos na foto. ' +
+    'Responda APENAS um JSON neste formato: {"titulo":"...","artista":"..."} ' +
+    'Se nao der pra ler titulo ou artista, use "" no campo que nao der. Nao invente, nao explique.');
+  return parsearMusicaDaFoto(resposta);
+}
+
 module.exports = {
   baixarFoto,
   descreverFoto,
   processarFoto,
+  identificarMusicaNaFoto,
+  parsearMusicaDaFoto,
   apagarArquivo
 };

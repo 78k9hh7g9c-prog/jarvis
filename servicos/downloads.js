@@ -84,6 +84,7 @@ function ehPedidoMusicaPorNome(texto) {
   const t = bruto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   if (/\b(baixa|baixar|baixe|baixem)\b/.test(t) && /\b(musica|mp3|audio|som)\b/.test(t)) return true;
   if (/\b(manda|mandar|pega|pegar)\b/.test(t) && /\b(mp3|audio)\b/.test(t)) return true;
+  if (/\b(manda|mandar|pega|pegar)\s+(essa|dessa|isso)\s+musica\b/.test(t)) return true; // print: "manda essa musica"
   return false;
 }
 
