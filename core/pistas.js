@@ -1,0 +1,299 @@
+// core/pistas.js
+// Tres pistas decididas por codigo ANTES de gastar token:
+// 1) generico: papo obvio (oi/valeu/tchau) -> resposta pronta, zero token.
+// 2) leve: opiniao/conselho/criativo -> prompt enxuto, saida curta,
+//    sem afirmar fato novo.
+// 3) factual: assunto verificavel ou continuacao de assunto factual
+//    ativo -> busca primeiro, responde so com base.
+// Classificacao incerta nunca chuta sozinha: com assunto factual ativo
+// cai na pista factual; sem assunto, leve com trava de fato novo.
+// Porta de saida factual: confere so o dado NOVO que o modelo
+// adicionou (nome/data/numero fora de pergunta+citada+base), com
+// normalizacao de datas, abreviacoes e traducoes conhecidas.
+
+function normalizar(t) {
+  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function semVocativo(texto) {
+  return normalizar(texto)
+    .replace(/^@?\b(jarv\w*|jarvis|jarves)\b[,:!\s]*/g, '')
+    .replace(/\b(jarv\w*|jarvis|jarves)\b/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+const GENERICO = [
+  /^(oi|ola|opa|eai|e ai|hey|alo|salve|fala ai|fala)( tudo bem| blz| beleza| de boa)?$/,
+  /^(bom dia|boa tarde|boa noite|boa madrugada)( pra (voce|vc|ti))?$/,
+  /^(tudo bem|tudo certo|como (voce|vc) (ta|esta)|como vai|beleza|de boa|suave|tranquilo)( e (voce|vc|ai))?$/,
+  /^(valeu|obrigad[oa]|brigad[oa]|muito obrigad[oa]|thanks|vlw|tmj|agradeco)$/,
+  /^(tchau|ate mais|ate logo|fui|falou|boa noite pra (voce|vc)|se cuida)$/,
+  /^(kkk+|haha+|rsrs+|engracado|muito bom|boa|otimo|perfeito|show|massa|legal|entendi|aham|uhum|ok|beleza entao|ta bom|ta certo|sim|nao|pois e|verdade|concordo)$/,
+  /^(parabens|feliz aniversario|feliz natal|feliz ano novo|boas festas)$/
+];
+
+const LEVE = [
+  /\b(o que (voce|vc|tu) acha|na sua opiniao|sua opiniao|voce prefere|qual (voce|vc) prefere|me aconselha|me da um conselho|o que (eu )?faco|devo|vale a pena eu)\b/,
+  /\b(inventa|cria|escreve|faz) (uma? )?(historia|poema|poesia|piada|texto|frase|musica|conto)\b/,
+  /\b(me ajuda a (escrever|pensar|decidir|escolher)|estou (triste|cansad|feliz|ansios|estressad)|to (triste|cansad|feliz|ansios))\b/,
+  /\b(conta uma piada|me faz rir|zoeira|brinca comigo)\b/
+];
+
+const FACTUAL = [
+  /\b(quem (e|foi|era|sao|criou|inventou|descobriu|escreveu|dirigiu|fundou)|quando (foi|e|aconteceu|nasceu|morreu|comecou|terminou)|onde (fica|e|foi|nasceu|aconteceu)|quant[oa]s?|qual (e|foi|era) (o|a|os|as)|quais (sao|foram))\b/,
+  /\b(o que (e|sao|significa|foi)|como funciona|como se faz|por que|porque|historia de|origem de|definicao de|conceito de|diferenca entre|compar(a|e|acao) entre)\b/,
+  /\b(noticia|aconteceu hoje|ultimas|atualidade|e verdade que|isso e verdade|confere|fonte|pesquisa|busca|procura|descobre)\b/,
+  /\b(elenco|temporada|episodio|sinopse|diretor|autor|fundador|presidente|capital de|populacao|temperatura|previsao do tempo)\b/,
+  /\b(conscienciologia|projeciologia|tenepes|holossoma|psicossoma|mentalsoma|bioenergia|parapsiquismo)\b/,
+  /\b(explica|explicar|detalha|detalhad\w*|aprofund\w*|tudo sobre|passo a passo)\b/,
+  /\b(fisica|quimica|biologia|matematica|astronomia|geografia|historia|filosofia|psicologia|economia|politica|tecnologia|programacao|algoritmo|servidor|banco de dados|inteligencia artificial)\b/
+];
+
+function ehDetalhado(texto) {
+  return /\b(explica|explicar|detalha|detalhad|aprofund|completo|completa|tudo sobre|passo a passo)\b/.test(normalizar(texto));
+}
+
+// assuntoAtivo: { assunto } guardado por chat+remetente quando a ultima
+// troca foi factual com base. Continuacao curta/referencial herda.
+function classificarPista(texto, opcoes = {}) {
+  const bruto = String(texto || '').trim();
+  const t = semVocativo(bruto);
+  const detalhado = ehDetalhado(bruto);
+  const citadaNorm = normalizar(opcoes.textoCitado || '');
+  if (citadaNorm && t.split(/\s+/).filter(Boolean).length <= 4 &&
+      FACTUAL.some((re) => re.test(citadaNorm))) {
+    return { pista: 'factual', incerto: false, detalhado, motivo: 'citada-factual' };
+  }
+  if (!t) return { pista: 'leve', incerto: true, detalhado, motivo: 'vazio' };
+
+  if (GENERICO.some((re) => re.test(t))) {
+    return { pista: 'generico', incerto: false, detalhado: false, motivo: 'papo-obvio' };
+  }
+  const palavras = t.split(/\s+/).filter(Boolean);
+  const temAssuntoAtivo = Boolean(opcoes.assuntoAtivo && opcoes.assuntoAtivo.assunto);
+  const referencial = palavras.length <= 8 &&
+    /\b(e|isso|disso|esse|essa|ele|ela|eles|elas|ainda|mais|tambem|ne|entao|mas|e o|e a)\b/.test(t);
+
+  // Identidade dele mesmo nao e busca factual: verdade do codigo.
+  if (/\b(quem e voce|quem e vc|como voce e feito|que modelo|seu modelo|voce e (uma? )?(ia|robo|bot)|quem te (criou|fez)|se apresenta|por tras disso|como voce funciona|seu funcionamento)\b/.test(t)) {
+    return { pista: 'leve', incerto: false, detalhado, motivo: 'identidade-propria' };
+  }
+  if (FACTUAL.some((re) => re.test(t))) {
+    return { pista: 'factual', incerto: false, detalhado, motivo: 'sinal-factual' };
+  }
+  // Nome proprio no meio da frase (capitalizado, nao no comeco) sugere
+  // entidade verificavel: pessoa, obra, empresa, lugar.
+  const nomeProprio = /(^|\s)[a-zà-ÿ]{2,}\s+([A-ZÀ-Þ][a-zà-ÿ]{2,})/.test(bruto.replace(/^\s*(jarv\w*|jarvis|jarves)[,:]?\s+/i, ''));
+  if (nomeProprio && /\?|\b(sobre|de|do|da|quem|qual|quando|onde)\b/.test(t)) {
+    return { pista: 'factual', incerto: false, detalhado, motivo: 'entidade-nomeada' };
+  }
+  if (LEVE.some((re) => re.test(t))) {
+    return { pista: 'leve', incerto: false, detalhado, motivo: 'opiniao-criativo' };
+  }
+  // Incerto: metafora/ambiguo. Com assunto factual ativo, factual;
+  // sem assunto, leve com trava de nao afirmar fato novo.
+  if (temAssuntoAtivo && (referencial || palavras.length <= 10)) {
+    return { pista: 'factual', incerto: true, detalhado, motivo: 'continuacao-assunto-ativo' };
+  }
+  if (palavras.length <= 6 && (referencial || !/\?/.test(bruto))) {
+    return { pista: 'leve', incerto: true, detalhado, motivo: 'curto-ambiguo' };
+  }
+  // Pergunta longa sem sinal claro: trata como factual (pesquisar e
+  // mais seguro que responder de cabeca), salvo opiniao ja capturada.
+  if (/\?/.test(bruto) || palavras.length > 10) {
+    return { pista: 'factual', incerto: true, detalhado, motivo: 'pergunta-sem-sinal' };
+  }
+  return { pista: 'leve', incerto: true, detalhado, motivo: 'padrao-leve' };
+}
+
+const RESPOSTAS_GENERICAS = {
+  saudacao: ['Oi. Manda a boa.', 'Opa. Fala aí.', 'Oi, oi. Que manda?', 'Salve. Tô por aqui.'],
+  tudoBem: ['Tudo certo por aqui. E aí?', 'De boa. Que manda?', 'Tranquilo. Manda a pergunta.'],
+  agradecimento: ['De nada.', 'Tamo junto.', 'Por nada, manda a próxima.'],
+  despedida: ['Falou. Qualquer coisa, chama.', 'Até mais.', 'Fui. Chama quando precisar.'],
+  riso: ['Pois é.', 'Haha, essa foi boa.', 'É isso aí.'],
+  parabens: ['Valeu demais!', 'Obrigado! 🎉', 'Aí sim, valeu!']
+};
+
+function categoriaGenerica(t) {
+  if (/^(bom dia|boa tarde|boa noite|oi|ola|opa|eai|e ai|hey|alo|salve|fala)/.test(t)) return 'saudacao';
+  if (/tudo bem|como (voce|vc)|beleza|de boa|suave|tranquilo/.test(t)) return 'tudoBem';
+  if (/valeu|obrigad|brigad|thanks|vlw|tmj|agradeco/.test(t)) return 'agradecimento';
+  if (/tchau|ate mais|ate logo|fui|falou|se cuida/.test(t)) return 'despedida';
+  if (/parabens|feliz/.test(t)) return 'parabens';
+  return 'riso';
+}
+
+// Resposta pronta variada (deterministica por texto+seed pra nao repetir
+// sempre a mesma), com o emoji das mensagens prontas: grupo 🙄, PV 😅😊.
+function respostaGenerica(texto, opcoes = {}) {
+  const t = semVocativo(texto);
+  const lista = RESPOSTAS_GENERICAS[categoriaGenerica(t)] || RESPOSTAS_GENERICAS.riso;
+  const seed = String(opcoes.seed || '') + '|' + t + '|' + Math.floor(Date.now() / 60000);
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+  const base = lista[h % lista.length];
+  if (/🎉/.test(base)) return base;
+  return base + (opcoes.ehGrupo ? ' 🙄' : ' 😅😊');
+}
+
+// --- Porta de saida factual ---
+
+const ABREVIACOES = {
+  eua: 'estados unidos', usa: 'estados unidos', onu: 'organizacao das nacoes unidas',
+  oms: 'organizacao mundial da saude', ia: 'inteligencia artificial',
+  tv: 'televisao', pc: 'computador', feliz: 'happy', happy: 'feliz'
+};
+const MESES = { janeiro: 1, fevereiro: 2, marco: 3, abril: 4, maio: 5, junho: 6, julho: 7, agosto: 8, setembro: 9, outubro: 10, novembro: 11, dezembro: 12 };
+const PALAVRAS_LIVRES = new Set(['jarves', 'jarvis', 'luares', 'lu', 'eu', 'deus', 'brasil', 'portugues', 'whatsapp', 'internet',
+  ...Object.keys(MESES), 'pv', 'ia', 'tv', 'ok', 'cep', 'cpf', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'domingo', 'natal', 'ano', 'novo']);
+
+function normalizarNumero(n) {
+  let s = String(n).trim().replace(/\s/g, '');
+  // 1.234,56 -> 1234.56 ; 5,65 -> 5.65 ; 5.65 fica
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+  else s = s.replace(',', '.');
+  const v = parseFloat(s);
+  return isNaN(v) ? s : String(v);
+}
+
+// Datas em qualquer formato viram AAAA-MM-DD (ou AAAA-MM / AAAA).
+function extrairDatas(texto) {
+  const t = normalizar(texto);
+  const datas = new Set();
+  let m;
+  const re1 = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g;
+  while ((m = re1.exec(t))) datas.add(`${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`);
+  const re2 = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g;
+  while ((m = re2.exec(t))) datas.add(`${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`);
+  const re3 = /\b(\d{1,2}) de (janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?: de (\d{4}))?\b/g;
+  while ((m = re3.exec(t))) datas.add(`${m[3] || ''}-${String(MESES[m[2]]).padStart(2, '0')}-${m[1].padStart(2, '0')}`);
+  const re4 = /\b(19|20)\d{2}\b/g;
+  while ((m = re4.exec(t))) datas.add(m[0]);
+  return datas;
+}
+
+function extrairNumeros(texto) {
+  const semDatas = String(texto || '')
+    .replace(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/g, ' ')
+    .replace(/\b\d{4}-\d{1,2}-\d{1,2}\b/g, ' ')
+    .replace(/\b\d{1,2}\s+de\s+(janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(\s+de\s+\d{4})?\b/gi, ' ')
+    .replace(/\b(19|20)\d{2}\b/g, ' ');
+  const nums = new Set();
+  const re = /\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?/g;
+  let m;
+  while ((m = re.exec(semDatas))) nums.add(normalizarNumero(m[0]));
+  return nums;
+}
+
+// Nomes proprios: sequencias capitalizadas (fora do comeco de frase,
+// onde capitalizacao e so ortografia).
+function extrairNomesProprios(texto) {
+  const nomes = new Set();
+  const frases = String(texto || '').split(/(?<=[.!?\n])\s+/);
+  for (const frase of frases) {
+    const palavras = frase.replace(/[*_~`]/g, '').split(/\s+/).filter(Boolean);
+    let sequencia = [];
+    const fechar = () => {
+      if (sequencia.length) nomes.add(normalizar(sequencia.join(' ')));
+      sequencia = [];
+    };
+    palavras.forEach((palavra, i) => {
+      const limpa = palavra.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
+      const capitalizada = /^[A-ZÀ-Þ][a-zà-ÿ]+$/.test(limpa) || /^[A-ZÀ-Þ]{2,}$/.test(limpa);
+      const ligacao = /^(de|da|do|das|dos|e|of|the|von|van)$/i.test(limpa);
+      if (capitalizada && i > 0) sequencia.push(limpa);
+      else if (ligacao && sequencia.length) sequencia.push(limpa);
+      else fechar();
+    });
+    fechar();
+  }
+  return nomes;
+}
+
+function corpusPermitido(partes) {
+  const texto = partes.filter(Boolean).join('\n');
+  const norm = ' ' + normalizar(texto).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ') + ' ';
+  return { texto, norm, datas: extrairDatas(texto), numeros: extrairNumeros(texto) };
+}
+
+function nomeSuportado(nome, corpus) {
+  if (PALAVRAS_LIVRES.has(nome)) return true;
+  const variantes = [nome];
+  if (ABREVIACOES[nome]) variantes.push(ABREVIACOES[nome]);
+  for (const [abrev, extenso] of Object.entries(ABREVIACOES)) {
+    if (extenso === nome) variantes.push(abrev);
+  }
+  // Nome composto: basta o sobrenome/ultima palavra forte estar no corpus
+  // junto de outra parte, ou a sequencia inteira.
+  return variantes.some((v) => corpus.norm.includes(' ' + v.replace(/[^a-z0-9\s]/g, ' ') + ' ') ||
+    corpus.norm.includes(' ' + v + ' '));
+}
+
+function dataSuportada(data, corpus) {
+  if (corpus.datas.has(data)) return true;
+  // Ano solto suportado se alguma data do corpus e daquele ano, e vice-versa.
+  if (/^\d{4}$/.test(data)) return [...corpus.datas].some((d) => d.startsWith(data));
+  if (/^\d{4}-/.test(data)) return corpus.datas.has(data.slice(0, 4)) && corpus.datas.has(data);
+  return false;
+}
+
+// Confere so o dado novo: frase com nome/data/numero sem suporte em
+// pergunta+citada+base e cortada. Se sobrar pouco, recusa honesta.
+function portaSaidaFactual(texto, opcoes = {}) {
+  const original = String(texto || '').trim();
+  if (!original) return { texto: original, cortou: false, recusou: false };
+  const corpus = corpusPermitido([opcoes.base, opcoes.pergunta, opcoes.citada]);
+  const frases = original.split(/(?<=[.!?])\s+|\n+/).map((f) => f.trim()).filter(Boolean);
+  const mantidas = [];
+  let cortou = false;
+  for (const frase of frases) {
+    const nomes = [...extrairNomesProprios(frase)].filter((n) => !nomeSuportado(n, corpus));
+    const datas = [...extrairDatas(frase)].filter((d) => !dataSuportada(d, corpus));
+    const numeros = [...extrairNumeros(frase)].filter((n) => !corpus.numeros.has(n) && Number(n) > 3);
+    if (nomes.length || datas.length || numeros.length) { cortou = true; continue; }
+    mantidas.push(frase);
+  }
+  if (!cortou) return { texto: original, cortou: false, recusou: false };
+  const restante = mantidas.join(' ').trim();
+  if (restante.length < 40) {
+    return {
+      texto: 'Não confirmei isso na fonte agora, então não vou inventar. 🙄',
+      cortou: true, recusou: true
+    };
+  }
+  return { texto: restante, cortou: true, recusou: false };
+}
+
+// Cache de assunto: base factual guardada por horas pra continuacao
+// nao pesquisar do zero nem trocar de assunto.
+function criarCacheAssunto(ttlMs = 3 * 60 * 60 * 1000) {
+  const mapa = new Map();
+  return {
+    guardar(chave, assunto, base) {
+      if (!chave || !base) return;
+      mapa.set(chave, { assunto: String(assunto || '').slice(0, 200), base, expiraEm: Date.now() + ttlMs });
+    },
+    pegar(chave) {
+      const item = mapa.get(chave);
+      if (!item) return null;
+      if (Date.now() > item.expiraEm) { mapa.delete(chave); return null; }
+      return item;
+    },
+    limpar(chave) { mapa.delete(chave); },
+    tamanho() { return mapa.size; }
+  };
+}
+
+module.exports = {
+  classificarPista,
+  respostaGenerica,
+  portaSaidaFactual,
+  criarCacheAssunto,
+  normalizar,
+  semVocativo,
+  extrairNomesProprios,
+  extrairDatas,
+  extrairNumeros
+};

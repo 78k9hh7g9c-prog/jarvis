@@ -30,7 +30,9 @@ const pvMod = require('./pv'); // Continuar no PV de verdade: pedido, aceite, re
 const boasVindas = require('./boasVindas'); // Cartinha manual de boas-vindas (texto da dona)
 const pessoasUtil = require('../whatsapp/pessoas'); // Nome de exibicao e mencoes
 const logChamada = require('./logChamada'); // Log de console: numero + tipo, sem texto/link
-const obraMod = require('../entretenimento'); // Obra/fontes/contexto: foto citada + fala, TVMaze/AniList/TMDB, base factual
+const obraMod = require('../entretenimento');
+const pistas = require('./pistas'); // Tres pistas + porta de saida factual + cache de assunto
+const cacheAssunto = pistas.criarCacheAssunto(); // Base factual por chat+remetente (horas) // Obra/fontes/contexto: foto citada + fala, TVMaze/AniList/TMDB, base factual
 
 const travas = tentarCarregar('./travas'); // Limpeza e travas de permissao/formato
 const invariantesMod = tentarCarregar('./invariantes'); // Trava final de formato, base, contradicoes e links
@@ -423,7 +425,7 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
       textoResposta: fato,
       contextoInvariantes: {
         semBase: false, contradicoes: baseFactual.contradicoes,
-        linksPermitidos: baseFactual.linksPermitidos, obra: true
+        linksPermitidos: baseFactual.linksPermitidos, obra: true, base: baseFactual.blocoRefinado || ''
       }
     };
   }
@@ -446,7 +448,8 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
       semBase: false,
       contradicoes: baseFactual.contradicoes,
       linksPermitidos: baseFactual.linksPermitidos,
-      obra: true
+      obra: true,
+      base: baseFactual.blocoRefinado || ''
     }
   };
 }
@@ -1128,7 +1131,7 @@ function normalizarResultadosBusca(retornoBusca) {
 }
 
 // Executa busca factual no apis/busca.js, refina ate 3 trechos e prepara metadados para as invariantes
-async function prepararBaseFactual(textoConsulta) {
+async function prepararBaseFactual(textoConsulta, chaveCache) {
   const estado = {
     blocoRefinado: '',
     semBase: false,
@@ -1141,6 +1144,15 @@ async function prepararBaseFactual(textoConsulta) {
 
   const consulta = String(textoConsulta || '').trim(); // Texto limpo da consulta
   if (!consulta || !busca) return estado; // Sem consulta ou modulo de busca, segue sem base externa
+  // Cache de assunto: continuacao usa a base guardada, sem pesquisar
+  // do zero nem trocar de assunto.
+  if (chaveCache) {
+    const guardado = cacheAssunto.pegar(chaveCache);
+    if (guardado && guardado.base && guardado.base.blocoRefinado &&
+        pistas.normalizar(guardado.assunto) === pistas.normalizar(consulta)) {
+      return guardado.base;
+    }
+  }
 
   let retornoBusca = null; // Guarda resposta bruta do apis/busca.js
   try {
@@ -1185,6 +1197,9 @@ async function prepararBaseFactual(textoConsulta) {
     estado.trechos = trechosBrutos.slice(0, 3);
   }
 
+  if (chaveCache && estado.blocoRefinado && !estado.semBase) {
+    cacheAssunto.guardar(chaveCache, consulta, estado);
+  }
   return estado; // Devolve bloco refinado e travas para o orquestrador
 }
 
@@ -1205,7 +1220,9 @@ function memoriaSegura(rotulo, fn, padrao) {
 
 function formatarTurnos(mensagens, limite) {
   return (mensagens || [])
-    .map((m) => (m.quem === 'bot' ? 'Jarves: ' : (m.nome || 'Pessoa') + ': ') + String(m.texto || '').slice(0, 300))
+    .map((m) => (m.quem === 'bot'
+      ? 'Jarves' + (m.semBase ? ' (resposta sem base confirmada, nao tratar como fato)' : '') + ': '
+      : (m.nome || 'Pessoa') + ': ') + String(m.texto || '').slice(0, 300))
     .join('\n')
     .slice(0, limite);
 }
@@ -1854,15 +1871,19 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
   dados.avaliacaoAutoridade = avaliacaoAutoridade;
   dados.notaAutoridade = avaliacaoAutoridade.notaContexto;
 
+  const inicioResposta = Date.now(); // Orcamento de resposta: ate ~10s
   const deveUsarAmpulheta = !dados.soReagir; // Evita sobrepor reacao simples
   if (deveUsarAmpulheta) {
     await reagirMensagem(sock, msgOriginal, '⏳'); // Marca processamento em andamento
+    // "Digitando..." enquanto busca/monta (best-effort, nunca quebra).
+    try { if (sock.sendPresenceUpdate) await sock.sendPresenceUpdate('composing', dados.chatId); } catch (e) {}
   }
 
   let marcouConcluido = false; // Garante conclusao unica da reacao
   const concluirAmpulheta = async () => {
     if (deveUsarAmpulheta && !marcouConcluido) {
       marcouConcluido = true; // Impede reenvio duplicado
+      try { if (sock.sendPresenceUpdate) await sock.sendPresenceUpdate('paused', dados.chatId); } catch (e) {}
       await reagirMensagem(sock, msgOriginal, '✅'); // Marca processamento concluido
     }
   };
@@ -2476,12 +2497,21 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-downloads', e, { chatId: dados.chatId }); // Registra falha de download
     }
 
+    // Tres pistas por codigo: generico nao gasta token, leve nao
+    // pesquisa, factual (ou continuacao de assunto ativo) busca.
+    const assuntoAtivo = cacheAssunto.pegar(chave);
+    const pistaAtual = pistas.classificarPista(dados.texto, { assuntoAtivo, textoCitado: dados.textoCitado });
+    dados.pista = pistaAtual.pista;
+
     // Fluxo principal de foto, resumo de estudo ou conversa/busca via LLM
     try {
       const msgFotoCitada = !dados.temFoto ? pegarMsgFotoCitada(msgOriginal) : null; // Verifica foto citada
       const temFotoReal = !!(dados.temFoto || dados.temFotoCitada || msgFotoCitada); // Confirma presenca de imagem
 
-      if (temFotoReal && (msgOriginal || msgFotoCitada)) {
+      if (pistaAtual.pista === 'generico' && !temFotoReal && !dados.temAudio) {
+        textoResposta = pistas.respostaGenerica(dados.texto, { ehGrupo: dados.ehGrupo, seed: chave });
+        dados.semBase = false; dados.comBase = false;
+      } else if (temFotoReal && (msgOriginal || msgFotoCitada)) {
         if (fotoServico && fotoServico.processarFoto) {
           const msgParaFoto = dados.temFoto ? msgOriginal : msgFotoCitada; // Seleciona mensagem com imagem
           const pedeSinopse = obraMod.ehPedidoSinopseObra(dados.texto, { temFoto: true }) || obraMod.ehPerguntaObra(dados.texto);
@@ -2500,8 +2530,12 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
               baseGuardada: ultimaFoto, continuacao: Boolean(ultimaFoto)
             });
             textoResposta = sinopse.textoResposta;
-            contextoInvariantes = sinopse.contextoInvariantes;
+            contextoInvariantes = { ...sinopse.contextoInvariantes, pista: 'factual',
+              base: (sinopse.contextoInvariantes && sinopse.contextoInvariantes.base) || '',
+              pergunta: dados.texto, citada: dados.textoCitado || '' };
+            dados.comBase = true; dados.semBase = false;
           } else {
+            dados.semBase = true; dados.comBase = false;
             // Foto lida + contexto da fala (citada, janela, legenda/audio
             // transcrito no texto) juntos: pedido curto nao anda isolado.
             const contextoFotoFala = obraMod.montarContextoFotoFala({
@@ -2637,32 +2671,49 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
           instrucaoLinguagem
         });
         textoResposta = sinopse.textoResposta;
-        contextoInvariantes = sinopse.contextoInvariantes;
+        contextoInvariantes = { ...sinopse.contextoInvariantes, pista: 'factual',
+          base: (sinopse.contextoInvariantes && sinopse.contextoInvariantes.base) || '',
+          pergunta: dados.texto, citada: dados.textoCitado || '' };
+        dados.comBase = true; dados.semBase = false;
       } else if (dados.temAudio && !dados.texto) {
         textoResposta = 'Recebi teu áudio. Se é música, pergunta "que música é essa?" marcando ele; se quer o texto, pede "transcreve esse áudio". 🙄'; // Audio sem pedido claro
+      } else if (pistaAtual.pista === 'leve') {
+        // Conversa leve: prompt enxuto, sem busca, saida curta e trava
+        // de nao afirmar fato novo (nome/data/numero de cabeca).
+        dados.semBase = true; dados.comBase = false;
+        contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
+        const promptLeve = dados.texto + montarContextoMemoria(dados).contexto.slice(0, 1200) +
+          '\n[Conversa leve]: responda curto e direto, sem afirmar fato novo verificavel (nome, data, numero, elenco, preco) de cabeca; se precisar de fato, diga que nao confirmou.' +
+          instrucaoLinguagem;
+        textoResposta = await llm.responder(promptLeve, dados.textoCitado,
+          { maxTokens: pistaAtual.detalhado ? 600 : 200 });
       } else {
         const memoria = montarContextoMemoria(dados); // Janela + trocas + fatos + temas, legivel
         let contextoExtra = memoria.contexto;
         const historicoCurto = memoria.historicoCurto;
 
-        const consultaBusca = enriquecerConsultaComContexto(dados.texto, dados, historicoCurto); // Puxa assunto anterior quando pergunta atual for curta ou solta
-        const baseFactual = await prepararBaseFactual(consultaBusca); // Busca factual de sempre, sem mudar a politica
+        const consultaBusca = enriquecerConsultaComContexto(dados.texto, dados, historicoCurto);
+        const baseFactual = await prepararBaseFactual(consultaBusca, chave);
+        const temBase = Boolean(baseFactual.blocoRefinado) && !baseFactual.semBase;
+        dados.comBase = temBase; dados.semBase = !temBase;
         contextoInvariantes = {
-          semBase: baseFactual.semBase,
+          semBase: false,
           contradicoes: baseFactual.contradicoes,
-          linksPermitidos: baseFactual.linksPermitidos
-        }; // Atualiza metadados de validacao para a trava final
+          linksPermitidos: baseFactual.linksPermitidos,
+          pista: 'factual',
+          base: baseFactual.blocoRefinado || '',
+          pergunta: dados.texto,
+          citada: dados.textoCitado || ''
+        };
         if (baseFactual.blocoRefinado) {
           contextoExtra += '\n\nMaterial refinado da busca:\n' + baseFactual.blocoRefinado;
         }
         if (consultaFinanceira) {
           contextoExtra += '\n\n' + financeiro.montarEvidencia(consultaFinanceira);
+          dados.comBase = true; dados.semBase = false;
         }
 
-        // Candidato a fato: fatos decide com a evidencia da pesquisa acima.
-        // Disputa aberta vira UMA pergunta no grupo no lugar da resposta normal.
         let perguntaDisputa = '';
-        // Preco e dado do momento: nunca vira fato permanente.
         const candidato = fatos && !(classificacaoFinanceira && classificacaoFinanceira.financeiro)
           ? extrairCandidatoFato(dados) : null;
         if (candidato) {
@@ -2680,14 +2731,21 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
           } else if (resultadoFato && resultadoFato.ok && resultadoFato.fato && temas) {
             memoriaSegura('temas-registrar', () => temas.registrarFatoAprovado(dados.chatId, resultadoFato.fato), null);
           }
-          // Opiniao sem embasamento: nao salva e a resposta normal questiona.
         }
 
         if (perguntaDisputa) {
           textoResposta = perguntaDisputa;
+        } else if (!temBase && !consultaFinanceira) {
+          // Factual sem base (ou estourou ~8s buscando): recusa honesta
+          // em vez de completar de cabeca.
+          if (Date.now() - inicioResposta > 8000) console.log('[pistas] factual sem base apos 8s, recusa honesta');
+          textoResposta = 'Não confirmei isso na fonte agora, então não vou inventar. 🙄';
         } else {
-          const textoComContexto = dados.texto + contextoExtra + instrucaoLinguagem;
-          textoResposta = await llm.responder(textoComContexto, dados.textoCitado);
+          const textoComContexto = dados.texto + contextoExtra +
+            '\n[Pista factual]: responda curto, somente com o material da busca acima; nome, data ou numero fora do material nao entra.' +
+            instrucaoLinguagem;
+          textoResposta = await llm.responder(textoComContexto, dados.textoCitado,
+            { maxTokens: pistaAtual.detalhado ? 1200 : 400 });
         }
       }
     } catch (e) {
@@ -2700,36 +2758,53 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       }
     }
 
+    // Ordem final combinada: porta factual -> invariantes ->
+    // posAjuste de linguagens/emoji UMA vez, sobre o texto final.
+    if (travas && travas.limparFinal) {
+      textoResposta = travas.limparFinal(textoResposta);
+    }
+    if (contextoInvariantes && contextoInvariantes.pista === 'factual' && contextoInvariantes.base) {
+      const porta = pistas.portaSaidaFactual(textoResposta, {
+        base: contextoInvariantes.base,
+        pergunta: contextoInvariantes.pergunta || dados.texto,
+        citada: contextoInvariantes.citada || dados.textoCitado || ''
+      });
+      textoResposta = porta.texto;
+      if (porta.recusou) { dados.semBase = true; dados.comBase = false; }
+    }
     let emojiAplicado = false;
-    if (contextoLinguagem && typeof contextoLinguagem.posAjuste === 'function') {
+    if (invariantesMod && typeof invariantesMod.aplicarTravasContexto === 'function') {
       try {
-        textoResposta = contextoLinguagem.posAjuste(textoResposta); // Aplica ajuste final de linguagem
+        textoResposta = invariantesMod.aplicarTravasContexto(textoResposta,
+          { ...contextoInvariantes, pergunta: dados.texto });
+      } catch (e) {
+        console.log('[invariantes] travas falharam:', e.message);
+      }
+    }
+    if (textoResposta === identidade.respostaIdentidade()) {
+      emojiAplicado = true; // pronta intacta, pos-ajuste nao come o deboche
+    } else if (contextoLinguagem && typeof contextoLinguagem.posAjuste === 'function') {
+      try {
+        textoResposta = contextoLinguagem.posAjuste(textoResposta);
         emojiAplicado = true;
       } catch (e) {
         console.log('[emoji] posAjuste falhou, usando reserva:', e.message);
       }
     }
-    if (travas && travas.limparFinal) {
-      textoResposta = travas.limparFinal(textoResposta); // Aplica limpeza e travas existentes
-    }
-    if (invariantesMod && typeof invariantesMod.corrigirResposta === 'function') {
-      try {
-        textoResposta = invariantesMod.corrigirResposta(textoResposta,
-          { ...contextoInvariantes, pergunta: dados.texto }); // Trava final + emoji pelo tema da pergunta
-        emojiAplicado = true;
-      } catch (e) {
-        console.log('[emoji] invariantes falhou, usando reserva:', e.message);
-      }
-    }
     if (contextoInvariantes && contextoInvariantes.obra) {
-      // 🎬...🍿 da obra e deterministico ate o fim: pos-ajuste/invariantes
-      // nao tiram o fechamento (texto curto perdia o 🍿).
       textoResposta = obraMod.aplicarEmojiObra(textoResposta);
       emojiAplicado = true;
     }
-    if (!emojiAplicado) {
-      // linguagens/invariantes fora do ar nao apagam o emoji em silencio.
-      console.log('[emoji] modulo de linguagem indisponivel, aplicando reserva nas pontas');
+    // Garantia deterministica: texto longo/detalhado (grupo ou nao)
+    // sempre sai com emoji nas DUAS pontas, mesmo se posAjuste falhar
+    // ou devolver sem emoji.
+    const textoLongoFinal = textoResposta.length > 600 ||
+      textoResposta.split(/\n\s*\n/).filter((x) => x.trim()).length >= 2;
+    const temEmojiPontas = /^\p{Extended_Pictographic}/u.test(textoResposta.trim()) &&
+      /\p{Extended_Pictographic}(?:\uFE0F)?$/u.test(textoResposta.trim());
+    if (!emojiAplicado || (textoLongoFinal && !temEmojiPontas &&
+        textoResposta !== identidade.respostaIdentidade())) {
+      console.log('[emoji] aplicando reserva nas pontas (longo/detalhado ou modulo fora)');
       textoResposta = aplicarEmojiReserva(textoResposta, dados.texto);
     }
 
@@ -2894,4 +2969,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria };
+module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pistas, cacheAssunto };

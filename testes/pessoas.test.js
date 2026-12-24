@@ -144,7 +144,7 @@ test('ponta a ponta: Luares dona, lua e ambiguo com sock falso', async () => {
   });
   stub('../apis/busca', {
     extrairLink: () => '',
-    buscarFatos: async () => ({ trechos: [] })
+    buscarFatos: async () => ({ trechos: [{ titulo: 'Lua', trecho: 'A lua cheia e a fase em que o disco lunar aparece totalmente iluminado.', link: 'https://exemplo.test/lua' }] })
   });
   stub('../ferramentas/memoria/curta', {
     buscarJanela: () => [],

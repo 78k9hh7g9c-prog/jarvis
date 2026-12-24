@@ -108,14 +108,17 @@ function criarCurta(caminho) {
       });
     }
     if (resposta) {
-      grupo.mensagens.push({ quem: 'bot', texto: resposta, messageId: '', timestamp: agora });
+      // Marca com/sem base: resposta sem base nao vira verdade de
+      // contexto na proxima pergunta (sem autorreforco de alucinacao).
+      grupo.mensagens.push({ quem: 'bot', texto: resposta, messageId: '', timestamp: agora,
+        comBase: dados.comBase === true, semBase: dados.semBase === true });
       // A resposta do bot tambem entra na janela situacional
       let janela = janelaPorChat.get(grupoId);
       if (!janela) {
         janela = [];
         janelaPorChat.set(grupoId, janela);
       }
-      janela.push({ quem: 'bot', nome: 'Jarves', remetente: '', texto: resposta.slice(0, 1000), foiChamado: false, messageId: '', timestamp: agora });
+      janela.push({ quem: 'bot', nome: 'Jarves', remetente: '', texto: resposta.slice(0, 1000), foiChamado: false, messageId: '', timestamp: agora, comBase: dados.comBase === true, semBase: dados.semBase === true });
       if (janela.length > MAX_JANELA) janela.splice(0, janela.length - MAX_JANELA);
     }
     if (grupo.mensagens.length > MAX_MENSAGENS_GUARDADAS) {

@@ -108,6 +108,12 @@ test('ponta a ponta: identidade, nome+citada, nome sozinho e voce mentiu', async
       if (/Terra|plana/i.test(consulta)) {
         return { trechos: [{ titulo: 'Fonte Terra', trecho: 'A Terra não é plana: é um esferoide oblato que gira em torno do próprio eixo.', link: 'https://exemplo.com/terra' }] };
       }
+      if (/bomba/i.test(consulta)) {
+        return { trechos: [{ titulo: 'Fonte bomba', trecho: 'A bomba atômica libera energia de fissão nuclear em cadeia.', link: 'https://exemplo.com/bomba' }] };
+      }
+      if (/GPT-4/i.test(consulta)) {
+        return { trechos: [{ titulo: 'Fonte GPT-4', trecho: 'O GPT-4 é um modelo de linguagem da OpenAI.', link: 'https://exemplo.com/gpt4' }] };
+      }
       return { trechos: [] };
     }
   });

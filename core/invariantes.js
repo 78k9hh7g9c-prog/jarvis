@@ -97,5 +97,6 @@ function corrigirResposta(texto, contexto = {}) {
 module.exports = {
   INVARIANTES,
   corrigirResposta,
+  aplicarTravasContexto,
   ajustarApresentacao
 };

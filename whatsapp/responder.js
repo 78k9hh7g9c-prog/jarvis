@@ -277,5 +277,7 @@ module.exports = {
   extrairCorrecao,
   pendenteExpirou,
   dividirTexto,
-  TEMPO_PENDENTE
+  TEMPO_PENDENTE,
+  LIMITE_MSG,
+  LIMITE_PRIMEIRO_GRUPO
 }; // Exporta funções e constante de tempo de pendência

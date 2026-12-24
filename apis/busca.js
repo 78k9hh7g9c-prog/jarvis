@@ -293,42 +293,38 @@ function pareceConsultaEnciclopedica(consulta) {
   return gatilhos.some((g) => t.includes(g)) || t.split(/\s+/).length <= 4; // Avalia gatilhos ou termos curtos
 }
 
-// Executa busca factual em cadeia (Tavily com rotacao -> DuckDuckGo complementar -> Wikipedia quando cabivel)
-async function buscarParaProvar(termo, limite = MAX_TRECHOS_PROVA) {
-  const q = String(termo || '').trim(); // Limpa termo de busca
-  const maxItens = Math.min(Math.max(Number(limite) || MAX_TRECHOS_PROVA, 1), MAX_TRECHOS_PROVA); // Garante teto de 3 trechos
-  if (!q) return []; // Nunca inventa quando nao ha consulta
-
-  const chavesTavily = obterChavesTavily(); // Carrega chaves Tavily em ordem
-  let itens = []; // Trechos acumulados
-  let houveErroTavily = false; // Indica falha de chave, cota ou rede no Tavily
-
-  for (const chave of chavesTavily) {
-    const resTavily = await buscarNoTavily(q, chave, { maxResultados: maxItens }); // Testa chave atual do Tavily
-    if (resTavily.itens && resTavily.itens.length) {
-      itens = consolidarItens(itens, resTavily.itens, maxItens); // Incorpora resultados validos do Tavily
-      houveErroTavily = false; // Resposta util obtida
-      break; // Para a rotacao de chaves ao obter sucesso
+// Busca factual em PARALELO (Tavily/DDG/Wikipedia juntas, teto ~3s por
+// fonte): orcamento de resposta de 10s nao espera cadeia sequencial.
+// Consolida na ordem Tavily > DDG > Wikipedia, dedupe por link, max 3.
+async function buscarParaProvar(termo, limite = MAX_TRECHOS_PROVA, opcoes = {}) {
+  const q = String(termo || '').trim();
+  const maxItens = Math.min(Math.max(Number(limite) || MAX_TRECHOS_PROVA, 1), MAX_TRECHOS_PROVA);
+  if (!q) return [];
+  const timeoutMs = Number(opcoes.timeoutMs) > 0 ? Number(opcoes.timeoutMs) : 3000;
+  const comTeto = (promessa) => Promise.race([
+    Promise.resolve(promessa).catch(() => null),
+    new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs))
+  ]);
+  const buscarTavilyComRotacao = async () => {
+    for (const chave of obterChavesTavily()) {
+      const res = await buscarNoTavily(q, chave, { maxResultados: maxItens, timeoutMs });
+      if (res.itens && res.itens.length) return res.itens;
+      if (!res.erroChave && !res.erroRede) return [];
     }
-    if (resTavily.erroChave || resTavily.erroRede) {
-      houveErroTavily = true; // Marca falha para tentar proxima chave Tavily
-      continue; // Tenta proxima chave do Tavily
-    }
-  }
-
-  // DuckDuckGo entra apenas quando Tavily nao teve erro de chave/rede mas voltou vazio ou com pouca informacao
-  if (!houveErroTavily && informacaoInsuficiente(itens)) {
-    const ddgItens = await buscarNoDuckDuckGo(q, { maxResultados: maxItens }); // Consulta DuckDuckGo como reforco
-    itens = consolidarItens(itens, ddgItens, maxItens); // Completa ate o limite de trechos
-  }
-
-  // Wikipedia complementa quando faltar conteudo e o termo tiver perfil enciclopedico
-  if (informacaoInsuficiente(itens) && pareceConsultaEnciclopedica(q)) {
-    const wikiItens = await buscarNaWikipedia(q, { maxResultados: maxItens }); // Consulta Wikipedia
-    itens = consolidarItens(itens, wikiItens, maxItens); // Completa ate o limite de trechos
-  }
-
-  return itens.slice(0, maxItens); // Retorna no maximo 3 trechos { titulo, trecho, link }
+    return [];
+  };
+  const [tavily, ddg, wiki] = await Promise.all([
+    comTeto(buscarTavilyComRotacao()),
+    comTeto(buscarNoDuckDuckGo(q, { maxResultados: maxItens, timeoutMs })),
+    pareceConsultaEnciclopedica(q)
+      ? comTeto(buscarNaWikipedia(q, { maxResultados: maxItens, timeoutMs }))
+      : Promise.resolve([])
+  ]);
+  let itens = [];
+  itens = consolidarItens(itens, tavily || [], maxItens);
+  itens = consolidarItens(itens, ddg || [], maxItens);
+  itens = consolidarItens(itens, wiki || [], maxItens);
+  return itens.slice(0, maxItens);
 }
 
 // Interpreta escolha numerada/ordinal (1, 2, 3) ou pedido de nova busca quando a mensagem cita a pergunta do bot

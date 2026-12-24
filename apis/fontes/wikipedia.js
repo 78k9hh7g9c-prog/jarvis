@@ -42,9 +42,9 @@ function getJsonWikipedia(url, timeoutMs = 8000) {
 }
 
 // Busca ate 2 verbetes relacionados em um idioma especifico da Wikipedia
-async function buscarEmIdioma(consulta, lang = 'pt', limite = 2) {
+async function buscarEmIdioma(consulta, lang = 'pt', limite = 2, timeoutMs = 8000) {
   const buscaUrl = 'https://' + lang + '.wikipedia.org/w/api.php?action=opensearch&search=' + encodeURIComponent(consulta) + '&limit=' + limite + '&namespace=0&format=json'; // Consulta titulos relevantes
-  const dadosBusca = await getJsonWikipedia(buscaUrl); // Executa busca de titulos
+  const dadosBusca = await getJsonWikipedia(buscaUrl, timeoutMs); // Executa busca de titulos
   const titulos = Array.isArray(dadosBusca && dadosBusca[1]) ? dadosBusca[1] : []; // Lista de titulos encontrados
   const itens = []; // Resultados normalizados
 
@@ -52,7 +52,7 @@ async function buscarEmIdioma(consulta, lang = 'pt', limite = 2) {
     if (itens.length >= limite) break; // Respeita o limite solicitado
     const resumoUrl = 'https://' + lang + '.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(titulo); // Endpoint de resumo da pagina
     try {
-      const resumo = await getJsonWikipedia(resumoUrl); // Busca resumo do verbete
+      const resumo = await getJsonWikipedia(resumoUrl, timeoutMs); // Busca resumo do verbete
       const textoBase = resumo && resumo.extract ? resumo.extract : ''; // Extrai texto do resumo
       const urlPagina = resumo && resumo.content_urls && resumo.content_urls.desktop && resumo.content_urls.desktop.page
         ? resumo.content_urls.desktop.page
@@ -83,11 +83,11 @@ async function buscarNaWikipedia(consulta, opcoes = {}) {
   }
 
   try {
-    const ptItens = await buscarEmIdioma(q, 'pt', maxResultados); // Busca primeiro na Wikipedia em portugues
+    const ptItens = await buscarEmIdioma(q, 'pt', maxResultados, opcoes.timeoutMs || 8000); // Busca primeiro na Wikipedia em portugues
     if (ptItens.length >= maxResultados) {
       return ptItens.slice(0, maxResultados); // Ja tem resultados suficientes em pt
     }
-    const enItens = await buscarEmIdioma(q, 'en', maxResultados - ptItens.length); // Complementa em ingles quando faltar
+    const enItens = await buscarEmIdioma(q, 'en', maxResultados - ptItens.length, opcoes.timeoutMs || 8000); // Complementa em ingles quando faltar
     return ptItens.concat(enItens).slice(0, maxResultados); // Devolve ate 3 itens sem duplicar
   } catch {
     return []; // Em erro devolve vazio

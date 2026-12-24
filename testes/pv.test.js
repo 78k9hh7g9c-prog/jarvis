@@ -59,7 +59,7 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
   });
   stub('../apis/busca', {
     extrairLink: () => '',
-    buscarFatos: async () => ({ trechos: [] })
+    buscarFatos: async () => ({ trechos: [{ titulo: 'Assunto', trecho: 'Comeco da explicacao. detalhe RESTO-DO-ASSUNTO aqui no final.', link: 'https://exemplo.test/a' }] })
   });
   stub('../ferramentas/memoria/curta', {
     buscarJanela: () => [],
