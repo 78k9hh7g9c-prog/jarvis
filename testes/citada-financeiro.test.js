@@ -105,3 +105,51 @@ test('real/dolar roteia pro financeiro; datas/fontes saem da citada', async () =
   assert.ok(texto.endsWith(' 📈'), texto);
   assert.match(texto, /AwesomeAPI|fonte/i);
 });
+
+test('trava encaminhada/chamado nao barra citada dele com pergunta', () => {
+  // Mensagem atual com etiqueta de encaminhada, citando fala dele e
+  // perguntando as datas: excecao chama, citada volta integral.
+  const m = msgCitada('grupo@g.us', PESSOA);
+  m.message.extendedTextMessage.contextInfo.isForwarded = true;
+  m.message.extendedTextMessage.contextInfo.forwardingScore = 1;
+  const dados = lerMensagem(sock, m, { paraJanela: true });
+  assert.strictEqual(dados.encaminhada, true);
+  assert.strictEqual(dados.foiChamado, true);
+  assert.strictEqual(dados.textoCitado, CITADA);
+  assert.strictEqual(orq.ehPerguntaDatasFontes(dados), true);
+});
+
+test('citada de terceiro e foto citada voltam ao contexto quando chama ele', () => {
+  const terceiro = '5511999990003@s.whatsapp.net';
+  const m = {
+    key: { remoteJid: 'grupo@g.us', id: 'c2', participant: PESSOA, participantAlt: PESSOA },
+    pushName: 'Pessoa', messageTimestamp: Math.floor(Date.now() / 1000),
+    message: { extendedTextMessage: {
+      text: 'Jarves, quais são as datas dessas pesquisas?',
+      contextInfo: {
+        mentionedJid: [], participant: terceiro, stanzaId: 't1',
+        quotedMessage: { conversation: CITADA }
+      }
+    } }
+  };
+  const dados = lerMensagem(sock, m, { paraJanela: true });
+  assert.strictEqual(dados.foiChamado, true);
+  assert.strictEqual(dados.textoCitado, CITADA);
+  assert.ok(orq.montarContextoMemoria(dados).contexto.includes(CITADA));
+
+  const foto = {
+    key: { remoteJid: 'grupo@g.us', id: 'c3', participant: PESSOA, participantAlt: PESSOA },
+    pushName: 'Pessoa', messageTimestamp: Math.floor(Date.now() / 1000),
+    message: { extendedTextMessage: {
+      text: 'Jarves, sinopse dessa serie',
+      contextInfo: {
+        mentionedJid: [], participant: terceiro, stanzaId: 'f1',
+        quotedMessage: { imageMessage: { caption: 'Poster HAPPY! da serie', mimetype: 'image/jpeg' } }
+      }
+    } }
+  };
+  const dadosFoto = lerMensagem(sock, foto, { paraJanela: true });
+  assert.strictEqual(dadosFoto.foiChamado, true);
+  assert.strictEqual(dadosFoto.temFotoCitada, true);
+  assert.strictEqual(dadosFoto.textoCitado, 'Poster HAPPY! da serie');
+});
