@@ -197,21 +197,64 @@ function pontuarResultados(termo, resultados) {
   return pontuados.sort((a, b) => b.pontos - a.pontos);
 }
 
+const PALAVRAS_VAZIAS = new Set(['de', 'do', 'da', 'dos', 'das', 'e', 'o', 'a', 'os', 'as', 'um', 'uma', 'the', 'of', 'and']);
+
+// Tokens que identificam a musica/artista no pedido (sem palavra vazia).
+function tokensSignificativos(texto) {
+  return normalizarTexto(texto).split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 2 && !PALAVRAS_VAZIAS.has(t));
+}
+
+// Duplicata da MESMA musica/artista pedido: os dois batem com o pedido,
+// sem versao penalizada (cover/live/remix...), duracao de musica e
+// titulos parecidos. Competicao entre duplicatas nao derruba a certeza
+// (caso Evidencias: tres uploads da mesma musica). Titulo generico sem
+// artista (1 token so) nunca e duplicata: artistas diferentes disputando
+// o mesmo nome continua virando opcoes.
+function ehDuplicataDaMesmaMusica(primeiro, outro, tokensPedido) {
+  if (tokensPedido.length < 2) return false;
+  if (primeiro.penalidadeForte || outro.penalidadeForte) return false;
+  if (primeiro.fracao < 0.8 || outro.fracao < 0.8) return false;
+  const durOk = (r) => Number(r.duracaoSeg) >= 60 && Number(r.duracaoSeg) <= 600;
+  if (!durOk(primeiro) || !durOk(outro)) return false;
+  const titA = new Set(tokensSignificativos(primeiro.titulo));
+  const titB = new Set(tokensSignificativos(outro.titulo));
+  if (!titA.size || !titB.size) return false;
+  const comuns = [...titA].filter((t) => titB.has(t)).length;
+  const uniao = new Set([...titA, ...titB]).size;
+  return comuns / uniao >= 0.5;
+}
+
 // Decide: certeza (baixa direto) ou opcoes (pergunta). Margem clara
-// sobre o segundo + titulo/artista batendo ou canal oficial.
+// sobre o primeiro CONCORRENTE de verdade (duplicata da mesma musica
+// nao conta) + titulo/artista batendo ou canal oficial.
 function decidirMusica(termo, resultados) {
   const pontuados = pontuarResultados(termo, resultados);
   const validos = pontuados.filter((r) => !r.excluido);
   const opcoes = validos.slice(0, 3);
   const primeiro = validos[0] || null;
-  const segundo = validos[1] || null;
-  const margem = primeiro ? primeiro.pontos - (segundo ? segundo.pontos : 0) : 0;
+  const tokensPedido = tokensSignificativos(termo);
+  const duplicatas = primeiro
+    ? validos.slice(1).filter((r) => ehDuplicataDaMesmaMusica(primeiro, r, tokensPedido))
+    : [];
+  const concorrente = primeiro
+    ? validos.slice(1).find((r) => !duplicatas.includes(r)) || null
+    : null;
+  const margem = primeiro ? primeiro.pontos - (concorrente ? concorrente.pontos : 0) : 0;
   const certeza = Boolean(primeiro &&
     !primeiro.penalidadeForte &&
     primeiro.fracao >= 0.8 &&
     (primeiro.canalOficial || primeiro.fracao >= 1) &&
-    (!segundo || margem >= 12));
-  return { certeza, escolhida: certeza ? primeiro : null, opcoes, pontuados };
+    (!concorrente || margem >= 12));
+  // Entre duplicatas, a melhor: canal oficial, depois pontuacao (que ja
+  // pesa titulo/artista, duracao e views), titulo mais completo desempata.
+  const escolhida = certeza
+    ? [primeiro, ...duplicatas].sort((a, b) =>
+        (Number(b.canalOficial) - Number(a.canalOficial)) ||
+        (b.pontos - a.pontos) ||
+        (tokensSignificativos(b.titulo).length - tokensSignificativos(a.titulo).length))[0]
+    : null;
+  return { certeza, escolhida, opcoes, pontuados };
 }
 
 // Busca musica por nome: descobre o videoId; quem gera o MP3 e a API
