@@ -134,5 +134,6 @@ module.exports = {
   nome: 'latex',
   INSTRUCAO_LATEX,
   detectarLatex,
+  converterLatexParaWhatsapp,
   posAjuste: converterLatexParaWhatsapp
 };
