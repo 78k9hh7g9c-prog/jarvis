@@ -333,6 +333,37 @@ function montarUrlGetSocial(urlBase, urlLimpa, videoIdYt = '') {
   return urlPreparada + separador + params.toString(); // Retorna URL completa pronta para GET
 }
 
+// Memoria em RAM do formato que funcionou por host+caminho: a proxima
+// chamada comeca por ele e so cai nos outros formatos se ele falhar.
+// Evita repetir os 404 conhecidos (ex.: POST num endpoint que so aceita GET).
+const formatoQueFuncionou = new Map();
+
+// Chave da memoria: host + caminho do endpoint (sem query, sem chave)
+function chaveMemoriaFormato(destino) {
+  let caminho = '';
+  try {
+    caminho = new URL(destino.url).pathname;
+  } catch {
+    caminho = String(destino.url || '');
+  }
+  return String(destino.host || '').toLowerCase() + caminho;
+}
+
+// Limpa a memoria de formatos (testes e eventual troca de API no .env)
+function limparMemoriaFormatos() {
+  formatoQueFuncionou.clear();
+}
+
+// Reordena tentativas colocando primeiro o formato lembrado, se houver,
+// mantendo os demais na ordem original como fallback completo
+function aplicarFormatoLembrado(destino, tentativas) {
+  const lembrado = formatoQueFuncionou.get(chaveMemoriaFormato(destino));
+  if (!lembrado) return tentativas;
+  const indice = tentativas.findIndex((t) => t.formato === lembrado);
+  if (indice <= 0) return tentativas; // Ja e o primeiro ou nao existe mais
+  return [tentativas[indice], ...tentativas.filter((_, i) => i !== indice)];
+}
+
 // Monta tentativas de requisicao mantendo TikTok em GET e aplicando POST com url + format apenas no YouTube video
 function montarTentativasRequisicao(destino, urlLimpa, videoIdYt) {
   const hostLower = String(destino.host || '').toLowerCase(); // Host em minusculo
@@ -341,7 +372,7 @@ function montarTentativasRequisicao(destino, urlLimpa, videoIdYt) {
   const ehTikTokApi = hostLower.includes('tiktok-video-audio-downloader-api'); // Host do TikTok exige GET com ?url=
   if (ehTikTokApi) {
     const urlGetSomenteUrl = destino.url + (destino.url.includes('?') ? '&' : '?') + 'url=' + encodeURIComponent(urlLimpa); // Monta GET simples com parametro url
-    return [{ metodo: 'GET', urlComQuery: urlGetSomenteUrl }];
+    return [{ metodo: 'GET', formato: 'get-url', urlComQuery: urlGetSomenteUrl }];
   }
 
   const ehYoutubeDownloadTudoEmUm = Boolean(videoIdYt) && (
@@ -352,18 +383,30 @@ function montarTentativasRequisicao(destino, urlLimpa, videoIdYt) {
     const formatoPrincipal = destino.formatoYouTube || '1080p'; // Formato principal configurado
     const formatosFallback = ['1080p', '720p', 'mp3']; // Fallbacks caso a qualidade escolhida nao exista
     const formatosUnicos = [formatoPrincipal, ...formatosFallback.filter((f) => f !== formatoPrincipal)]; // Evita duplicar formato
-    return formatosUnicos.map((fmt) => ({
+    return aplicarFormatoLembrado(destino, formatosUnicos.map((fmt) => ({
       metodo: 'POST',
+      formato: 'post-format-' + fmt,
       corpo: { url: urlLimpa, format: fmt }
-    }));
+    })));
   }
 
   const urlGetPadrao = montarUrlGetSocial(destino.url, urlLimpa, videoIdYt); // Monta URL de consulta GET
-  return [
-    { metodo: 'POST', corpo: { url: urlLimpa } },
-    { metodo: 'POST', corpo: { link: urlLimpa } },
-    { metodo: 'GET', urlComQuery: urlGetPadrao }
-  ]; // Mantem fluxo padrao para Instagram e demais rotas
+  const postUrl = { metodo: 'POST', formato: 'post-url', corpo: { url: urlLimpa } };
+  const postLink = { metodo: 'POST', formato: 'post-link', corpo: { link: urlLimpa } };
+  const getUrl = { metodo: 'GET', formato: 'get-url', urlComQuery: urlGetPadrao };
+  // Instagram (/get-post) so aceita GET ?url=: POST devolve 404
+  // "Endpoint '/get-post' does not exist". GET primeiro, POSTs de reserva.
+  let caminhoDestino = '';
+  try {
+    caminhoDestino = new URL(destino.url).pathname.toLowerCase();
+  } catch {
+    caminhoDestino = '';
+  }
+  const ehInstagram = String(urlLimpa || '').toLowerCase().includes('instagram.com')
+    || caminhoDestino === '/get-post'
+    || caminhoDestino.endsWith('/get-post');
+  const ordem = ehInstagram ? [getUrl, postUrl, postLink] : [postUrl, postLink, getUrl];
+  return aplicarFormatoLembrado(destino, ordem);
 }
 
 // Consulta endpoint social ou de video tentando formatos adequados ao host e registrando respostas no console
@@ -402,7 +445,7 @@ async function consultarMidiaSocial(link, preferenciaTipo = '') {
       const resp = await fetch(t.urlComQuery || destino.url, opcoesFetch); // Envia requisicao com timeout
 
       const textoResp = await resp.text(); // Le corpo textual da resposta
-      console.log('[MIDIA] social tentativa ' + (i + 1) + ' ' + descreverDestinoLog(destino.host, t.urlComQuery || destino.url) + ' HTTP ' + resp.status + ' resposta=' + textoResp.slice(0, 300)); // Loga destino, status e trecho inicial
+      console.log('[MIDIA] social tentativa ' + (i + 1) + ' metodo=' + t.metodo + ' ' + descreverDestinoLog(destino.host, t.urlComQuery || destino.url) + ' HTTP ' + resp.status + ' resposta=' + textoResp.slice(0, 300)); // Loga metodo, destino, status e trecho inicial
 
       if (!resp.ok) {
         ultimoErro = new Error('API social retornou HTTP ' + resp.status); // Registra falha HTTP
@@ -423,10 +466,11 @@ async function consultarMidiaSocial(link, preferenciaTipo = '') {
         continue; // Tenta proximo formato
       }
 
+      formatoQueFuncionou.set(chaveMemoriaFormato(destino), t.formato); // Lembra o formato pra proxima chamada comecar por ele
       const tipoGeral = itens.length > 1 ? 'album' : itens[0].tipo; // Define album quando houver multiplos itens
       return { tipo: tipoGeral, titulo, itens }; // Retorna resultado consolidado
     } catch (e) {
-      console.log('[MIDIA] social tentativa ' + (i + 1) + ' erro=' + String((e && e.message) || e)); // Loga erro da tentativa
+      console.log('[MIDIA] social tentativa ' + (i + 1) + ' metodo=' + tentativas[i].metodo + ' erro=' + String((e && e.message) || e)); // Loga erro da tentativa
       ultimoErro = e; // Atualiza ultimo erro
       continue; // Segue para proxima tentativa
     }
@@ -461,6 +505,7 @@ module.exports = {
   normalizarHostRapidApi,
   normalizarUrlRapidApi,
   resolverDestinoSocial,
+  limparMemoriaFormatos,
   consultarMp3YouTube,
   consultarMidiaSocial,
   buscarMidia

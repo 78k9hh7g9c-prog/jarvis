@@ -118,12 +118,15 @@ test('TikTok e Instagram: normaliza env e mantem padrao sem env', async () => {
   assert.ok(chamadas[0].url.startsWith('https://tiktok.exemplo.com/json?url='));
 
   limparEnv();
+  midia.limparMemoriaFormatos();
   chamadas = mockFetch(RESP_SOCIAL);
   await midia.consultarMidiaSocial('https://www.instagram.com/reel/ABC123/', 'video');
-  assert.strictEqual(
-    chamadas[0].url,
-    'https://instagram-downloader-v2-scraper-reels-igtv-posts-stories.p.rapidapi.com/get-post'
-  );
+  // /get-post so aceita GET ?url=: primeira chamada ja e GET, sem os 404 de POST
+  assert.strictEqual(chamadas.length, 1);
+  assert.strictEqual(chamadas[0].opcoes.method, 'GET');
+  assert.ok(chamadas[0].url.startsWith(
+    'https://instagram-downloader-v2-scraper-reels-igtv-posts-stories.p.rapidapi.com/get-post?url='
+  ));
 });
 
 test('generico SOCIAL invalido nao derruba o padrao da plataforma', () => {
