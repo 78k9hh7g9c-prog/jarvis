@@ -266,7 +266,7 @@ async function buscarMusica(nome) {
   try {
     ({ resultados } = await midia.buscarYoutubePorNome(limpo));
   } catch (e) {
-    return { erroBusca: true, erro: 'A busca de musica falhou agora. Tenta de novo daqui a pouco. 🙄', opcoes: [] };
+    return { erroBusca: true, erro: 'A busca de musica falhou agora. Tenta de novo daqui a pouco. 🤨', opcoes: [] };
   }
   const decisao = decidirMusica(limpo, resultados);
   return { ...decisao, termo: limpo };
@@ -301,7 +301,7 @@ async function buscarLinkParaDownload(texto) {
     if (res.certeza && res.escolhida) {
       return { link: res.escolhida.link, tipo, verificado: true, titulo: res.escolhida.titulo };
     }
-    if (!res.opcoes.length) return { erro: 'Não achei por esse nome. Manda o nome certinho, com o artista se souber. 🙄' };
+    if (!res.opcoes.length) return { erro: 'Não achei por esse nome. Manda o nome certinho, com o artista se souber. 🤨' };
     return { precisaEscolha: true, opcoes: res.opcoes, tipo };
   }
   const res = await buscarVideo(nome);

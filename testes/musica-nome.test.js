@@ -177,7 +177,7 @@ test('ponta a ponta: certeza baixa via API MP3, ambíguo pergunta, terceiro não
 
     // Ambíguo: mostra 3 opções, não baixa ainda.
     const e2 = await enviar('Jarves, baixa a música Amor', 'm2');
-    assert.ok(textos(e2).some((t) => t.startsWith('Achei essas. Qual tu quer? 🙄') && t.includes('1. Amor') && t.includes('3. Amor')), textos(e2).join('|'));
+    assert.ok(textos(e2).some((t) => t.startsWith('Achei essas. Qual tu quer? 🤨') && t.includes('1. Amor') && t.includes('3. Amor')), textos(e2).join('|'));
     assert.strictEqual(audios(e2).length, 0);
     assert.strictEqual(chamadasMp3().length, 1);
 
@@ -194,9 +194,9 @@ test('ponta a ponta: certeza baixa via API MP3, ambíguo pergunta, terceiro não
 
     // Sem nome, não achou, busca fora e conversa comum.
     const e5 = await enviar('Jarves, baixa a música', 'm5');
-    assert.ok(textos(e5).includes('Manda o nome da música que eu busco. 🙄'), textos(e5).join('|'));
+    assert.ok(textos(e5).includes('Manda o nome da música que eu busco. 🤨'), textos(e5).join('|'));
     const e6 = await enviar('Jarves, baixa a música Xyzabc Inexistente', 'm6');
-    assert.ok(textos(e6).includes('Não achei por esse nome. Manda o nome certinho, com o artista se souber. 🙄'), textos(e6).join('|'));
+    assert.ok(textos(e6).includes('Não achei por esse nome. Manda o nome certinho, com o artista se souber. 🤨'), textos(e6).join('|'));
     buscaFalha = true;
     const e7 = await enviar('Jarves, baixa a música Evidências', 'm7');
     assert.ok(textos(e7).some((t) => t.includes('busca de musica falhou')), textos(e7).join('|'));

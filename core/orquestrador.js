@@ -1094,7 +1094,7 @@ async function orquestrar(sock, dados, msgOriginal) {
         : null;
       if (interpretada && interpretada.precisaNovaBusca) {
         apagarPendente(pendentesDownload, chave);
-        await responder(sock, dados, 'Beleza. Manda o nome certinho, com o artista se souber. 🙄', msgOriginal);
+        await responder(sock, dados, 'Beleza. Manda o nome certinho, com o artista se souber. ' + ((pendDl.tipo || 'musica') === 'musica' ? '🤨' : '🙄'), msgOriginal);
         await concluirAmpulheta();
         return;
       }
@@ -1102,7 +1102,7 @@ async function orquestrar(sock, dados, msgOriginal) {
       if (escolhida || eSoNumero(dados.texto)) {
         apagarPendente(pendentesDownload, chave);
         if (!escolhida) {
-          await responder(sock, dados, 'Nao achei essa opcao. Manda de novo o nome que eu busco. 🙄', msgOriginal);
+          await responder(sock, dados, 'Nao achei essa opcao. Manda de novo o nome que eu busco. ' + ((pendDl.tipo || 'musica') === 'musica' ? '🤨' : '🙄'), msgOriginal);
           await concluirAmpulheta();
           return;
         }
@@ -1360,7 +1360,7 @@ async function orquestrar(sock, dados, msgOriginal) {
           }
           if (!nome) {
             await responder(sock, dados, tipo === 'musica'
-              ? 'Manda o nome da música que eu busco. 🙄'
+              ? 'Manda o nome da música que eu busco. 🤨'
               : 'Manda o nome da musica ou do video que eu busco.', msgOriginal);
             await concluirAmpulheta();
             return;
@@ -1368,7 +1368,7 @@ async function orquestrar(sock, dados, msgOriginal) {
 
           const resultadoBusca = await buscarOpcoesMidiaPorNome(nome, tipo);
           if (resultadoBusca.erroBusca) {
-            await responder(sock, dados, resultadoBusca.erro || 'A busca de musica falhou agora. Tenta de novo daqui a pouco. 🙄', msgOriginal);
+            await responder(sock, dados, resultadoBusca.erro || 'A busca de musica falhou agora. Tenta de novo daqui a pouco. 🤨', msgOriginal);
             await concluirAmpulheta();
             return;
           }
@@ -1376,7 +1376,7 @@ async function orquestrar(sock, dados, msgOriginal) {
           // Certeza: baixa direto pelo mesmo canal MP3 de sempre.
           if (resultadoBusca.certeza && resultadoBusca.escolhida) {
             const escolhida = resultadoBusca.escolhida;
-            await responder(sock, dados, 'Achei: ' + escolhida.titulo + ' 🙄', msgOriginal);
+            await responder(sock, dados, 'Achei: ' + escolhida.titulo + ' 🤨', msgOriginal);
             const resDl = await downloads.processarDownload('baixa ' + tipo + ' ' + escolhida.link, '');
             if (resDl && resDl.caminho) {
               await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal);
@@ -1390,7 +1390,7 @@ async function orquestrar(sock, dados, msgOriginal) {
           const opcoesEncontradas = Array.isArray(resultadoBusca.opcoes) ? resultadoBusca.opcoes : [];
           if (!opcoesEncontradas.length) {
             await responder(sock, dados, tipo === 'musica'
-              ? 'Não achei por esse nome. Manda o nome certinho, com o artista se souber. 🙄'
+              ? 'Não achei por esse nome. Manda o nome certinho, com o artista se souber. 🤨'
               : 'Nao achei por esse nome. Manda o nome certinho ou manda o link.', msgOriginal);
             await concluirAmpulheta();
             return;
@@ -1403,7 +1403,7 @@ async function orquestrar(sock, dados, msgOriginal) {
             const extras = [o.canal, o.duracaoTexto].filter(Boolean).join(' · ');
             return (i + 1) + '. ' + o.titulo + (extras ? ' — ' + extras : '');
           }).join('\n');
-          await responder(sock, dados, 'Achei essas. Qual tu quer? 🙄\n' + lista + '\nResponde só o número.', msgOriginal);
+          await responder(sock, dados, 'Achei essas. Qual tu quer? ' + (tipo === 'musica' ? '🤨' : '🙄') + '\n' + lista + '\nResponde só o número.', msgOriginal);
           await concluirAmpulheta();
           return;
         }
