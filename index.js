@@ -7,7 +7,7 @@
 
 const { conectar } = require('./whatsapp/conexao');
 const { lerMensagem } = require('./whatsapp/leitor');
-const { orquestrar, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara } = require('./core/orquestrador');
+const { orquestrar, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara } = require('./core/orquestrador');
 const { registrarErro } = require('./servicos/erros');
 const logChamada = require('./core/logChamada'); // Log console: numero + tipo + fim/erro
 const { enfileirar, jaProcessou } = require('./servicos/fila');
@@ -41,7 +41,8 @@ async function onMensagem(sock, msg) {
     }
     // Aceite/recusa de oferta de PV entra mesmo sem chamar o bot ("sim").
     const respostaOfertaPV = temOfertaPVPara(dados) || temEsclarecimentoFinanceiroPara(dados) ||
-      (typeof temPendenteDownloadPara === 'function' && temPendenteDownloadPara(dados));
+      (typeof temPendenteDownloadPara === 'function' && temPendenteDownloadPara(dados)) ||
+      (typeof temPossivelComandoVozPara === 'function' && temPossivelComandoVozPara(dados));
     if (dados.ehGrupo && !dados.foiChamado && !dados.soReagir && !respostaOfertaPV) return;
 
     // Não responde a mesma mensagem duas vezes, mesmo que o Baileys entregue duplicado.

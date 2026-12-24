@@ -40,6 +40,7 @@ const temas = tentarCarregar('../ferramentas/memoria/temas'); // Apresentacao po
 const downloads = tentarCarregar('../servicos/downloads'); // Execucao e limpeza de downloads
 const letraMod = tentarCarregar('../servicos/letra'); // Letra por nome: transcreve internamente, manda so texto
 const identificarMod = tentarCarregar('../servicos/identificarMusica'); // "Que musica e essa?" no audio: Shazam + fallback pela letra
+const audioMod = tentarCarregar('../servicos/audio'); // Transcrever/resumir/traduzir audio, continuacao e comando de voz
 const busca = tentarCarregar('../apis/busca'); // Busca de midia e busca factual em cadeia
 const financeiro = tentarCarregar('../apis/financeiro'); // Cotacao/economia estruturada (brapi, Twelve, CoinGecko, BCB)
 const linguagensMod = tentarCarregar('../linguagens'); // Resolucao e pos-ajuste de linguagem
@@ -340,7 +341,7 @@ function pegarMsgAudioAlvo(msgOriginal) {
   try {
     const m = (msgOriginal && msgOriginal.message) || {};
     if (m.audioMessage) {
-      return { msg: msgOriginal, mimetype: m.audioMessage.mimetype || 'audio/ogg', nomeArquivo: 'audio.ogg' };
+      return { msg: msgOriginal, mimetype: m.audioMessage.mimetype || 'audio/ogg', nomeArquivo: 'audio.ogg', duracao: m.audioMessage.seconds || m.audioMessage.duration || 0, ptt: Boolean(m.audioMessage.ptt) };
     }
     const docProprio = desembrulharDocumento(m);
     if (docProprio && ehDocumentoAudio(docProprio)) {
@@ -356,7 +357,7 @@ function pegarMsgAudioAlvo(msgOriginal) {
       (m.audioMessage && m.audioMessage.contextInfo) || null;
     const q = ctx && ctx.quotedMessage ? ctx.quotedMessage : null;
     if (q && q.audioMessage) {
-      return { msg: { key: msgOriginal.key, message: q }, mimetype: q.audioMessage.mimetype || 'audio/ogg', nomeArquivo: 'audio.ogg' };
+      return { msg: { key: msgOriginal.key, message: q }, mimetype: q.audioMessage.mimetype || 'audio/ogg', nomeArquivo: 'audio.ogg', duracao: q.audioMessage.seconds || q.audioMessage.duration || 0, ptt: Boolean(q.audioMessage.ptt) };
     }
     const docCitado = desembrulharDocumento(q);
     if (docCitado && ehDocumentoAudio(docCitado)) {
@@ -641,6 +642,251 @@ async function enviarLetra(sock, dados, msgOriginal, escolhida, querTraducao, ch
     });
     await responder(sock, dados, 'Quer traduzida pra português? ☺️🎶', msgOriginal);
   }
+}
+
+// --- Pacote de audio: transcrever/resumir/traduzir o audio citado,
+// continuar a musica identificada e comando/pergunta por voz ---
+
+// Ultima musica identificada por chat+remetente (so RAM, 5h): depois do
+// "e Amor Traumatizado", "manda a letra/baixa ela/transcreve essa"
+// citando a resposta dele sabe de qual musica se trata.
+const musicasIdentificadas = new Map();
+const EXPIRACAO_MUSICA_IDENTIFICADA_MS = 5 * 60 * 60 * 1000;
+
+function registrarMusicaIdentificada(dados, info) {
+  if (!dados || !info || !info.titulo) return;
+  musicasIdentificadas.set(chavePendente(dados), { ...info, criadoEm: Date.now() });
+}
+
+function pegarMusicaIdentificada(dados) {
+  if (!dados) return null;
+  const chave = chavePendente(dados);
+  const info = musicasIdentificadas.get(chave);
+  if (!info) return null;
+  if (Date.now() - info.criadoEm > EXPIRACAO_MUSICA_IDENTIFICADA_MS) {
+    musicasIdentificadas.delete(chave);
+    return null;
+  }
+  return info;
+}
+
+// Audio de voz curto sem texto: candidato a comando/pergunta por voz.
+// Em grupo ele entra mesmo sem chamada escrita; quem decide e a
+// transcricao (so age se comecar chamando ele).
+function temPossivelComandoVozPara(dados) {
+  if (!dados || !dados.temAudio || String(dados.texto || '').trim()) return false;
+  if (dados.audioPtt === false) return false; // Musica/arquivo nao e voz
+  const segundos = Number(dados.duracaoAudio) || 0;
+  if (dados.ehGrupo && !(segundos > 0 && segundos <= (audioMod ? audioMod.LIMITE_SEGUNDOS_VOZ : 60))) return false;
+  return true;
+}
+
+// Baixa o audio alvo, confere limites honestos e transcreve (Whisper).
+// Buffer bruto morre aqui: so o texto volta.
+async function baixarETranscreverAudio(sock, alvoAudio, limiteSegundos) {
+  if (!alvoAudio) return { erro: 'Manda o áudio ou responde marcando ele que eu ouço. 🙄' };
+  if (audioMod) {
+    const limite = audioMod.conferirLimitesAudio({
+      segundos: alvoAudio.duracao || 0,
+      limiteSegundos: limiteSegundos || audioMod.LIMITE_SEGUNDOS_AUDIO
+    });
+    if (!limite.ok) return { erro: limite.aviso, motivo: limite.motivo };
+  }
+  let buffer = null;
+  try { buffer = await baixarBufferDocumento(sock, alvoAudio.msg); } catch (e) {
+    if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-audio-download', e, { fatal: true });
+  }
+  if (!buffer || !buffer.length) {
+    return { erro: 'Não consegui baixar esse áudio. Manda de novo. 🙄', motivo: 'download' };
+  }
+  if (audioMod) {
+    const limite = audioMod.conferirLimitesAudio({ bytes: buffer.length });
+    if (!limite.ok) { buffer = null; return { erro: limite.aviso, motivo: limite.motivo }; }
+  }
+  try {
+    const transcricao = await letraMod.transcreverAudio(buffer, alvoAudio.nomeArquivo);
+    return { texto: transcricao.texto, idioma: transcricao.idioma };
+  } catch (e) {
+    if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-audio-transcrever', e, { fatal: true });
+    return { erro: 'Não consegui ouvir esse áudio agora. Tenta de novo daqui a pouco. 🙄', motivo: 'transcricao' };
+  } finally {
+    buffer = null; // bruto nao fica guardado
+  }
+}
+
+function amostraTranscricao(texto, teto) {
+  const limpo = String(texto || '').trim();
+  if (limpo.length <= teto) return limpo;
+  const metade = Math.floor(teto / 2);
+  return limpo.slice(0, metade) + '\n[...trecho do meio omitido...]\n' + limpo.slice(-metade);
+}
+
+// Letra a partir do audio ja identificado: transcreve o proprio audio
+// guardado; se ele nao baixar mais, busca pelo nome como sempre.
+async function enviarLetraDaIdentificada(sock, dados, msgOriginal, info, querTraducao, chave) {
+  const titulo = info.titulo + (info.artista ? ' — ' + info.artista : '');
+  if (info.alvoAudio) {
+    const ouvida = await baixarETranscreverAudio(sock, info.alvoAudio);
+    if (!ouvida.erro && ouvida.texto) {
+      const cabecalho = '*' + titulo + '*\n(transcrição do áudio, pode ter erro de ouvido) ☺️🎶\n\n';
+      const ehPt = letraMod.detectarPortugues(ouvida.texto, ouvida.idioma);
+      if (querTraducao && ehPt !== true) {
+        try {
+          const traducao = await letraMod.traduzirParaPortugues(ouvida.texto, titulo);
+          const tituloTraduzido = (traducao && traducao.titulo) || titulo;
+          const textoTraduzido = typeof traducao === 'string' ? traducao : traducao.texto;
+          await enviarTextoEmPartes(sock, dados,
+            '*' + tituloTraduzido + '* (traduzida pra português)\n' +
+            '(transcrição do áudio, pode ter erro de ouvido) ☺️🎶\n\n' + textoTraduzido, msgOriginal);
+          salvarTrocaCurta(dados, 'Letra traduzida de ' + titulo);
+          return true;
+        } catch (e) {
+          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-audio-letra-traducao', e, { fatal: true });
+        }
+      }
+      await enviarTextoEmPartes(sock, dados,
+        (querTraducao && ehPt === true ? 'Essa já tá em português. ☺️🎶\n' : '') + cabecalho + ouvida.texto,
+        msgOriginal);
+      salvarTrocaCurta(dados, 'Letra de ' + titulo);
+      if (!querTraducao && ehPt === false) {
+        definirPendente(pendentesDownload, chave, {
+          aguardandoTraducaoLetra: true, titulo, texto: ouvida.texto, criadoEm: Date.now()
+        });
+        await responder(sock, dados, 'Quer traduzida pra português? ☺️🎶', msgOriginal);
+      }
+      return true;
+    }
+  }
+  // Sem o audio guardado: busca pelo nome identificado, fluxo de sempre.
+  const resultado = await buscarOpcoesMidiaPorNome(titulo, 'musica');
+  if (resultado && resultado.certeza && resultado.escolhida) {
+    await responder(sock, dados, 'Achei: ' + resultado.escolhida.titulo + ' ☺️🎶', msgOriginal);
+    await enviarLetra(sock, dados, msgOriginal, resultado.escolhida, Boolean(querTraducao), chave);
+    return true;
+  }
+  const opcoes = resultado && Array.isArray(resultado.opcoes) ? resultado.opcoes.slice(0, 3) : [];
+  if (opcoes.length) {
+    definirPendente(pendentesDownload, chave, {
+      opcoes, tipo: 'musica', intencao: 'letra',
+      querTraducao: Boolean(querTraducao), criadoEm: Date.now()
+    });
+    const lista = opcoes.map((o, i) => (i + 1) + '. ' + o.titulo +
+      ((o.canal || o.duracaoTexto) ? ' — ' + [o.canal, o.duracaoTexto].filter(Boolean).join(' · ') : '')).join('\n');
+    await responder(sock, dados, 'Achei essas. Qual tu quer? ☺️🎶\n' + lista + '\nResponde só o número.', msgOriginal);
+    return true;
+  }
+  logChamada.marcarErroFatal('letra da identificada nao achada');
+  await responder(sock, dados, 'Não consegui pegar a letra dessa agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
+  return true;
+}
+
+// "Baixa ela": mesma busca/certeza/opcoes do MP3 por nome, com o nome
+// que a identificacao ja deu. Quem gera o MP3 e a API MP3 do env.
+async function baixarIdentificada(sock, dados, msgOriginal, info, chave) {
+  const titulo = info.titulo + (info.artista ? ' — ' + info.artista : '');
+  const resultado = await buscarOpcoesMidiaPorNome(titulo, 'musica');
+  if (resultado && resultado.erroBusca) {
+    await responder(sock, dados, resultado.erro || 'A busca de musica falhou agora. Tenta de novo daqui a pouco. 🤨', msgOriginal);
+    return true;
+  }
+  if (resultado && resultado.certeza && resultado.escolhida) {
+    await responder(sock, dados, 'Achei: ' + resultado.escolhida.titulo + ' 🤨', msgOriginal);
+    const resDl = downloads ? await downloads.processarDownload('baixa musica ' + resultado.escolhida.link, '') : null;
+    if (resDl && resDl.caminho) await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal);
+    else await responder(sock, dados, (resDl && resDl.erro) || 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal);
+    return true;
+  }
+  const opcoes = resultado && Array.isArray(resultado.opcoes) ? resultado.opcoes.slice(0, 3) : [];
+  if (!opcoes.length) {
+    await responder(sock, dados, 'Não achei essa pra baixar. Manda o nome certinho, com o artista se souber. 🤨', msgOriginal);
+    return true;
+  }
+  definirPendente(pendentesDownload, chave, { opcoes, tipo: 'musica', criadoEm: Date.now() });
+  const lista = opcoes.map((o, i) => (i + 1) + '. ' + o.titulo +
+    ((o.canal || o.duracaoTexto) ? ' — ' + [o.canal, o.duracaoTexto].filter(Boolean).join(' · ') : '')).join('\n');
+  await responder(sock, dados, 'Achei essas. Qual tu quer? 🤨\n' + lista + '\nResponde só o número.', msgOriginal);
+  return true;
+}
+
+// Pedidos sobre o audio (transcrever/resumir/traduzir) e continuacao
+// da identificada. Retorna true se tratou. Nome explicito de outra
+// musica nunca e roubado pelo contexto.
+async function tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLinguagem, concluirAmpulheta) {
+  if (!audioMod || !letraMod) return false;
+  const alvoAudio = pegarMsgAudioAlvo(msgOriginal);
+  const info = pegarMusicaIdentificada(dados);
+  const nomeLimpo = busca && typeof busca.limparNome === 'function'
+    ? busca.limparNome(dados.texto) : '';
+  const semNomeExplicito = !nomeLimpo || ['letra', 'portugues', 'traduz', 'transcreve'].includes(nomeLimpo);
+
+  // Continuacao da identificada vem primeiro: "transcreve essa musica"
+  // citando a resposta dele e a letra DELA, nao pedido solto.
+  if (info && semNomeExplicito) {
+    const continuacao = audioMod.analisarContinuacaoMusica(dados.texto);
+    if (continuacao) {
+      if (continuacao.acao === 'baixar') {
+        await baixarIdentificada(sock, dados, msgOriginal, info, chave);
+      } else {
+        await enviarLetraDaIdentificada(sock, dados, msgOriginal, info, continuacao.querTraducao, chave);
+      }
+      await concluirAmpulheta();
+      return true;
+    }
+  }
+
+  const pedido = audioMod.analisarPedidoAudio(dados.texto, Boolean(alvoAudio));
+  if (!pedido) return false;
+  // Sem audio alvo e sem contexto: nao e deste fluxo (letra/resumo de
+  // estudo cuidam), a menos que aponte pro audio explicitamente.
+  if (!alvoAudio) {
+    if (/\b(audio|som|voz)\b/.test(textoUtil.normalizar(dados.texto))) {
+      await responder(sock, dados, 'Manda o áudio ou responde marcando ele que eu ouço. 🙄', msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+    return false;
+  }
+
+  const ouvida = await baixarETranscreverAudio(sock, alvoAudio);
+  if (ouvida.erro) {
+    logChamada.marcarErroFatal('pedido de audio falhou: ' + (ouvida.motivo || 'erro'));
+    await responder(sock, dados, ouvida.erro, msgOriginal);
+    await concluirAmpulheta();
+    return true;
+  }
+
+  if (pedido.acao === 'transcrever') {
+    await enviarTextoEmPartes(sock, dados,
+      '(transcrição do áudio, pode ter erro de ouvido) 🙄\n\n' + ouvida.texto, msgOriginal);
+    salvarTrocaCurta(dados, 'Transcrição de áudio pedida');
+  } else if (pedido.acao === 'resumir') {
+    const resumo = await llm.responder(
+      'Resuma SOMENTE a transcricao de audio abaixo, em portugues, direto ao ponto. ' +
+      'Nao invente nada que nao esteja nela, nao complete trecho faltando e mantenha ' +
+      'nomes e termos tecnicos exatamente como aparecem. Se a transcricao estiver ' +
+      'confusa, diga isso em vez de chutar.\n\nTRANSCRICAO:\n' +
+      amostraTranscricao(ouvida.texto, 12000) + (instrucaoLinguagem || ''),
+      '', { maxTokens: 700 });
+    await enviarTextoEmPartes(sock, dados, String(resumo || '').trim() + ' 🙄', msgOriginal);
+    salvarTrocaCurta(dados, 'Resumo de áudio pedido');
+  } else { // traduzir
+    if (letraMod.detectarPortugues(ouvida.texto, ouvida.idioma) === true) {
+      await enviarTextoEmPartes(sock, dados,
+        'Esse áudio já tá em português. 🙄\n\n' + ouvida.texto, msgOriginal);
+    } else {
+      const traducao = await llm.responder(
+        'Traduza SOMENTE a transcricao de audio abaixo para portugues brasileiro, ' +
+        'mantendo o sentido e os nomes/termos exatamente como estao. Nao invente ' +
+        'trecho faltando, nao comente, devolva so a traducao.\n\nTRANSCRICAO:\n' +
+        amostraTranscricao(ouvida.texto, 8000),
+        '', { maxTokens: 2500 });
+      await enviarTextoEmPartes(sock, dados,
+        '(tradução do áudio, pode ter erro de ouvido) 🙄\n\n' + String(traducao || '').trim(), msgOriginal);
+    }
+    salvarTrocaCurta(dados, 'Tradução de áudio pedida');
+  }
+  await concluirAmpulheta();
+  return true;
 }
 
 // Resposta curta a pendente de download/letra ("2", "sim") entra mesmo
@@ -1285,6 +1531,34 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     pendDl = null; // Limpa referencia local
   }
 
+  // Comando/pergunta por voz: audio de voz curto sem texto. Transcreve
+  // e o texto entra no MESMO fluxo de mensagem escrita (busca factual,
+  // financeiro, musica, anti-burla pela identidade de quem enviou).
+  // Em grupo so age se comecar chamando ele; conversa alheia, silencio.
+  if (!dados.comandoVoz && temPossivelComandoVozPara(dados) && audioMod && letraMod) {
+    const alvoVoz = pegarMsgAudioAlvo(msgOriginal);
+    const ouvidaVoz = alvoVoz
+      ? await baixarETranscreverAudio(sock, alvoVoz, audioMod.LIMITE_SEGUNDOS_VOZ)
+      : { erro: 'sem alvo' };
+    if (ouvidaVoz.erro || !ouvidaVoz.texto) {
+      if (!dados.ehGrupo) {
+        await responder(sock, dados, ouvidaVoz.erro || 'Não consegui ouvir esse áudio. Manda em texto que eu respondo. 🙄', msgOriginal);
+      }
+      return;
+    }
+    const comando = audioMod.extrairComandoVoz(ouvidaVoz.texto);
+    if (dados.ehGrupo && !comando) return; // Nao chamou ele: nao e pra ele
+    const textoVoz = comando || ouvidaVoz.texto;
+    return orquestrarInterno(sock, {
+      ...dados,
+      texto: textoVoz,
+      temAudio: false,
+      audioPtt: false,
+      foiChamado: true,
+      comandoVoz: true
+    }, msgOriginal);
+  }
+
   if (dados.ehGrupo && !dados.foiChamado && !pendente && !pendDl && !temOfertaPVPara(dados) && !temEsclarecimentoFinanceiroPara(dados)) return; // Em grupo, ignora fora do foco; aceite de oferta de PV entra mesmo sem chamar
 
   await enriquecerPessoas(sock, dados); // Nome de exibicao de quem foi mencionado
@@ -1636,6 +1910,17 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
 
     let textoResposta = ''; // Resposta final a ser enviada
 
+    // Audio citado/legenda: transcrever, resumir, traduzir; e
+    // continuacao da musica identificada (letra/baixar/traduzir ela).
+    try {
+      if (await tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLinguagem, concluirAmpulheta)) return;
+    } catch (e) {
+      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-audio', e, { chatId: dados.chatId, fatal: true });
+      await responder(sock, dados, 'Não consegui ouvir esse áudio agora. Tenta de novo daqui a pouco. 🙄', msgOriginal);
+      await concluirAmpulheta();
+      return;
+    }
+
     // "Que musica e essa?" citando audio/MP3 ou na legenda: Shazam
     // reconhece pela melodia; nao achou, tenta pela letra transcrita.
     try {
@@ -1663,6 +1948,9 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
           nomeArquivo: alvoAudio.nomeArquivo
         });
         if (identificado && identificado.ok) {
+          registrarMusicaIdentificada(dados, {
+            titulo: identificado.titulo, artista: identificado.artista || '', alvoAudio
+          });
           const respostaId = 'É *' + identificado.titulo + '*' +
             (identificado.artista ? ' — ' + identificado.artista : '') + ' 🤨';
           salvarTrocaCurta(dados, respostaId);
@@ -1696,6 +1984,9 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
           ((identificado && identificado.motivo) || 'sem-match'));
         let respostaFalha;
         if (provavel) {
+          registrarMusicaIdentificada(dados, {
+            titulo: provavel.titulo, artista: provavel.canal || '', alvoAudio
+          });
           respostaFalha = 'Não reconheci direto, mas pela letra que ouvi ("' + trechoOuvido +
             '") parece ser: *' + provavel.titulo + '*' +
             (provavel.canal ? ' — ' + provavel.canal : '') + ' 🤨';
@@ -2001,7 +2292,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
         }
         }
       } else if (dados.temAudio && !dados.texto) {
-        textoResposta = 'Recebi teu audio, mas ainda nao consigo transcrever audio sozinho. Manda em texto que eu respondo na hora.'; // Aviso claro para audio sem texto
+        textoResposta = 'Recebi teu áudio. Se é música, pergunta "que música é essa?" marcando ele; se quer o texto, pede "transcreve esse áudio". 🙄'; // Audio sem pedido claro
       } else {
         const memoria = montarContextoMemoria(dados); // Janela + trocas + fatos + temas, legivel
         let contextoExtra = memoria.contexto;
@@ -2113,10 +2404,10 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
 function classificarTipoChamada(dados) {
   const texto = String((dados && dados.texto) || '');
   try {
-    if (dados.soReagir || dados.nivelChamada === 'terceira-pessoa' ||
+    if (!temPossivelComandoVozPara(dados) && (dados.soReagir || dados.nivelChamada === 'terceira-pessoa' ||
         dados.nivelChamada === 'nao-e-pra-ele' ||
         (dados.ehGrupo && !dados.foiChamado && !temOfertaPVPara(dados) &&
-         !temEsclarecimentoFinanceiroPara(dados) && !temPendenteDownloadPara(dados))) {
+         !temEsclarecimentoFinanceiroPara(dados) && !temPendenteDownloadPara(dados)))) {
       return { tipo: 'citado sem chamar', recusado: false };
     }
     const avaliacao = autoridade.avaliarPedido({
@@ -2128,6 +2419,19 @@ function classificarTipoChamada(dados) {
     });
     if (avaliacao.barrar) return { tipo: 'burla barrada', recusado: true };
 
+    if (temPossivelComandoVozPara(dados)) return { tipo: 'comando voz', recusado: false };
+    if (audioMod && letraMod) {
+      const infoLog = pegarMusicaIdentificada(dados);
+      if (infoLog && audioMod.analisarContinuacaoMusica(texto)) {
+        const cont = audioMod.analisarContinuacaoMusica(texto);
+        return { tipo: cont.acao === 'baixar' ? 'musica' : 'letra', recusado: false };
+      }
+      const pedidoAudioLog = audioMod.analisarPedidoAudio(texto, Boolean(dados.temAudio || dados.temAudioCitado));
+      if (pedidoAudioLog) {
+        return { tipo: pedidoAudioLog.acao === 'resumir' ? 'resumo de audio'
+          : pedidoAudioLog.acao === 'traduzir' ? 'traduzir audio' : 'transcrever audio', recusado: false };
+      }
+    }
     // "Resume" nunca e letra, mesmo com pendente de letra aberto.
     if (ehPedidoResumoEstudo(dados)) {
       if (dados.temDocumento || dados.temDocumentoCitado || pegarDocumentoRecente(dados)) {
@@ -2220,4 +2524,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, classificarTipoChamada, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS };
+module.exports = { orquestrar, classificarTipoChamada, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS };

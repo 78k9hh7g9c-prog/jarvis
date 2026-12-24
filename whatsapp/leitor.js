@@ -311,8 +311,15 @@ function lerMensagem(sock, msg, opcoes = {}) {
   const temFotoCitada = !!(msgCitada && msgCitada.imageMessage); // Indica foto na mensagem citada
   const temVideoCitada = !!(msgCitada && msgCitada.videoMessage); // Indica video na mensagem citada
   const temDocumentoCitado = !!(msgCitada && msgCitada.documentMessage); // Documento na citada (PDF pra resumir)
+  const temAudioCitado = !!(msgCitada && msgCitada.audioMessage); // Audio citado (transcrever/resumir/identificar)
 
-  if (temAudio && ehGrupo && !foiMarcado && !respondeuBot) {
+  // Audio de voz curto em grupo passa pra checagem de comando/pergunta
+  // por voz: so age se a transcricao comecar chamando ele. Musica/audio
+  // longo sem marcacao continua ignorado, conversa alheia nao dispara.
+  const audioPtt = !!(m.audioMessage && m.audioMessage.ptt);
+  const segundosAudio = (m.audioMessage && (m.audioMessage.seconds || m.audioMessage.duration)) || 0;
+  const possivelVozGrupo = temAudio && audioPtt && segundosAudio > 0 && segundosAudio <= 60;
+  if (temAudio && ehGrupo && !foiMarcado && !respondeuBot && !possivelVozGrupo) {
     return null; // Em grupo, ignora audio que nao marca nem responde ao bot
   }
 
@@ -498,6 +505,8 @@ function lerMensagem(sock, msg, opcoes = {}) {
     temVideoCitada,
     temVideo,
     temAudio,
+    temAudioCitado,
+    audioPtt,
     temDocumento,
     temDocumentoCitado,
     temFigurinha,
