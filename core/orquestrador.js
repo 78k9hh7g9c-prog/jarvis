@@ -37,6 +37,7 @@ const fatos = tentarCarregar('../ferramentas/memoria/fatos'); // Dono da verdade
 const temas = tentarCarregar('../ferramentas/memoria/temas'); // Apresentacao por tema de fatos aprovados
 const downloads = tentarCarregar('../servicos/downloads'); // Execucao e limpeza de downloads
 const busca = tentarCarregar('../apis/busca'); // Busca de midia e busca factual em cadeia
+const financeiro = tentarCarregar('../apis/financeiro'); // Cotacao/economia estruturada (brapi, Twelve, CoinGecko, BCB)
 const linguagensMod = tentarCarregar('../linguagens'); // Resolucao e pos-ajuste de linguagem
 
 const pendentes = new Map(); // Respostas longas aguardando continuacao por chat+remetente
@@ -825,6 +826,28 @@ async function tratarContinuacaoDisputa(sock, dados, msgOriginal, concluirAmpulh
   if (!decisao || !decisao.eContinuacao) return false; // Pergunta nova: disputa fica pendente
 
   const baseFactual = await prepararBaseFactual(disputa.novo + ' ' + dados.texto);
+  // Disputa sobre preco: dado financeiro com timestamp entra como evidencia
+  // do momento (preco nao vira fato permanente).
+  if (financeiro) {
+    try {
+      const janelaDisputa = memoriaSegura('janela-disputa-financeiro', () => (curta ? curta.buscarJanela(dados.chatId) : []), []);
+      const classFin = financeiro.classificar(disputa.novo + ' ' + dados.texto, {
+        contextoRecente: janelaDisputa.map((m) => m.texto).join(' ')
+      });
+      if (classFin.financeiro && !classFin.escopoCompraVenda && classFin.ativos.length) {
+        const consultaFin = await financeiro.consultar(classFin);
+        if (consultaFin.resultados.length) {
+          baseFactual.trechos = [...(baseFactual.trechos || []), {
+            titulo: 'Dado financeiro com data/hora',
+            trecho: financeiro.montarEvidencia(consultaFin),
+            link: ''
+          }];
+        }
+      }
+    } catch (e) {
+      console.error('[financeiro] evidencia de disputa falhou:', e.message);
+    }
+  }
   const evidencia = montarEvidencia(disputa.novo, dados.texto, baseFactual);
   const resultado = memoriaSegura('fatos-continuar-disputa', () => fatos.continuarDisputaPorMensagem(
     dados.chatId, dados,
@@ -1063,6 +1086,58 @@ async function orquestrar(sock, dados, msgOriginal) {
       return;
     }
 
+    // Financeiro hibrido: keyword levanta candidato, intencao pelo contexto
+    // da frase + janela das 10 decide chamar API; numero vem da fonte.
+    let classificacaoFinanceira = null;
+    let consultaFinanceira = null;
+    if (financeiro && !dados.temFoto && !dados.temAudio) {
+      try {
+        const janelaFin = memoriaSegura('janela-financeiro', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
+          .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
+        classificacaoFinanceira = financeiro.classificar(dados.texto, {
+          contextoRecente: janelaFin.map((m) => m.texto).join(' ')
+        });
+      } catch (e) {
+        console.error('[financeiro] classificacao falhou:', e.message);
+        classificacaoFinanceira = null;
+      }
+    }
+    if (classificacaoFinanceira && classificacaoFinanceira.escopoCompraVenda) {
+      let textoEscopo = financeiro.FRASE_ESCOPO;
+      if (classificacaoFinanceira.ativos.length) {
+        try {
+          consultaFinanceira = await financeiro.consultar(classificacaoFinanceira);
+          if (consultaFinanceira.resultados.length) {
+            textoEscopo += '\n' + financeiro.formatarResposta(consultaFinanceira);
+          }
+        } catch (e) {
+          console.error('[financeiro] consulta do escopo falhou:', e.message);
+        }
+      }
+      textoEscopo += '\nPosso mostrar preço, variação e analisar os dados e riscos.';
+      salvarTrocaCurta(dados, textoEscopo);
+      await responder(sock, dados, textoEscopo, msgOriginal);
+      await concluirAmpulheta();
+      return;
+    }
+    if (classificacaoFinanceira && classificacaoFinanceira.financeiro) {
+      try {
+        consultaFinanceira = await financeiro.consultar(classificacaoFinanceira);
+      } catch (e) {
+        console.error('[financeiro] consulta falhou:', e.message);
+        consultaFinanceira = { resultados: [], falhas: [], agora: new Date() };
+      }
+      // Cotacao direta: resposta deterministica, LLM nao toca no numero.
+      // Analise/noticia/comparacao segue para o LLM com evidencia estruturada.
+      if (!classificacaoFinanceira.querContexto && !classificacaoFinanceira.querAnalise) {
+        const textoFin = financeiro.formatarResposta(consultaFinanceira);
+        salvarTrocaCurta(dados, textoFin);
+        await responder(sock, dados, textoFin, msgOriginal);
+        await concluirAmpulheta();
+        return;
+      }
+    }
+
     const contextoLinguagem = resolverContextoLinguagemComCitado(dados); // Resolve estilo/idioma da resposta
     const instrucaoLinguagem = ((contextoLinguagem && contextoLinguagem.instrucao)
       ? '\n[Diretriz de linguagem]: ' + contextoLinguagem.instrucao
@@ -1195,11 +1270,16 @@ async function orquestrar(sock, dados, msgOriginal) {
         if (baseFactual.blocoRefinado) {
           contextoExtra += '\n\nMaterial refinado da busca:\n' + baseFactual.blocoRefinado;
         }
+        if (consultaFinanceira) {
+          contextoExtra += '\n\n' + financeiro.montarEvidencia(consultaFinanceira);
+        }
 
         // Candidato a fato: fatos decide com a evidencia da pesquisa acima.
         // Disputa aberta vira UMA pergunta no grupo no lugar da resposta normal.
         let perguntaDisputa = '';
-        const candidato = fatos ? extrairCandidatoFato(dados) : null;
+        // Preco e dado do momento: nunca vira fato permanente.
+        const candidato = fatos && !(classificacaoFinanceira && classificacaoFinanceira.financeiro)
+          ? extrairCandidatoFato(dados) : null;
         if (candidato) {
           const evidencia = montarEvidencia(candidato.texto, dados.texto, baseFactual);
           const resultadoFato = memoriaSegura('fatos-salvar', () => fatos.salvarFato(dados.chatId, candidato.texto, {
