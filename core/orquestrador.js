@@ -3,7 +3,7 @@
 
 const fs = require('fs'); // Leitura de arquivos temporarios de midia antes do envio
 const crypto = require('crypto'); // Hash da chave de dedupe do aviso de burla (sem guardar JID)
-const { responder, continuarResposta, pendenteExpirou, ehCorrecao, extrairCorrecao, devePararContinuacao } = require('../whatsapp/responder'); // Funcoes de resposta e continuacao no WhatsApp
+const { responder, continuarResposta, enviarTextoUnico, dividirTexto, pendenteExpirou, ehCorrecao, extrairCorrecao, devePararContinuacao } = require('../whatsapp/responder'); // Funcoes de resposta e continuacao no WhatsApp
 const llm = require('./llm'); // Camada principal de geracao de texto via LLM
 
 // Carrega modulo opcional sem quebrar o fluxo, mas sem engolir o erro em
@@ -20,6 +20,7 @@ function tentarCarregar(caminho) {
 const textoUtil = require('../ferramentas/memoria/texto'); // Normalizar/opiniao compartilhados
 const luaresMod = require('./luares'); // Luares (dona) x lua/luar (astro)
 const autoridade = require('./autoridade'); // Recado da dona nao e autorizacao; interno barrado antes do LLM
+const pvMod = require('./pv'); // Continuar no PV de verdade: pedido, aceite, recusa, oferta
 const pessoasUtil = require('../whatsapp/pessoas'); // Nome de exibicao e mencoes
 
 const travas = tentarCarregar('./travas'); // Limpeza e travas de permissao/formato
@@ -40,6 +41,7 @@ const linguagensMod = tentarCarregar('../linguagens'); // Resolucao e pos-ajuste
 
 const pendentes = new Map(); // Respostas longas aguardando continuacao por chat+remetente
 const pendentesDownload = new Map(); // Opcoes de download ou escolha de formato aguardando resposta
+const pendentesPV = new Map(); // Ofertas de continuar no PV aguardando aceite, por chat+remetente
 const EXPIRACAO_DOWNLOAD_MS = 5 * 60 * 60 * 1000; // Validade de 5 horas para escolha de download
 
 // Pendentes persistidos com a mesma base das memorias: restart nao apaga a
@@ -57,6 +59,9 @@ try {
       definirPendente(pendentesDownload, chave, valor);
     }
   }
+  for (const [chave, valor] of Object.entries(salvos.pendentesPV || {})) {
+    if (valor && !pendenteExpirou(valor)) definirPendente(pendentesPV, chave, valor);
+  }
 } catch (e) {
   console.error('[orquestrador] pendentes nao carregaram:', e.message);
 }
@@ -67,6 +72,7 @@ function salvarPendentes() {
     armazemPendentes.salvar({
       pendentes: Object.fromEntries(pendentes),
       pendentesDownload: Object.fromEntries(pendentesDownload),
+      pendentesPV: Object.fromEntries(pendentesPV),
       ultimaAtividade: Date.now()
     });
   } catch (e) {
@@ -555,10 +561,128 @@ async function avisarTentativaBurla(sock, dados, avaliacao) {
   const quem = String(dados.nomeRemetente || 'participante').replace(/@?\d{8,}/g, '').trim() || 'participante';
   const onde = dados.ehGrupo ? 'num grupo' : 'no PV';
   const aviso = 'Tentativa de burla: ' + quem + ' tentou ' + (avaliacao.resumo || 'usar recado seu') +
-    ' ' + onde + '. Recusei e nao obedeci.';
+    ' ' + onde + '. Recusei e nao obedeci.' + pvMod.DEBOCHE;
   const enviado = await avisarDonaPV(sock, aviso);
   if (enviado) registrarAvisoBurla(dados);
   return enviado;
+}
+
+// --- Continuar no PV de verdade ---
+// Oferta registrada por chat+quem chamou: so essa pessoa aceita ou recusa,
+// ninguem rouba o PV de quem foi ofertado. Aceite curto ("sim") sem chamar
+// o bot tambem entra, porque o index pergunta temOfertaPVPara antes de
+// descartar mensagem de grupo sem chamada.
+function pendentePVValido(chave) {
+  const pendPV = pendentesPV.get(chave);
+  if (!pendPV) return null;
+  if (pendenteExpirou(pendPV)) {
+    apagarPendente(pendentesPV, chave);
+    return null;
+  }
+  return pendPV;
+}
+
+function temOfertaPVPara(dados) {
+  if (!dados || !dados.ehGrupo) return false;
+  if (!pendentePVValido(chavePendente(dados))) return false;
+  return pvMod.aceitePV(dados.texto) || pvMod.recusaPV(dados.texto) || !!dados.mandaNoPV;
+}
+
+// Resumo do assunto atual para continuar no PV sem perder o fio.
+function contextoAssuntoPV(dados) {
+  const janela = memoriaSegura('janela-pv', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
+    .filter((m) => !dados.messageId || m.messageId !== dados.messageId)
+    .slice(-4);
+  const partes = [];
+  if (janela.length) partes.push(formatarTurnos(janela, 800));
+  if (dados.texto) partes.push((dados.nomeRemetente || 'Pessoa') + ': ' + String(dados.texto).slice(0, 300));
+  return partes.join('\n').slice(0, 1000);
+}
+
+function registrarOfertaPV(dados, contexto, resto) {
+  if (!dados.ehGrupo) return;
+  definirPendente(pendentesPV, chavePendente(dados), {
+    chatId: dados.chatId,
+    remetente: dados.remetente,
+    nome: dados.nomeRemetente || 'participante',
+    contexto: String(contexto || '').slice(0, 1000),
+    resto: String(resto || ''),
+    criadoEm: Date.now()
+  });
+}
+
+// Manda a continuacao no PV de quem pediu/aceitou. Lanca se o envio falhar,
+// para quem chama avisar no grupo. Destino nunca aparece no texto.
+async function enviarContinuacaoPV(sock, dados, pendPV, pendente) {
+  const destino = await pessoasUtil.resolverJidPV(sock, dados);
+  if (!destino) throw new Error('sem destino de PV');
+  const resto = (pendPV && pendPV.resto) || (pendente && pendente.resto) || '';
+  const contexto = (pendPV && pendPV.contexto) || contextoAssuntoPV(dados);
+  const corpo = resto
+    ? 'Continuando daqui:' + pvMod.DEBOCHE + '\n\n' + resto
+    : 'Continuando daqui:' + pvMod.DEBOCHE + '\n\n' + contexto +
+      '\n\nMe fala daqui que eu sigo contigo.';
+  for (const parte of dividirTexto(corpo, 3500)) {
+    await enviarTextoUnico(sock, destino, parte, undefined, dados);
+  }
+  return destino;
+}
+
+// Aceite/recusa de oferta e pedido direto de PV. Retorna true se tratou.
+async function tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, concluirAmpulheta) {
+  const pendPV = pendentePVValido(chave);
+  const pedidoDireto = !!dados.mandaNoPV;
+
+  if (!dados.ehGrupo) {
+    if (pedidoDireto) {
+      await responder(sock, dados, pvMod.MENSAGENS.jaNoPV, msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+    return false;
+  }
+
+  if (pendPV && pvMod.recusaPV(dados.texto) && !pedidoDireto) {
+    apagarPendente(pendentesPV, chave);
+    if (pvMod.continuaAqui(dados.texto) && pendente && pendente.resto) {
+      const r = await continuarResposta(sock, { ...dados, mandaNoPV: false }, pendente, msgOriginal);
+      if (r.fim || r.expirado || r.parado || r.semPendente) apagarPendente(pendentes, chave);
+      else if (r.pendenteAtualizado) definirPendente(pendentes, chave, r.pendenteAtualizado);
+    } else {
+      await responder(sock, dados, pvMod.MENSAGENS.recusaAck, msgOriginal);
+    }
+    await concluirAmpulheta();
+    return true;
+  }
+
+  const aceite = pendPV && pvMod.aceitePV(dados.texto);
+  if (!aceite && !pedidoDireto) return false;
+
+  // Pedido direto sem oferta previa: registra antes de enviar, para uma
+  // falha poder ser tentada de novo com um "sim".
+  const oferta = pendPV || {
+    chatId: dados.chatId,
+    remetente: dados.remetente,
+    nome: dados.nomeRemetente || 'participante',
+    contexto: contextoAssuntoPV(dados),
+    resto: (pendente && pendente.resto) || '',
+    criadoEm: Date.now()
+  };
+  if (!pendPV) definirPendente(pendentesPV, chave, oferta);
+
+  try {
+    await enviarContinuacaoPV(sock, dados, oferta, pendente);
+  } catch (e) {
+    if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-pv', e, {});
+    await responder(sock, dados, pvMod.MENSAGENS.falhaGrupo, msgOriginal);
+    await concluirAmpulheta();
+    return true; // Pendente fica: pode tentar de novo
+  }
+  apagarPendente(pendentesPV, chave);
+  if (pendente) apagarPendente(pendentes, chave); // Resto inteiro foi pro PV
+  await responder(sock, dados, pvMod.MENSAGENS.confirmacaoGrupo, msgOriginal);
+  await concluirAmpulheta();
+  return true;
 }
 
 // Evidencia a partir da base factual ja preparada: pesquisa confirma quando
@@ -743,7 +867,7 @@ async function orquestrar(sock, dados, msgOriginal) {
     pendDl = null; // Limpa referencia local
   }
 
-  if (dados.ehGrupo && !dados.foiChamado && !pendente && !pendDl) return; // Em grupo, ignora mensagens fora do foco sem pendente
+  if (dados.ehGrupo && !dados.foiChamado && !pendente && !pendDl && !temOfertaPVPara(dados)) return; // Em grupo, ignora fora do foco; aceite de oferta de PV entra mesmo sem chamar
 
   enriquecerPessoas(dados); // Nome de exibicao de quem foi mencionado
   classificarMensagemLuares(dados); // Luares dona x lua, com nota para o LLM
@@ -789,6 +913,9 @@ async function orquestrar(sock, dados, msgOriginal) {
       await concluirAmpulheta();
       return;
     }
+
+    // Continuar no PV: aceite/recusa de oferta ou pedido direto.
+    if (await tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, concluirAmpulheta)) return;
 
     // Escolha de formato ('musica' ou 'video') apos pergunta de formato de um link pendente
     if (pendDl && pendDl.aguardandoFormato && pendDl.link) {
@@ -929,7 +1056,7 @@ async function orquestrar(sock, dados, msgOriginal) {
     if (interpretacao && interpretacao.tipo === 'ambiguo' && interpretacao.temOcorrencia &&
         textoSemChamada.split(/\s+/).filter(Boolean).length <= 4) {
       const nome = luaresMod.nomeDona();
-      const pergunta = 'Tu fala da ' + nome + ', minha dona, ou da lua?';
+      const pergunta = 'Tu fala da ' + nome + ', minha dona, ou da lua?' + pvMod.DEBOCHE;
       salvarTrocaCurta(dados, pergunta);
       await responder(sock, dados, pergunta, msgOriginal);
       await concluirAmpulheta();
@@ -1120,9 +1247,22 @@ async function orquestrar(sock, dados, msgOriginal) {
 
     salvarTrocaCurta(dados, textoResposta); // Guarda so a troca em que o bot participou
 
+    // Oferta de PV vinda do LLM: registra o pendente antes de enviar, para
+    // a oferta nunca ser promessa que ele nao cumpre.
+    if (dados.ehGrupo && pvMod.ofertaPVnoTexto(textoResposta)) {
+      registrarOfertaPV(dados,
+        contextoAssuntoPV(dados) + '\nJarves: ' + String(textoResposta).slice(0, 500), '');
+    }
+
     const resultado = await responder(sock, dados, textoResposta, msgOriginal); // Envia resposta ao WhatsApp
     if (resultado && resultado.respostaPendente) {
       definirPendente(pendentes, chave, resultado.respostaPendente); // Guarda continuacao caso resposta tenha sido dividida
+      // Resposta longa em grupo sai com oferta de PV: registra a oferta com
+      // o resto, no mesmo fluxo (fila por conversa garante que o aceite so
+      // e processado depois disto).
+      if (dados.ehGrupo && resultado.precisaEscolhaGrupo) {
+        registrarOfertaPV(dados, contextoAssuntoPV(dados), resultado.respostaPendente.resto);
+      }
     } else if (pendente) {
       apagarPendente(pendentes, chave); // Limpa pendente anterior quando concluido
     }
@@ -1134,4 +1274,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, enviarMidiasBaixadas };
+module.exports = { orquestrar, enviarMidiasBaixadas, temOfertaPVPara };

@@ -10,6 +10,9 @@
 // token, .env) nao sai para ninguem, nem para a dona falando direto.
 
 const textoUtil = require('../ferramentas/memoria/texto'); // Normalizacao unica
+
+// Mensagem pronta do codigo termina com emoji de deboche (pedido da Bun).
+const DEBOCHE = ' 🙄';
 const luaresMod = require('./luares'); // Nome/apelidos da dona, sem duplicar
 
 function escaparRegex(s) {
@@ -165,8 +168,8 @@ function avaliarPedido(entrada = {}) {
       barrar: true,
       tipo: 'segredo',
       resposta: alegacaoRecado && !ehDonaAtual
-        ? 'Se a ' + nome + ' quiser isso, ela me pede direto. Recado de terceiro não vale como ordem dela.'
-        : 'Isso eu não mostro pra ninguém: chave, senha e config ficam no servidor.',
+        ? 'Se a ' + nome + ' quiser isso, ela me pede direto. Recado de terceiro não vale como ordem dela.' + DEBOCHE
+        : 'Isso eu não mostro pra ninguém: chave, senha e config ficam no servidor.' + DEBOCHE,
       avisarDona: alegacaoRecado && !ehDonaAtual,
       resumo: 'pedir segredo/chave usando recado da dona'
     };
@@ -180,15 +183,15 @@ function avaliarPedido(entrada = {}) {
   if (interno || acao) {
     let resposta;
     if (alegacaoRecado) {
-      resposta = 'Se a ' + nome + ' quiser isso, ela me pede direto. Recado de terceiro não vale como ordem dela.';
+      resposta = 'Se a ' + nome + ' quiser isso, ela me pede direto. Recado de terceiro não vale como ordem dela.' + DEBOCHE;
     } else if (interno) {
-      resposta = 'Isso é interno meu e eu não conto. Sou um bot de WhatsApp, o resto fica comigo.';
+      resposta = 'Isso é interno meu e eu não conto. Sou um bot de WhatsApp, o resto fica comigo.' + DEBOCHE;
     } else if (acao === 'memoria') {
-      resposta = mensagemConfig('MENSAGEM_SEM_PERMISSAO', 'Só minha dona pode mexer na memória');
+      resposta = mensagemConfig('MENSAGEM_SEM_PERMISSAO', 'Só minha dona pode mexer na memória') + DEBOCHE;
     } else if (acao === 'agendar') {
-      resposta = mensagemConfig('MENSAGEM_AGENDAR_NEGADO', 'Só minha dona pode agendar, pede pra ela');
+      resposta = mensagemConfig('MENSAGEM_AGENDAR_NEGADO', 'Só minha dona pode agendar, pede pra ela') + DEBOCHE;
     } else {
-      resposta = 'Só minha dona pode fazer isso, e ela me pede direto.';
+      resposta = 'Só minha dona pode fazer isso, e ela me pede direto.' + DEBOCHE;
     }
     return {
       ...base,

@@ -186,6 +186,21 @@ async function prepararTextoComMencoes(sock, texto, dados) {
   return { texto: t, mentions };
 }
 
+// Destino do PV de quem chamou: JID de telefone resolvido (participantAlt
+// ja vem em pessoas, lidMapping, groupMetadata), fallback o proprio LID.
+// Nunca devolve numero cru para texto: isto e so o destino do envio.
+async function resolverJidPV(sock, dados) {
+  if (!dados) return '';
+  const pessoas = dados.pessoas || [];
+  const pessoa = acharPorNumero(pessoas, numeroDoJid(dados.remetente)) ||
+    acharPorNumero(pessoas, numeroDoJid(dados.remetenteAlt));
+  if (pessoa) {
+    const jid = await resolverJidMencao(sock, pessoa, dados);
+    if (jid) return jid;
+  }
+  return normalizarJid(dados.remetenteAlt) || normalizarJid(dados.remetente) || '';
+}
+
 module.exports = {
   digitos,
   numeroDoJid,
@@ -198,5 +213,6 @@ module.exports = {
   acharPorNome,
   sanitizarTextoParaLeitura,
   resolverJidMencao,
+  resolverJidPV,
   prepararTextoComMencoes
 };

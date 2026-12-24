@@ -3,6 +3,7 @@
 
 const fs = require('fs'); // Módulo nativo para ler arquivos de áudio do disco
 const pessoasUtil = require('./pessoas'); // Mencao de verdade e rede contra LID cru
+const pvMod = require('../core/pv'); // Mensagens prontas de PV (com deboche)
 
 const TEMPO_PENDENTE = 5 * 60 * 60 * 1000; // Validade de 5 horas para respostas pendentes de continuação
 const LIMITE_MSG = 3500; // Limite máximo de caracteres por mensagem enviada
@@ -201,7 +202,7 @@ async function responder(sock, dados, resposta, msgOriginal) {
   if (textoLongo) {
     const limiteInicial = (ehGrupo && !pediuLongo) ? LIMITE_PRIMEIRO_GRUPO : LIMITE_MSG; // Define teto da primeira mensagem
     const primeiroEnviado = cortarEmLimiteLimpo(textoResposta, limiteInicial); // Corta sem quebrar palavra no meio
-    const textoPrimeiro = primeiroEnviado + '\n\nFicou longo, é muita coisa para responder aqui. Quer que eu continue aqui ou mando o resto no seu PV?'; // Oferta de continuação no chat ou PV
+    const textoPrimeiro = primeiroEnviado + '\n\n' + pvMod.MENSAGENS.ofertaLonga; // Oferta de continuação no chat ou PV; orquestrador registra o pendente de PV ao receber o retorno
     try {
       const usarAudio = !!dados.usarAudio; // Obedece flag definida em leitor.js
       if (usarAudio && audioResposta) {
@@ -251,14 +252,14 @@ async function continuarResposta(sock, dados, pendente, msgOriginal) {
   const partes = dividirTexto(pendente.resto, LIMITE_MSG); // Divide o texto restante no limite permitido
   const pedaco = partes[0]; // Próximo bloco a ser enviado
   const restoNovo = partes.slice(1).join('\n\n').trim(); // Texto que ainda restará após este envio
-  const textoEnviar = pedaco + (restoNovo ? '\n\nQuer que eu continue?' : ''); // Pergunta se deve continuar caso ainda haja texto
+  const textoEnviar = pedaco + (restoNovo ? '\n\n' + pvMod.MENSAGENS.querContinuar : ''); // Pergunta se deve continuar caso ainda haja texto
   if (dados.mandaNoPV) {
-    const destino = dados.remetente; // Direciona para o privado do remetente
+    const destino = await pessoasUtil.resolverJidPV(sock, dados); // PV pelo JID de telefone resolvido, fallback LID
     await enviarTextoUnico(sock, destino, textoEnviar, undefined, dados); // Envia no PV sem citar mensagem do grupo
     if (!restoNovo) return { fim: true }; // Encerra pendência se acabou o texto
     return { enviadoNoPV: true, pendenteAtualizado: { ...pendente, resto: restoNovo, noPV: true, criadoEm: pendente.criadoEm } }; // Atualiza pendência marcando envio no PV
   }
-  const destino = pendente.noPV ? dados.remetente : dados.chatId; // Mantém PV se já tinha ido para o PV, senão usa o chat atual
+  const destino = pendente.noPV ? await pessoasUtil.resolverJidPV(sock, dados) : dados.chatId; // Mantém PV se já tinha ido para o PV, senão usa o chat atual
   const quoted = pendente.noPV ? undefined : msgOriginal; // Só cita mensagem original quando responde no mesmo chat
   await enviarTextoUnico(sock, destino, textoEnviar, quoted, dados); // Envia próximo bloco
   if (!restoNovo) return { fim: true }; // Encerra pendência quando não há mais resto

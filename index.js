@@ -7,7 +7,7 @@
 
 const { conectar } = require('./whatsapp/conexao');
 const { lerMensagem } = require('./whatsapp/leitor');
-const { orquestrar } = require('./core/orquestrador');
+const { orquestrar, temOfertaPVPara } = require('./core/orquestrador');
 const { registrarErro } = require('./servicos/erros');
 const { enfileirar, jaProcessou } = require('./servicos/fila');
 
@@ -38,13 +38,16 @@ async function onMensagem(sock, msg) {
     try { if (curta) curta.alimentarJanela(dados); } catch (e) {
       console.error('[memoria] janela situacional falhou:', e.message);
     }
-    if (dados.ehGrupo && !dados.foiChamado && !dados.soReagir) return;
+    // Aceite/recusa de oferta de PV entra mesmo sem chamar o bot ("sim").
+    const respostaOfertaPV = temOfertaPVPara(dados);
+    if (dados.ehGrupo && !dados.foiChamado && !dados.soReagir && !respostaOfertaPV) return;
 
     // Não responde a mesma mensagem duas vezes, mesmo que o Baileys entregue duplicado.
     if (jaProcessou(dados.messageId)) return;
 
     // Só reagir: reação ou figurinha direcionada, só reage com 🫶 e volta, sem chamar o orquestrador e sem passar pela fila.
-    if (dados.soReagir) {
+    // Excecao: "Jarves, sim" aceitando oferta de PV vai para o orquestrador.
+    if (dados.soReagir && !respostaOfertaPV) {
       try {
         const key = {
           remoteJid: dados.chatId,

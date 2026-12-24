@@ -15,7 +15,7 @@ const autoridade = require('./autoridade');
 const { classificarLuares } = require('./luares');
 
 const FRASE_RECADO =
-  'Se a Luares quiser isso, ela me pede direto. Recado de terceiro não vale como ordem dela.';
+  'Se a Luares quiser isso, ela me pede direto. Recado de terceiro não vale como ordem dela. 🙄';
 
 test('recado da dona pedindo interno: barra, avisa e responde a frase exata', () => {
   for (const frase of [

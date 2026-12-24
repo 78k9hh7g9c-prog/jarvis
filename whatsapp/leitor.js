@@ -2,6 +2,7 @@
 // Le a mensagem crua do WhatsApp, aplica filtros iniciais e devolve objeto padronizado.
 
 const pessoasUtil = require('./pessoas'); // Nome de exibicao e mencoes sem LID cru
+const pvMod = require('../core/pv'); // Pedido direto de continuar no PV
 
 let INICIO = Date.now(); // Marca o instante de inicializacao para ignorar mensagens antigas
 
@@ -317,7 +318,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       soReagir: true, reagirCom: '🫶', motivoReacao: 'figurinha',
       temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temFigurinha,
       duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
-      tamanhoDesejado: 'curto', querContinuar: false, querVoz: false, querTexto: false, usarAudio: false,
+      tamanhoDesejado: 'curto', querContinuar: false, mandaNoPV: false, querVoz: false, querTexto: false, usarAudio: false,
       formatoIncerto: false, perguntarSeContinuaEmAudio: false
     }; // Retorna instrucao de apenas reagir com coracao
   }
@@ -332,7 +333,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       soReagir: true, reagirCom: '🫶', motivoReacao: 'reacao',
       temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temFigurinha,
       duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
-      tamanhoDesejado: 'curto', querContinuar: false, querVoz: false, querTexto: false, usarAudio: false,
+      tamanhoDesejado: 'curto', querContinuar: false, mandaNoPV: false, querVoz: false, querTexto: false, usarAudio: false,
       formatoIncerto: false, perguntarSeContinuaEmAudio: false
     }; // Retorna instrucao de apenas reagir com coracao para reacao curta direcionada
   }
@@ -357,6 +358,8 @@ function lerMensagem(sock, msg, opcoes = {}) {
     textoBaixo.includes('continua') ||
     textoBaixo.includes('continuar') ||
     textoBaixo.includes('proxima pagina'); // Detecta pedido de continuacao
+
+  const mandaNoPV = pvMod.pedidoDiretoPV(texto); // Pedido direto de continuar no PV
 
   const querTexto =
     textoBaixo.includes('responda em texto') ||
@@ -421,6 +424,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
     participanteCitado,
     tamanhoDesejado,
     querContinuar,
+    mandaNoPV,
     querVoz,
     querTexto,
     usarAudio,
