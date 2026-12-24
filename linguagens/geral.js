@@ -15,10 +15,10 @@ const INSTRUCAO_GERAL = [
   latexMod.INSTRUCAO_LATEX || ''
 ].join(' ').trim();
 
-function posAjusteGeral(texto) {
+function posAjusteGeral(texto, pergunta = '') {
   const comLatex = converterLatex(texto);
   const formatado = ajustarFormatacao(comLatex);
-  return ajustarEmojis(formatado, 'geral');
+  return ajustarEmojis(formatado, 'geral', pergunta);
 }
 
 module.exports = {

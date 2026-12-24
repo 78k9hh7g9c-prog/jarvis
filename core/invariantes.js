@@ -34,7 +34,7 @@ const INVARIANTES = [
 function ajustarApresentacao(texto, contexto = {}) {
   const saida = ajustarFormatacao(String(texto || ''));
   const nomeLinguagem = nomeDaLinguagem(contexto.linguagem || contexto.dominio, saida);
-  return ajustarEmojis(saida, dominioParaEmoji(nomeLinguagem)).trim();
+  return ajustarEmojis(saida, dominioParaEmoji(nomeLinguagem), contexto.pergunta || '').trim();
 }
 
 // Extrai URLs presentes na resposta para checagem contra links verificados da busca

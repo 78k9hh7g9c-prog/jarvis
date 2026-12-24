@@ -39,86 +39,61 @@ function quantosEmojisDevemTer(texto) {
   return paragrafos(texto).length >= 2 || String(texto || '').length > 600 ? 2 : 1;
 }
 
-const SENTIDOS_GERAL = [
-  [/quantitative easing|politica monetaria|banco central|bce|fed|juros|inflacao|deflacao|liquidez/, '🏦'],
-  [/experiencia|trajetoria|caminho|pratica/, '🧭'],
-  [/reflexao|ideia|aprendizado/, '💡'],
-  [/empatia|relacao|escuta/, '🤝'],
-  [/moderacao|equilibrio|limite/, '⚖️'],
-  [/inteligencia emocional|emocao|sentimento/, '❤️'],
-  [/consciencia|percepcao|atencao/, '👁️'],
-  [/\bqi\b|inteligencia|logica|raciocinio/, '🧮'],
-  [/decisao|escolha|objetivo/, '🎯'],
-  [/risco|perigo|alerta|colateral/, '⚠️'],
-  [/tempo|prazo|espera/, '⏳'],
-  [/dinheiro|custo|preco|ativo|ativos|credito/, '💰'],
-  [/busca|pesquisa|fonte/, '🔎'],
-  [/memoria|lembranca/, '🧠'],
-  [/estudo|conhecimento|leitura/, '📚'],
+// Categorias pelos assuntos dos grupos: abertura pelo tema, fechamento
+// combinando mas diferente. A escolha olha pergunta + resposta inteira,
+// nao so as pontas.
+const CATEGORIAS = [
+  { nome: 'conscienciologia', abertura: '🌙', fechamento: '✨', re: /conscienciologia|projeciologia|consciencia|projecao astral|viagem astral|parapsiquismo|tenepes|iipc/ },
+  { nome: 'entretenimento', abertura: '🎬', fechamento: '🍿', re: /sinopse|serie|filme|cinema|temporada|episodio|elenco|ator|atriz|netflix|streaming|anime|manga|quadrinhos|livro|romance|novela/ },
+  { nome: 'musica', abertura: '🎶', fechamento: '🎧', re: /musica|cancao|album|banda|cantor|cantora|letra da|melodia|ritmo|show/ },
+  { nome: 'ciencia', abertura: '🔭', fechamento: '🧪', re: /ciencia|cientifico|fisica|quimica|biologia|astronomia|planeta|universo|experimento|pesquisa cientifica|evolucao/ },
+  { nome: 'financeiro', abertura: '💰', fechamento: '📈', re: /dinheiro|preco|cotacao|acao|acoes|bolsa|investimento|juros|inflacao|banco central|credito|ativo|cripto|bitcoin|selic|ipca/ },
+  { nome: 'humor', abertura: '😆', fechamento: '🤣', re: /piada|engracado|humor|zoeira|meme|kkkk|haha/ },
+  { nome: 'aviso', abertura: '⚠️', fechamento: '🚨', re: /aviso|alerta|risco|perigo|cuidado|urgente|atencao/ },
+  { nome: 'tecnologia', abertura: '💻', fechamento: '⚙️', re: /programacao|codigo|software|computador|internet|aplicativo|bug|erro de sistema|inteligencia artificial|\bia\b/ },
+  { nome: 'matematica', abertura: '🧮', fechamento: '📐', re: /matematica|calculo|funcao|geometria|probabilidade|equacao|triangulo|angulo/ },
+  { nome: 'estudo', abertura: '📚', fechamento: '✏️', re: /estudo|conhecimento|leitura|aprendizado|escola|faculdade|prova|resumo do texto|artigo/ },
+  { nome: 'saude', abertura: '🩺', fechamento: '💚', re: /saude|medico|doenca|sintoma|remedio|terapia|ansiedade|sono/ },
+  { nome: 'emocao', abertura: '❤️', fechamento: '🌹', re: /emocao|sentimento|empatia|amor|tristeza|felicidade|relacao|escuta/ },
+  { nome: 'tempo', abertura: '⏳', fechamento: '🕰️', re: /tempo|prazo|espera|horario|agenda|calendario/ },
+  { nome: 'busca', abertura: '🔎', fechamento: '🧭', re: /busca|pesquisa|fonte|verificar|confirmar|evidencia/ },
+  { nome: 'memoria', abertura: '🧠', fechamento: '💭', re: /memoria|lembranca|lembrar|esqueci/ },
+  { nome: 'decisao', abertura: '🎯', fechamento: '🧭', re: /decisao|escolha|objetivo|meta|plano/ },
+  { nome: 'equilibrio', abertura: '⚖️', fechamento: '🕊️', re: /equilibrio|moderacao|limite|justica/ },
+  { nome: 'ideia', abertura: '💡', fechamento: '✨', re: /ideia|reflexao|percepcao|atencao|trajetoria|caminho|pratica|experiencia/ },
 ];
 
 const SENTIDOS_POR_DOMINIO = {
-  matematica: [
-    [/funcao|grafico/, '📈'],
-    [/geometria|angulo|triangulo/, '📐'],
-    [/probabilidade|chance/, '🎲'],
-    [/calculo/, '🧮'],
-  ],
-  programacao: [
-    [/erro|bug/, '🐛'],
-    [/seguranca|senha|permissao/, '🔐'],
-    [/banco de dados|dados/, '🗄️'],
-    [/funcao|processo|sistema/, '⚙️'],
-  ],
-  latex: [],
-  geral: [],
+  matematica: 'matematica',
+  programacao: 'tecnologia',
+  latex: 'matematica',
+  geral: null,
 };
 
-function emojiDoTrecho(trecho, dominio) {
-  const limpo = String(trecho || '')
+function normalizarTexto(trecho) {
+  return String(trecho || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
+}
 
-  const regras = [
-    ...(SENTIDOS_POR_DOMINIO[dominio] || []),
-    ...SENTIDOS_GERAL,
-  ];
-
+function categoriaDoTema(texto, dominio, pergunta) {
+  const tema = normalizarTexto([pergunta, texto].filter(Boolean).join('\n'));
   let melhor = null;
-
-  regras.forEach(([re, emoji], ordem) => {
-    const achado = limpo.match(re);
-    if (!achado) return;
-
-    const indice = achado.index ?? 0;
-    if (!melhor || indice < melhor.indice || (indice === melhor.indice && ordem < melhor.ordem)) {
-      melhor = { emoji, indice, ordem };
+  CATEGORIAS.forEach((categoria, ordem) => {
+    const achados = tema.match(new RegExp(categoria.re.source, 'g'));
+    if (!achados) return;
+    // Pergunta pesa mais: e ela que diz o assunto da conversa.
+    const naPergunta = normalizarTexto(pergunta).match(new RegExp(categoria.re.source, 'g'));
+    const pontos = achados.length + (naPergunta ? naPergunta.length * 3 : 0);
+    if (!melhor || pontos > melhor.pontos || (pontos === melhor.pontos && ordem < melhor.ordem)) {
+      melhor = { ...categoria, pontos, ordem };
     }
   });
-
-  return melhor ? melhor.emoji : null;
-}
-
-function rotulosNegrito(texto) {
-  return [...semBlocosCodigo(texto).matchAll(/\*([^*]+)\*/g)].map((m) => m[1]);
-}
-
-function escolherEmojiAbertura(texto, dominio) {
-  const ps = paragrafos(texto);
-  const rotulos = rotulosNegrito(texto);
-
-  return emojiDoTrecho((ps[0] || '').slice(0, 120), dominio)
-    || (rotulos[0] ? emojiDoTrecho(rotulos[0], dominio) : null);
-}
-
-function escolherEmojiFechamento(texto, dominio) {
-  const ps = paragrafos(texto);
-  const rotulos = rotulosNegrito(texto);
-  const ultimo = ps[ps.length - 1] || '';
-
-  return emojiDoTrecho(ultimo.slice(0, 120), dominio)
-    || (rotulos.length ? emojiDoTrecho(rotulos[rotulos.length - 1], dominio) : null);
+  if (melhor) return melhor;
+  const doDominio = SENTIDOS_POR_DOMINIO[String(dominio || 'geral').split('+')[0]];
+  return CATEGORIAS.find((c) => c.nome === doDominio) ||
+    { nome: 'geral', abertura: '💡', fechamento: '✨' };
 }
 
 function removerEmojisForaCodigo(texto) {
@@ -137,7 +112,7 @@ function removerEmojisForaCodigo(texto) {
     .replace(/\n{3,}/g, '\n\n');
 }
 
-function ajustarEmojis(texto, dominio = 'geral') {
+function ajustarEmojis(texto, dominio = 'geral', contexto = '') {
   const original = String(texto || '').trim();
   if (!original) return original;
 
@@ -147,9 +122,13 @@ function ajustarEmojis(texto, dominio = 'geral') {
   const limpo = removerEmojisForaCodigo(original).trim();
   if (!limpo) return aberturaExistente || '';
 
-  const abertura = aberturaExistente || escolherEmojiAbertura(limpo, dominio) || '💡';
+  const pergunta = typeof contexto === 'string' ? contexto : (contexto && contexto.pergunta) || '';
+  const categoria = categoriaDoTema(limpo, dominio, pergunta);
+  const abertura = aberturaExistente || categoria.abertura;
   const deveFechar = quantosEmojisDevemTer(limpo) >= 2;
-  const fechamento = fechamentoExistente || escolherEmojiFechamento(limpo, dominio) || abertura;
+  // Fechamento combina com a abertura, mas nunca repete o mesmo emoji.
+  let fechamento = fechamentoExistente || categoria.fechamento;
+  if (fechamento === abertura) fechamento = categoria.fechamento === abertura ? '✨' : categoria.fechamento;
 
   let saida = limpo.startsWith('```')
     ? `${abertura}\n\n${limpo}`
@@ -169,5 +148,7 @@ module.exports = {
   contarEmojis,
   temClusterEmojis,
   temEmojiNoMeio,
-  quantosEmojisDevemTer
+  quantosEmojisDevemTer,
+  categoriaDoTema,
+  CATEGORIAS
 };

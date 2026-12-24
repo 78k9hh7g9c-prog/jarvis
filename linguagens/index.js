@@ -20,7 +20,7 @@ function detectarDominiosNoTrecho(trecho) {
   return ativos;
 }
 
-function comporPosAjuste(dominios, nomeCombinado) {
+function comporPosAjuste(dominios, nomeCombinado, pergunta = '') {
   return (texto) => {
     let t = String(texto || '');
     for (const dominio of dominios) {
@@ -29,7 +29,7 @@ function comporPosAjuste(dominios, nomeCombinado) {
       }
     }
     t = ajustarFormatacao(t);
-    return ajustarEmojis(t, nomeCombinado);
+    return ajustarEmojis(t, nomeCombinado, pergunta);
   };
 }
 
@@ -45,7 +45,7 @@ function resolverLinguagem(textoUsuario = '', textoCitado = '') {
       nome: geral.nome,
       dominios: [geral],
       instrucao: geral.instrucao,
-      posAjuste: geral.posAjuste
+      posAjuste: (texto) => geral.posAjuste(texto, [textoUsuario, textoCitado].filter(Boolean).join(' '))
     };
   }
 
@@ -57,7 +57,7 @@ function resolverLinguagem(textoUsuario = '', textoCitado = '') {
       instrucao: unico.instrucao,
       posAjuste: (texto) => {
         const base = typeof unico.posAjuste === 'function' ? unico.posAjuste(texto) : texto;
-        return ajustarEmojis(ajustarFormatacao(base), unico.nome);
+        return ajustarEmojis(ajustarFormatacao(base), unico.nome, [textoUsuario, textoCitado].filter(Boolean).join(' '));
       }
     };
   }
@@ -67,7 +67,7 @@ function resolverLinguagem(textoUsuario = '', textoCitado = '') {
     nome: nomeCombinado,
     dominios: ativos,
     instrucao: ativos.map((d) => d.instrucao).join('\n'),
-    posAjuste: comporPosAjuste(ativos, nomeCombinado)
+    posAjuste: comporPosAjuste(ativos, nomeCombinado, [textoUsuario, textoCitado].filter(Boolean).join(' '))
   };
 }
 
