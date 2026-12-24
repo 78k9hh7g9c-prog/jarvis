@@ -1,10 +1,12 @@
 // linguagens/emoji/index.js
-// Dono unico da mecanica de emoji: regex, contagem, cluster, meta,
-// vocabulario por dominio, completacao com sentido e teto.
+// Emoji so no comeco e no final. Corpo de explicacao fica sem emoji,
+// com destaque em negrito feito pelo invariantes.
 
 const RE_UM_EMOJI = String.raw`\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}(?:\uFE0F)?)*`;
 const RE_EMOJI = new RegExp(RE_UM_EMOJI, 'gu');
 const RE_CLUSTER_EMOJI = new RegExp(`${RE_UM_EMOJI}(?:[ \\t]+${RE_UM_EMOJI})+`, 'u');
+const RE_EMOJI_INICIO = new RegExp(`^${RE_UM_EMOJI}`, 'u');
+const RE_EMOJI_FIM = new RegExp(`${RE_UM_EMOJI}$`, 'u');
 
 function semBlocosCodigo(texto) {
   return String(texto || '').replace(/```[\s\S]*?```/g, '');
@@ -19,13 +21,22 @@ function temClusterEmojis(texto) {
   return RE_CLUSTER_EMOJI.test(semBlocosCodigo(texto));
 }
 
+function temEmojiNoMeio(texto) {
+  let t = semBlocosCodigo(texto).trim();
+  t = t.replace(new RegExp(`^${RE_UM_EMOJI}\\s*`, 'u'), '');
+  t = t.replace(new RegExp(`\\s*${RE_UM_EMOJI}$`, 'u'), '');
+  return contarEmojis(t) > 0;
+}
+
+function paragrafos(texto) {
+  return semBlocosCodigo(texto)
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+}
+
 function quantosEmojisDevemTer(texto) {
-  const tamanho = String(texto || '').length;
-  if (tamanho <= 200) return 1;
-  if (tamanho <= 600) return 2;
-  if (tamanho <= 1200) return 3;
-  if (tamanho <= 2500) return 4;
-  return 5;
+  return paragrafos(texto).length >= 2 || String(texto || '').length > 600 ? 2 : 1;
 }
 
 const SENTIDOS_GERAL = [
@@ -33,8 +44,9 @@ const SENTIDOS_GERAL = [
   [/reflexao|ideia|aprendizado/, '💡'],
   [/empatia|relacao|escuta/, '🤝'],
   [/moderacao|equilibrio|limite/, '⚖️'],
-  [/emocao|sentimento|\bqe\b/, '❤️'],
+  [/inteligencia emocional|\bqe\b|emocao|sentimento/, '❤️'],
   [/consciencia|percepcao|atencao/, '👁️'],
+  [/\bqi\b|inteligencia|logica|raciocinio/, '🧮'],
   [/decisao|escolha|objetivo/, '🎯'],
   [/risco|perigo|alerta/, '⚠️'],
   [/tempo|prazo|espera/, '⏳'],
@@ -49,7 +61,7 @@ const SENTIDOS_POR_DOMINIO = {
     [/funcao|grafico/, '📈'],
     [/geometria|angulo|triangulo/, '📐'],
     [/probabilidade|chance/, '🎲'],
-    [/logica|calculo|raciocinio|\bqi\b/, '🧮'],
+    [/calculo/, '🧮'],
   ],
   programacao: [
     [/erro|bug/, '🐛'],
@@ -61,8 +73,8 @@ const SENTIDOS_POR_DOMINIO = {
   geral: [],
 };
 
-function emojiDoRotulo(rotulo, dominio) {
-  const limpo = rotulo
+function emojiDoTrecho(trecho, dominio) {
+  const limpo = String(trecho || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
@@ -72,98 +84,89 @@ function emojiDoRotulo(rotulo, dominio) {
     ...SENTIDOS_GERAL,
   ];
 
-  const regra = regras.find(([re]) => re.test(limpo));
-  return regra ? regra[1] : null;
+  let melhor = null;
+
+  regras.forEach(([re, emoji], ordem) => {
+    const achado = limpo.match(re);
+    if (!achado) return;
+
+    const indice = achado.index ?? 0;
+    if (!melhor || indice < melhor.indice || (indice === melhor.indice && ordem < melhor.ordem)) {
+      melhor = { emoji, indice, ordem };
+    }
+  });
+
+  return melhor ? melhor.emoji : null;
 }
 
-function corrigirClusterNoRotulo(texto, dominio) {
-  return texto.split('\n').map((linha) => {
-    const rotulo = linha.match(/\*([^*]+)\*/)?.[1];
-    if (!rotulo) return linha;
-
-    const emoji = emojiDoRotulo(rotulo, dominio);
-    if (!emoji) return linha;
-
-    return linha.replace(
-      /^(\s*(?:[-•]\s*)?)(?:\p{Extended_Pictographic}(?:\uFE0F)?[ \t]+){2,}/u,
-      `$1${emoji} `
-    );
-  }).join('\n');
+function rotulosNegrito(texto) {
+  return [...semBlocosCodigo(texto).matchAll(/\*([^*]+)\*/g)].map((m) => m[1]);
 }
 
-function quebrarClusters(texto) {
-  return texto.replace(
-    /(\p{Extended_Pictographic}(?:\uFE0F)?)(?:[ \t]+\p{Extended_Pictographic}(?:\uFE0F)?)+/gu,
-    '$1'
-  );
+function escolherEmojiAbertura(texto, dominio) {
+  const ps = paragrafos(texto);
+  const rotulos = rotulosNegrito(texto);
+
+  return emojiDoTrecho((ps[0] || '').slice(0, 120), dominio)
+    || (rotulos[0] ? emojiDoTrecho(rotulos[0], dominio) : null);
 }
 
-function completarComSentido(texto, faltam, dominio) {
-  if (faltam <= 0) return texto;
+function escolherEmojiFechamento(texto, dominio) {
+  const ps = paragrafos(texto);
+  const rotulos = rotulosNegrito(texto);
+  const ultimo = ps[ps.length - 1] || '';
 
-  return texto.split('\n').map((linha) => {
-    if (faltam <= 0 || contarEmojis(linha) > 0) return linha;
-
-    const rotulo = linha.match(/\*([^*]+)\*/)?.[1];
-    if (!rotulo) return linha;
-
-    const emoji = emojiDoRotulo(rotulo, dominio);
-    if (!emoji) return linha;
-
-    faltam--;
-    return linha.replace(/^(\s*(?:[-•]\s*)?)/, `$1${emoji} `);
-  }).join('\n');
+  return emojiDoTrecho(ultimo.slice(0, 120), dominio)
+    || (rotulos.length ? emojiDoTrecho(rotulos[rotulos.length - 1], dominio) : null);
 }
 
-function limitarEmojis(texto, maximo = 5) {
-  let mantidos = 0;
-
+function removerEmojisForaCodigo(texto) {
   return String(texto || '')
     .split(/(```[\s\S]*?```)/g)
     .map((parte, i) => {
       if (i % 2 === 1) return parte;
 
-      const limitada = parte.replace(RE_EMOJI, (emoji) => {
-        mantidos += 1;
-        return mantidos <= maximo ? emoji : '';
-      });
-
-      return limitada
+      return parte
+        .replace(RE_EMOJI, '')
         .replace(/[ \t]{2,}/g, ' ')
-        .replace(/ ([.,;:!?])/g, '$1');
+        .replace(/ ([.,;:!?])/g, '$1')
+        .replace(/^[ \t]+/gm, '');
     })
-    .join('');
+    .join('')
+    .replace(/\n{3,}/g, '\n\n');
 }
 
 function ajustarEmojis(texto, dominio = 'geral') {
-  const original = String(texto || '');
-  const alvo = quantosEmojisDevemTer(original);
-  const partes = original.split(/(```[\s\S]*?```)/g);
+  const original = String(texto || '').trim();
+  if (!original) return original;
 
-  const limpas = partes.map((parte, i) => {
-    if (i % 2 === 1) return parte;
-    return quebrarClusters(corrigirClusterNoRotulo(parte, dominio));
-  });
+  const aberturaExistente = original.match(RE_EMOJI_INICIO)?.[0] || null;
+  const fechamentoExistente = original.match(RE_EMOJI_FIM)?.[0] || null;
 
-  let faltam = alvo - contarEmojis(
-    limpas.filter((_, i) => i % 2 === 0).join('\n')
-  );
+  const limpo = removerEmojisForaCodigo(original).trim();
+  if (!limpo) return aberturaExistente || '';
 
-  const completas = limpas.map((parte, i) => {
-    if (i % 2 === 1 || faltam <= 0) return parte;
+  const abertura = aberturaExistente || escolherEmojiAbertura(limpo, dominio) || '💡';
+  const deveFechar = quantosEmojisDevemTer(limpo) >= 2;
+  const fechamento = fechamentoExistente || escolherEmojiFechamento(limpo, dominio) || abertura;
 
-    const antes = contarEmojis(parte);
-    const ajustada = completarComSentido(parte, faltam, dominio);
-    faltam -= contarEmojis(ajustada) - antes;
-    return ajustada;
-  });
+  let saida = limpo.startsWith('```')
+    ? `${abertura}\n\n${limpo}`
+    : `${abertura} ${limpo}`;
 
-  return limitarEmojis(completas.join(''), 5);
+  if (deveFechar) {
+    saida = saida.endsWith('```')
+      ? `${saida}\n\n${fechamento}`
+      : `${saida} ${fechamento}`;
+  }
+
+  return saida;
 }
 
 module.exports = {
   ajustarEmojis,
   contarEmojis,
   temClusterEmojis,
+  temEmojiNoMeio,
   quantosEmojisDevemTer
 };
