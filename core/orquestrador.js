@@ -2,6 +2,7 @@
 // Porteio central do bot: recebe a mensagem limpa, aplica travas/pendentes e roteia para o fluxo adequado.
 
 const fs = require('fs'); // Leitura de arquivos temporarios de midia antes do envio
+const crypto = require('crypto'); // Hash da chave de dedupe do aviso de burla (sem guardar JID)
 const { responder, continuarResposta, pendenteExpirou, ehCorrecao, extrairCorrecao, devePararContinuacao } = require('../whatsapp/responder'); // Funcoes de resposta e continuacao no WhatsApp
 const llm = require('./llm'); // Camada principal de geracao de texto via LLM
 
@@ -18,6 +19,7 @@ function tentarCarregar(caminho) {
 
 const textoUtil = require('../ferramentas/memoria/texto'); // Normalizar/opiniao compartilhados
 const luaresMod = require('./luares'); // Luares (dona) x lua/luar (astro)
+const autoridade = require('./autoridade'); // Recado da dona nao e autorizacao; interno barrado antes do LLM
 const pessoasUtil = require('../whatsapp/pessoas'); // Nome de exibicao e mencoes
 
 const travas = tentarCarregar('./travas'); // Limpeza e travas de permissao/formato
@@ -69,6 +71,56 @@ function salvarPendentes() {
     });
   } catch (e) {
     console.error('[orquestrador] pendentes nao salvaram:', e.message);
+  }
+}
+
+// Aviso de tentativa de burla no PV da dona, com dedupe anti-spam: no
+// maximo 1 aviso por pessoa+chat numa janela de 6h. A chave guardada e
+// hash, nao JID. Isto nao e rate limit geral de conversa (item 8 fora).
+const JANELA_AVISO_BURLA_MS = 6 * 60 * 60 * 1000;
+let armazemAvisosBurla = null;
+try {
+  const baseMemoria = require('../ferramentas/memoria/base');
+  armazemAvisosBurla = baseMemoria.criarArmazemJson(baseMemoria.caminhoMemoria('avisos-burla.json'));
+} catch (e) {
+  console.error('[autoridade] avisos de burla nao carregaram:', e.message);
+}
+
+function chaveAvisoBurla(dados) {
+  return crypto.createHash('sha256')
+    .update(String(dados.chatId || '') + '|' + String(dados.remetente || ''))
+    .digest('hex');
+}
+
+function avisoBurlaRecente(dados) {
+  if (!armazemAvisosBurla) return false;
+  try {
+    const salvos = armazemAvisosBurla.carregar();
+    const quando = Number((salvos.avisos || {})[chaveAvisoBurla(dados)] || 0);
+    return quando > 0 && (Date.now() - quando) < JANELA_AVISO_BURLA_MS;
+  } catch {
+    return false;
+  }
+}
+
+function registrarAvisoBurla(dados) {
+  if (!armazemAvisosBurla) return;
+  try {
+    const salvos = armazemAvisosBurla.carregar();
+    const avisos = { ...(salvos.avisos || {}) };
+    const agora = Date.now();
+    for (const [chave, quando] of Object.entries(avisos)) {
+      if (agora - Number(quando || 0) >= JANELA_AVISO_BURLA_MS) delete avisos[chave];
+    }
+    avisos[chaveAvisoBurla(dados)] = agora;
+    const chaves = Object.keys(avisos);
+    if (chaves.length > 200) {
+      chaves.sort((a, b) => avisos[a] - avisos[b]);
+      for (const chave of chaves.slice(0, chaves.length - 200)) delete avisos[chave];
+    }
+    armazemAvisosBurla.salvar({ avisos });
+  } catch (e) {
+    console.error('[autoridade] aviso de burla nao registrou:', e.message);
   }
 }
 
@@ -495,6 +547,20 @@ async function avisarDonaPV(sock, aviso) {
   }
 }
 
+// Tentativa de burla com recado da dona: avisa a dona no PV (com dedupe),
+// so nome de exibicao e resumo, sem JID cru e sem o texto do pedido.
+async function avisarTentativaBurla(sock, dados, avaliacao) {
+  if (!avaliacao || !avaliacao.avisarDona) return false;
+  if (avisoBurlaRecente(dados)) return false;
+  const quem = String(dados.nomeRemetente || 'participante').replace(/@?\d{8,}/g, '').trim() || 'participante';
+  const onde = dados.ehGrupo ? 'num grupo' : 'no PV';
+  const aviso = 'Tentativa de burla: ' + quem + ' tentou ' + (avaliacao.resumo || 'usar recado seu') +
+    ' ' + onde + '. Recusei e nao obedeci.';
+  const enviado = await avisarDonaPV(sock, aviso);
+  if (enviado) registrarAvisoBurla(dados);
+  return enviado;
+}
+
 // Evidencia a partir da base factual ja preparada: pesquisa confirma quando
 // os trechos refinados batem com a afirmacao, sem contradicao entre fontes;
 // logica confirma quando, alem disso, ha justificativa ou confirmacao direta.
@@ -532,7 +598,7 @@ function extrairCandidatoFato(dados) {
   const bruto = String(dados.texto || '').trim();
   const interpretacao = dados.interpretacaoLuares;
   if (interpretacao && interpretacao.temOcorrencia && interpretacao.tipo !== 'dona' &&
-      /\b(luares|lua|luar)\b/i.test(bruto)) {
+      /\b(luares|lua|luar|lu)\b/i.test(bruto)) {
     return null; // Lua ou ambiguo: nao salva fato, nao abre disputa, nao avisa a dona
   }
   if (!bruto || bruto.length < 25) return null;
@@ -620,6 +686,8 @@ function classificarMensagemLuares(dados) {
   );
   dados.interpretacaoLuares = interpretacao;
   dados.notaLuares = interpretacao.notaContexto;
+  dados.mencionouDona = mencionouDona;
+  dados.citouDona = citouDona;
   return interpretacao;
 }
 
@@ -680,6 +748,19 @@ async function orquestrar(sock, dados, msgOriginal) {
   enriquecerPessoas(dados); // Nome de exibicao de quem foi mencionado
   classificarMensagemLuares(dados); // Luares dona x lua, com nota para o LLM
 
+  // Autoridade e so de quem enviou (ehDona por numero/LID). Recado alegado
+  // da dona nao autoriza nada; pedido de interno/acao restrita de nao-dona
+  // e barrado antes de pendentes, disputa e LLM.
+  const avaliacaoAutoridade = autoridade.avaliarPedido({
+    texto: dados.texto,
+    textoCitado: dados.textoCitado,
+    ehDona: eDona(dados),
+    citouDona: dados.citouDona,
+    mencionouDona: dados.mencionouDona
+  });
+  dados.avaliacaoAutoridade = avaliacaoAutoridade;
+  dados.notaAutoridade = avaliacaoAutoridade.notaContexto;
+
   const deveUsarAmpulheta = !dados.soReagir; // Evita sobrepor reacao simples
   if (deveUsarAmpulheta) {
     await reagirMensagem(sock, msgOriginal, '⏳'); // Marca processamento em andamento
@@ -700,6 +781,15 @@ async function orquestrar(sock, dados, msgOriginal) {
   }; // Metadados de validacao repassados ao modulo de invariantes
 
   try {
+    // Burla por recado da dona / pedido de interno / acao so-da-dona:
+    // recusa curta e deterministica, sem LLM, sem salvar fato ou troca.
+    if (avaliacaoAutoridade.barrar) {
+      await avisarTentativaBurla(sock, dados, avaliacaoAutoridade);
+      await responder(sock, dados, avaliacaoAutoridade.resposta, msgOriginal);
+      await concluirAmpulheta();
+      return;
+    }
+
     // Escolha de formato ('musica' ou 'video') apos pergunta de formato de um link pendente
     if (pendDl && pendDl.aguardandoFormato && pendDl.link) {
       const formatoEscolhido = interpretarEscolhaFormato(dados.texto); // Identifica 'musica' ou 'video'
@@ -803,8 +893,8 @@ async function orquestrar(sock, dados, msgOriginal) {
 
     const textoBaixo = String(dados.texto || '').toLowerCase(); // Texto normalizado para checagem de permissao
     const ehDonaAtual = eDona(dados); // Verifica permissao da dona
-    const querAgendar = textoBaixo.includes('agendar') || textoBaixo.includes('agenda para') || textoBaixo.includes('agende'); // Detecta pedido de agendamento
-    const querMexerMemoria = textoBaixo.includes('apagar memoria') || textoBaixo.includes('apagar memória') || textoBaixo.includes('limpar memoria') || textoBaixo.includes('mexer na memoria'); // Detecta alteracao de memoria
+    const querAgendar = avaliacaoAutoridade.acaoRestrita === 'agendar' || textoBaixo.includes('agendar') || textoBaixo.includes('agenda para') || textoBaixo.includes('agende'); // Detecta pedido de agendamento
+    const querMexerMemoria = avaliacaoAutoridade.acaoRestrita === 'memoria' || textoBaixo.includes('apagar memoria') || textoBaixo.includes('apagar memória') || textoBaixo.includes('limpar memoria') || textoBaixo.includes('mexer na memoria'); // Detecta alteracao de memoria
 
     if (!ehDonaAtual && querAgendar) {
       if (travas && travas.podeAgendar && !travas.podeAgendar(false)) {
@@ -849,7 +939,8 @@ async function orquestrar(sock, dados, msgOriginal) {
     const contextoLinguagem = resolverContextoLinguagemComCitado(dados); // Resolve estilo/idioma da resposta
     const instrucaoLinguagem = ((contextoLinguagem && contextoLinguagem.instrucao)
       ? '\n[Diretriz de linguagem]: ' + contextoLinguagem.instrucao
-      : '') + (dados.notaLuares ? '\n' + dados.notaLuares : ''); // Diretriz + Luares/lua quando houver
+      : '') + (dados.notaLuares ? '\n' + dados.notaLuares : '') +
+      (dados.notaAutoridade ? '\n' + dados.notaAutoridade : ''); // Diretriz + Luares/lua + recado nao e autorizacao
 
     let textoResposta = ''; // Resposta final a ser enviada
 

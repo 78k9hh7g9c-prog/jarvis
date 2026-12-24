@@ -14,6 +14,23 @@ function nomeDona() {
   return String(process.env.DONA_NOME || 'Luares').trim() || 'Luares';
 }
 
+// Apelidos da dona (ex.: "Lu"), configuraveis via DONA_APELIDOS separados
+// por virgula. Apelido e referencia, nunca autorizacao: quem autoriza e
+// so quem enviou a mensagem (core/dona.js:ehDona).
+function apelidosDona() {
+  let bruto = '';
+  try {
+    const config = require('../config/dona');
+    if (config && config.DONA_APELIDOS) bruto = String(config.DONA_APELIDOS);
+  } catch {}
+  if (!bruto) bruto = String(process.env.DONA_APELIDOS || 'Lu');
+  const nome = textoUtil.normalizar(nomeDona());
+  return bruto
+    .split(',')
+    .map((a) => a.trim())
+    .filter((a) => a && textoUtil.normalizar(a) !== nome);
+}
+
 // Verbos/acoes de pessoa que, colados no nome, apontam para a dona.
 const VERBOS_PESSOA = [
   'falou', 'fala', 'pediu', 'pede', 'mandou', 'manda', 'quer', 'quis',
@@ -40,17 +57,40 @@ function classificarOcorrencia(termo, original, fraseNorm, contexto, fraseOrigin
   const nome = textoUtil.normalizar(nomeDona());
   const termoNorm = textoUtil.normalizar(termo);
   const ehNomeDona = termoNorm === nome;
+  const apelidos = apelidosDona().map((a) => textoUtil.normalizar(a));
+  const ehApelido = apelidos.includes(termoNorm);
   let pontosDona = 0;
   let pontosLua = 0;
   const motivos = [];
 
-  if (contexto.mencionouDona && ehNomeDona) {
+  if (contexto.mencionouDona && (ehNomeDona || ehApelido)) {
     pontosDona += 5;
     motivos.push('mencao real a dona');
   }
-  if (contexto.citouDona && ehNomeDona) {
+  if (contexto.citouDona && (ehNomeDona || ehApelido)) {
     pontosDona += 4;
     motivos.push('citacao de fala da dona');
+  }
+
+  // Apelido ("a Lu pediu/falou/mandou"): so vira dona com acao de pessoa
+  // colada e artigo ou verbo de recado. "Lu, vem ca" ou "fala pra Lu"
+  // pode ser outra pessoa chamada Lu: sinal fraco, fica ambiguo.
+  if (ehApelido) {
+    const alias = escaparRegex(termoNorm);
+    const verbos = VERBOS_PESSOA.map(escaparRegex).join('|');
+    if (new RegExp('\\ba\\s+' + alias + '\\s+(ja\\s+|ainda\\s+|nao\\s+)?(' + verbos + ')\\b').test(fraseNorm) ||
+        new RegExp('^' + alias + '\\s+(pediu|mandou|autorizou|deixou|falou|disse|avisou|perguntou)\\b').test(fraseNorm)) {
+      pontosDona += 4;
+      motivos.push('apelido com acao de pessoa');
+    } else if (new RegExp('\\b(oi|ei|ola|fala|eai|eae)\\s+' + alias + '\\b').test(fraseNorm) ||
+        new RegExp('\\b(fala|pergunta|avisa|chama|manda|conta|mostra|recado|mensagem)\\b[^.]{0,20}\\b(pra|para|com|da|de)\\s+(a\\s+)?' + alias + '\\b').test(fraseNorm)) {
+      pontosDona += 2;
+      motivos.push('apelido sem contexto suficiente');
+    }
+    if (/\b(minha|nossa|sua) dona\b/.test(fraseNorm)) {
+      pontosDona += 4;
+      motivos.push('chamada de dona');
+    }
   }
 
   // Vocativo: "Luares, vem ca", "oi Luares", "ei Luares" chamam a pessoa.
@@ -139,7 +179,10 @@ function classificarOcorrencia(termo, original, fraseNorm, contexto, fraseOrigin
 function classificarLuares(texto, contexto = {}) {
   const bruto = String(texto || '');
   const nome = nomeDona();
-  const padrao = new RegExp('\\b(' + escaparRegex(nome) + '|luares|luar|lua)\\b', 'gi');
+  const termos = [nome, ...apelidosDona(), 'luares', 'luar', 'lua']
+    .map(escaparRegex)
+    .join('|');
+  const padrao = new RegExp('\\b(' + termos + ')\\b', 'gi');
   const ocorrencias = [];
   let m;
   while ((m = padrao.exec(bruto)) !== null) {
@@ -175,4 +218,4 @@ function classificarLuares(texto, contexto = {}) {
   };
 }
 
-module.exports = { classificarLuares, nomeDona };
+module.exports = { classificarLuares, nomeDona, apelidosDona };
