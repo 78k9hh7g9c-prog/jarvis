@@ -609,22 +609,78 @@ function formatarDuracao(seg) {
   return (h ? h + ':' : '') + mm + ':' + String(r).padStart(2, '0');
 }
 
+// Memoria em RAM do parametro de busca que funcionou, por host+caminho.
+// Ao vivo (2026-12-24) query+q juntos deram HTTP 422 (parametro
+// obrigatorio faltando), entao o nome certo e descoberto tentando
+// variantes so em 422/400 — chamada rejeitada assim nao e cobrada.
+const parametroBuscaQueFuncionou = new Map();
+const PARAMETROS_BUSCA = ['query', 'q', 'search', 'keyword', 'keywords', 'term', 'text', 'name', 'title', 'search_query'];
+
+// Limpa a memoria do parametro de busca (testes)
+function limparMemoriaBusca() {
+  parametroBuscaQueFuncionou.clear();
+}
+
+// Trecho curto da mensagem de erro da API, sem chave e sem URL assinada
+function trechoErroApi(texto) {
+  let msg = '';
+  try {
+    const dados = JSON.parse(texto);
+    const bruto = dados && (dados.detail || dados.message || dados.error || dados.msg);
+    msg = typeof bruto === 'string' ? bruto : (bruto ? JSON.stringify(bruto) : '');
+  } catch {
+    msg = String(texto || '');
+  }
+  return msg.replace(/https?:\/\/\S+/g, '[url]').replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+
 // GET /youtube/search: devolve ate 10 resultados {id,titulo,canal,duracaoSeg,views,link}
 async function buscarYoutubePorNome(termo) {
   const apiKey = obterRapidApiKey();
   if (!apiKey) throw new Error('RAPIDAPI_KEY nao configurada no .env.');
   const destino = resolverDestinoBusca();
-  const endpoint = new URL(destino.url);
-  endpoint.searchParams.set('query', String(termo || ''));
-  endpoint.searchParams.set('q', String(termo || ''));
-  const resp = await fetch(endpoint.toString(), {
-    method: 'GET',
-    headers: { 'x-rapidapi-key': apiKey, 'x-rapidapi-host': destino.host },
-    signal: AbortSignal.timeout(Math.min(obterTimeoutMs(), 60000))
-  });
-  console.log('[MIDIA] busca metodo=GET ' + descreverDestinoLog(destino.host, destino.url) + ' HTTP ' + resp.status);
-  if (!resp.ok) throw new Error('API de busca retornou HTTP ' + resp.status);
-  const dados = await resp.json();
+  const chave = chaveMemoriaFormato(destino);
+  const lembrado = parametroBuscaQueFuncionou.get(chave);
+  // Tentativas: lembrado primeiro; variantes sozinhas; por fim as mais
+  // provaveis com page=1, caso a API exija pagina junto.
+  const tentativas = [];
+  const vistos = new Set();
+  const adicionar = (parametro, comPagina) => {
+    const id = parametro + (comPagina ? '+page' : '');
+    if (!vistos.has(id)) { vistos.add(id); tentativas.push({ parametro, comPagina }); }
+  };
+  if (lembrado) adicionar(lembrado.parametro, lembrado.comPagina);
+  for (const p of PARAMETROS_BUSCA) adicionar(p, false);
+  adicionar('query', true);
+  adicionar('search', true);
+
+  let ultimoStatus = 0;
+  let dados = null;
+  for (const tentativa of tentativas) {
+    const endpoint = new URL(destino.url);
+    endpoint.searchParams.set(tentativa.parametro, String(termo || ''));
+    if (tentativa.comPagina) endpoint.searchParams.set('page', '1');
+    const resp = await fetch(endpoint.toString(), {
+      method: 'GET',
+      headers: { 'x-rapidapi-key': apiKey, 'x-rapidapi-host': destino.host },
+      signal: AbortSignal.timeout(Math.min(obterTimeoutMs(), 30000))
+    });
+    ultimoStatus = resp.status;
+    const rotulo = tentativa.parametro + (tentativa.comPagina ? '+page' : '');
+    if (resp.ok) {
+      console.log('[MIDIA] busca metodo=GET parametro=' + rotulo + ' ' + descreverDestinoLog(destino.host, destino.url) + ' HTTP ' + resp.status);
+      parametroBuscaQueFuncionou.set(chave, tentativa);
+      dados = await resp.json();
+      break;
+    }
+    const trecho = trechoErroApi(resp.text ? await resp.text().catch(() => '') : '');
+    console.log('[MIDIA] busca metodo=GET parametro=' + rotulo + ' ' + descreverDestinoLog(destino.host, destino.url) + ' HTTP ' + resp.status + (trecho ? ' erro="' + trecho + '"' : ''));
+    // So 400/422 indicam parametro errado/faltando; outro erro nao se
+    // resolve trocando o nome (401/403/429/5xx param aqui).
+    if (resp.status !== 400 && resp.status !== 422) break;
+    if (lembrado && tentativa === tentativas[0]) parametroBuscaQueFuncionou.delete(chave);
+  }
+  if (!dados) throw new Error('API de busca retornou HTTP ' + ultimoStatus);
   const resultados = extrairResultadosBusca(dados);
   if (!resultados.length && dados && typeof dados === 'object' && !Array.isArray(dados)) {
     // 200 sem resultado reconhecivel: loga so as chaves (sem valores) pra diagnostico
@@ -646,6 +702,7 @@ module.exports = {
   normalizarUrlRapidApi,
   resolverDestinoSocial,
   limparMemoriaFormatos,
+  limparMemoriaBusca,
   consultarMp3YouTube,
   consultarMidiaSocial,
   buscarMidia,
