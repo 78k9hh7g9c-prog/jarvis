@@ -163,7 +163,19 @@ test('ponta a ponta: Luares dona, lua e ambiguo com sock falso', async () => {
   delete require.cache[require.resolve('../core/orquestrador')];
   const { orquestrar } = require('../core/orquestrador');
 
-  // 1) Citando a Luares dona
+  // 0) Citando/marcando SO a Luares, sem chamar o Jarves: nao responde,
+  // nao salva troca. Classificar Luares x lua e so contexto, nao chamada.
+  const enviadas0 = [];
+  const sock0 = sockFalso(enviadas0);
+  const msg0 = msgGrupo('Luares, olha isso aqui', { id: 's0', mencionados: ['5511999990002@s.whatsapp.net'] });
+  const dados0 = lerMensagem(sock0, msg0, { paraJanela: true });
+  assert.strictEqual(dados0.foiChamado, false);
+  const trocasAntes = trocas.length;
+  await orquestrar(sock0, dados0, msg0);
+  assert.strictEqual(enviadas0.length, 0, 'nao respondeu sem ser chamado');
+  assert.strictEqual(trocas.length, trocasAntes, 'nao salvou troca na curta');
+
+  // 1) Citando a Luares dona, com o Jarves chamado
   const enviadas1 = [];
   const sock1 = sockFalso(enviadas1);
   const msg1 = msgGrupo('Jarves, a Luares falou que amanhã tem encontro', { id: 's1' });
