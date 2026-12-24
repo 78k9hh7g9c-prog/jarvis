@@ -112,6 +112,7 @@ test('MP3: URL invalida nao quebra em new URL, usa padrao com id', async () => {
 
 test('TikTok e Instagram: normaliza env e mantem padrao sem env', async () => {
   limparEnv();
+  process.env.RAPIDAPI_HOST_TIKTOK = 'tiktok.exemplo.com';
   process.env.RAPIDAPI_URL_TIKTOK = 'https://tiktok.exemplo.com//json/';
   let chamadas = mockFetch(RESP_SOCIAL);
   await midia.consultarMidiaSocial('https://www.tiktok.com/@alguem/video/123', 'video');
@@ -134,7 +135,7 @@ test('generico SOCIAL invalido nao derruba o padrao da plataforma', () => {
   process.env.RAPIDAPI_HOST_SOCIAL = 'invalido';
   process.env.RAPIDAPI_URL_SOCIAL = 'tambem invalido';
   const destino = midia.resolverDestinoSocial('https://www.tiktok.com/@alguem/video/123', 'video');
-  assert.strictEqual(destino.host, 'tiktok-video-audio-downloader-api.p.rapidapi.com');
-  assert.strictEqual(destino.url, 'https://tiktok-video-audio-downloader-api.p.rapidapi.com/json');
+  assert.strictEqual(destino.host, 'instagram-tiktok-youtube-downloader.p.rapidapi.com');
+  assert.strictEqual(destino.url, 'https://instagram-tiktok-youtube-downloader.p.rapidapi.com/fetch');
   limparEnv();
 });

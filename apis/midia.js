@@ -3,6 +3,12 @@
 
 const { registrarErro } = require('../servicos/erros'); // Registra falhas de consulta de midia
 
+// API ja assinada que baixa YouTube e busca por nome; o /fetch dela
+// tambem baixa TikTok sem marca d'agua, entao vira o padrao do TikTok
+// (o padrao antigo, /json de outra API, devolve 404 does-not-exist).
+const HOST_TUDO_EM_UM = 'instagram-tiktok-youtube-downloader.p.rapidapi.com';
+const URL_TIKTOK_PADRAO = 'https://' + HOST_TUDO_EM_UM + '/fetch';
+
 // Retorna chave da RapidAPI atualizada a partir do ambiente
 function obterRapidApiKey() {
   return String(process.env.RAPIDAPI_KEY || '').trim(); // Evita valor vazio ou congelado
@@ -137,10 +143,17 @@ function resolverDestinoSocial(urlLimpa, preferenciaTipo = '') {
     };
   }
   if (u.includes('tiktok.com')) {
-    return {
-      host: resolverParRapidApi([process.env.RAPIDAPI_HOST_TIKTOK, hostGenerico], 'tiktok-video-audio-downloader-api.p.rapidapi.com', 'RAPIDAPI_HOST_TIKTOK/SOCIAL', normalizarHostRapidApi),
-      url: resolverParRapidApi([process.env.RAPIDAPI_URL_TIKTOK, urlGenerica], 'https://tiktok-video-audio-downloader-api.p.rapidapi.com/json', 'RAPIDAPI_URL_TIKTOK/SOCIAL', normalizarUrlRapidApi)
-    };
+    const host = resolverParRapidApi([process.env.RAPIDAPI_HOST_TIKTOK, hostGenerico], HOST_TUDO_EM_UM, 'RAPIDAPI_HOST_TIKTOK/SOCIAL', normalizarHostRapidApi);
+    const url = resolverParRapidApi([process.env.RAPIDAPI_URL_TIKTOK, urlGenerica], URL_TIKTOK_PADRAO, 'RAPIDAPI_URL_TIKTOK/SOCIAL', normalizarUrlRapidApi);
+    let parsed = null;
+    try { parsed = new URL(url); } catch { parsed = null; }
+    // Host de uma API com URL de outra nunca funciona no gateway da
+    // RapidAPI: par desencontrado cai pro padrao /fetch direto.
+    if (!parsed || parsed.hostname.toLowerCase() !== host) {
+      console.log('[MIDIA] tiktok par do .env desencontrado, usando padrao ' + descreverDestinoLog(HOST_TUDO_EM_UM, URL_TIKTOK_PADRAO));
+      return { host: HOST_TUDO_EM_UM, url: URL_TIKTOK_PADRAO };
+    }
+    return { host, url };
   }
   if (u.includes('youtube.com') || u.includes('youtu.be')) {
     const formatoConfig = String(process.env.RAPIDAPI_YT_FORMAT || '').trim(); // Qualidade configurada no .env
@@ -284,6 +297,21 @@ function extrairItensDeRespostaSocial(dados, preferenciaTipo = '') {
   const origem = (dados && dados.data && typeof dados.data === 'object') ? dados.data : (dados || {}); // Acessa objeto data quando existir
   const titulo = origem.title || origem.caption || (dados && dados.title) || (dados && dados.caption) || 'midia-social'; // Define titulo geral
   const limiteAlbum = obterMaxAlbumItens(); // Respeita MAX_ALBUM_ITEMS do .env
+
+  // Pediram so o som: o /fetch traz music_url (ou music.download_url)
+  // junto do video; devolve o audio, nao o video.
+  if (preferenciaTipo === 'musica') {
+    const musicaOrigem = origem.music && typeof origem.music === 'object' ? origem.music : null;
+    const musicaDados = dados && dados.music && typeof dados.music === 'object' ? dados.music : null;
+    const urlMusica = origem.music_url
+      || (musicaOrigem && (musicaOrigem.download_url || musicaOrigem.url))
+      || (dados && dados.music_url)
+      || (musicaDados && (musicaDados.download_url || musicaDados.url))
+      || '';
+    const itemMusica = criarItemMidia(urlMusica, 'musica', titulo, 'mp3');
+    if (itemMusica) return { titulo, itens: [itemMusica] };
+  }
+
   let listaBruta = []; // Candidatos encontrados na resposta
 
   if (Array.isArray(origem.medias)) listaBruta = origem.medias;
@@ -368,9 +396,18 @@ function aplicarFormatoLembrado(destino, tentativas) {
 function montarTentativasRequisicao(destino, urlLimpa, videoIdYt) {
   const hostLower = String(destino.host || '').toLowerCase(); // Host em minusculo
   const urlLower = String(destino.url || '').toLowerCase(); // URL em minusculo
+  let caminhoDestino = '';
+  try {
+    caminhoDestino = new URL(destino.url).pathname.toLowerCase();
+  } catch {
+    caminhoDestino = '';
+  }
 
-  const ehTikTokApi = hostLower.includes('tiktok-video-audio-downloader-api'); // Host do TikTok exige GET com ?url=
-  if (ehTikTokApi) {
+  // TikTok: a API antiga e o /fetch da API tudo-em-um so aceitam
+  // GET ?url=; POST nesses caminhos so renderia 404.
+  const ehTikTokApi = hostLower.includes('tiktok-video-audio-downloader-api');
+  const ehFetchTudoEmUm = caminhoDestino === '/fetch' || caminhoDestino.endsWith('/fetch');
+  if (ehTikTokApi || ehFetchTudoEmUm) {
     const urlGetSomenteUrl = destino.url + (destino.url.includes('?') ? '&' : '?') + 'url=' + encodeURIComponent(urlLimpa); // Monta GET simples com parametro url
     return [{ metodo: 'GET', formato: 'get-url', urlComQuery: urlGetSomenteUrl }];
   }
@@ -396,37 +433,33 @@ function montarTentativasRequisicao(destino, urlLimpa, videoIdYt) {
   const getUrl = { metodo: 'GET', formato: 'get-url', urlComQuery: urlGetPadrao };
   // Instagram (/get-post) so aceita GET ?url=: POST devolve 404
   // "Endpoint '/get-post' does not exist". GET primeiro, POSTs de reserva.
-  let caminhoDestino = '';
-  try {
-    caminhoDestino = new URL(destino.url).pathname.toLowerCase();
-  } catch {
-    caminhoDestino = '';
-  }
   const ehInstagram = String(urlLimpa || '').toLowerCase().includes('instagram.com')
     || caminhoDestino === '/get-post'
     || caminhoDestino.endsWith('/get-post');
-  const ordem = ehInstagram ? [getUrl, postUrl, postLink] : [postUrl, postLink, getUrl];
+  // Link de TikTok em API customizada do env tambem comeca pelo GET
+  // ?url=, que e o formato usual dessas APIs; POST fica de reserva.
+  const ehTikTokLink = String(urlLimpa || '').toLowerCase().includes('tiktok.com');
+  const ordem = (ehInstagram || ehTikTokLink) ? [getUrl, postUrl, postLink] : [postUrl, postLink, getUrl];
   return aplicarFormatoLembrado(destino, ordem);
 }
 
-// Consulta endpoint social ou de video tentando formatos adequados ao host e registrando respostas no console
-async function consultarMidiaSocial(link, preferenciaTipo = '') {
-  const urlLimpa = limparLinkSocial(link); // Remove parametros desnecessarios da URL
-  if (!/^https?:\/\//i.test(urlLimpa)) {
-    throw new Error('URL invalida para midia social.'); // Rejeita URL fora do padrao HTTP/HTTPS
-  }
-  const apiKey = obterRapidApiKey(); // Le chave da RapidAPI
-  if (!apiKey) {
-    throw new Error('RAPIDAPI_KEY nao configurada no .env.'); // Bloqueia chamada sem chave
-  }
+// Detail/message de erro da API sem URL assinada e com tamanho limitado
+function limparDetalheErroApi(valor) {
+  const texto = String(valor || '')
+    .replace(/https?:\/\/\S+/gi, '(link removido)')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return texto.slice(0, 200);
+}
 
-  const destino = resolverDestinoSocial(urlLimpa, preferenciaTipo); // Resolve host, URL e formato
-  const videoIdYt = extrairIdYouTube(urlLimpa); // Extrai ID caso o link seja do YouTube
-  console.log('[MIDIA] social link limpo=' + urlLimpa + ' ' + descreverDestinoLog(destino.host, destino.url)); // Loga link, host e caminho usados
-
+// Tenta todos os formatos num destino. Devolve resultado ou erro, e
+// sinaliza 404 "endpoint does not exist" pra quem chama decidir se
+// vale cair pro destino padrao (env quebrado/desencontrado).
+async function tentarDestinoSocial(destino, urlLimpa, videoIdYt, preferenciaTipo, apiKey) {
   const tentativas = montarTentativasRequisicao(destino, urlLimpa, videoIdYt); // Monta tentativas adequadas
-
   let ultimoErro = null; // Guarda ultimo erro ocorrido entre as tentativas
+  let endpointNaoExiste = false; // Gateway disse que o caminho nao existe nesse host
+
   for (let i = 0; i < tentativas.length; i++) {
     try {
       const t = tentativas[i]; // Seleciona tentativa atual
@@ -448,6 +481,9 @@ async function consultarMidiaSocial(link, preferenciaTipo = '') {
       console.log('[MIDIA] social tentativa ' + (i + 1) + ' metodo=' + t.metodo + ' ' + descreverDestinoLog(destino.host, t.urlComQuery || destino.url) + ' HTTP ' + resp.status + ' resposta=' + textoResp.slice(0, 300)); // Loga metodo, destino, status e trecho inicial
 
       if (!resp.ok) {
+        if (resp.status === 404 && /does not exist|doesn't exist|endpoint[^"]*not found/i.test(textoResp)) {
+          endpointNaoExiste = true; // Caminho nao existe nesse host (par desencontrado)
+        }
         ultimoErro = new Error('API social retornou HTTP ' + resp.status); // Registra falha HTTP
         continue; // Tenta proximo formato
       }
@@ -460,6 +496,16 @@ async function consultarMidiaSocial(link, preferenciaTipo = '') {
         continue; // Tenta proximo formato
       }
 
+      // O /fetch responde ok:false + detail mesmo com HTTP 200:
+      // falha declarada da API, nao adianta tentar outro formato.
+      if (dados && dados.ok === false) {
+        const detalhe = limparDetalheErroApi(dados.detail || dados.message || dados.error || dados.msg);
+        ultimoErro = new Error(detalhe
+          ? 'API social nao conseguiu baixar: ' + detalhe
+          : 'API social nao conseguiu baixar essa midia.');
+        break;
+      }
+
       const { titulo, itens } = extrairItensDeRespostaSocial(dados, preferenciaTipo); // Extrai midias da resposta
       if (!itens.length) {
         ultimoErro = new Error('Nenhuma midia encontrada na resposta da API social.'); // Sem itens uteis
@@ -468,7 +514,7 @@ async function consultarMidiaSocial(link, preferenciaTipo = '') {
 
       formatoQueFuncionou.set(chaveMemoriaFormato(destino), t.formato); // Lembra o formato pra proxima chamada comecar por ele
       const tipoGeral = itens.length > 1 ? 'album' : itens[0].tipo; // Define album quando houver multiplos itens
-      return { tipo: tipoGeral, titulo, itens }; // Retorna resultado consolidado
+      return { resultado: { tipo: tipoGeral, titulo, itens }, erro: null, endpointNaoExiste };
     } catch (e) {
       console.log('[MIDIA] social tentativa ' + (i + 1) + ' metodo=' + tentativas[i].metodo + ' erro=' + String((e && e.message) || e)); // Loga erro da tentativa
       ultimoErro = e; // Atualiza ultimo erro
@@ -476,7 +522,40 @@ async function consultarMidiaSocial(link, preferenciaTipo = '') {
     }
   }
 
-  throw ultimoErro || new Error('API social nao devolveu midia.'); // Propaga erro caso todas falhem
+  return { resultado: null, erro: ultimoErro || new Error('API social nao devolveu midia.'), endpointNaoExiste };
+}
+
+// Consulta endpoint social ou de video tentando formatos adequados ao host e registrando respostas no console
+async function consultarMidiaSocial(link, preferenciaTipo = '') {
+  const urlLimpa = limparLinkSocial(link); // Remove parametros desnecessarios da URL
+  if (!/^https?:\/\//i.test(urlLimpa)) {
+    throw new Error('URL invalida para midia social.'); // Rejeita URL fora do padrao HTTP/HTTPS
+  }
+  const apiKey = obterRapidApiKey(); // Le chave da RapidAPI
+  if (!apiKey) {
+    throw new Error('RAPIDAPI_KEY nao configurada no .env.'); // Bloqueia chamada sem chave
+  }
+
+  const destino = resolverDestinoSocial(urlLimpa, preferenciaTipo); // Resolve host, URL e formato
+  const videoIdYt = extrairIdYouTube(urlLimpa); // Extrai ID caso o link seja do YouTube
+  console.log('[MIDIA] social link limpo=' + urlLimpa + ' ' + descreverDestinoLog(destino.host, destino.url)); // Loga link, host e caminho usados
+
+  const primeira = await tentarDestinoSocial(destino, urlLimpa, videoIdYt, preferenciaTipo, apiKey);
+  if (primeira.resultado) return primeira.resultado;
+
+  // TikTok com env quebrado: endpoint do env nao existe nesse host,
+  // entao cai pro padrao /fetch da API ja assinada em vez de desistir.
+  const ehTikTok = urlLimpa.toLowerCase().includes('tiktok.com');
+  const jaEhPadrao = destino.host === HOST_TUDO_EM_UM && destino.url === URL_TIKTOK_PADRAO;
+  if (ehTikTok && primeira.endpointNaoExiste && !jaEhPadrao) {
+    const padrao = { host: HOST_TUDO_EM_UM, url: URL_TIKTOK_PADRAO };
+    console.log('[MIDIA] tiktok endpoint do .env nao existe, caindo pro padrao ' + descreverDestinoLog(padrao.host, padrao.url));
+    const segunda = await tentarDestinoSocial(padrao, urlLimpa, videoIdYt, preferenciaTipo, apiKey);
+    if (segunda.resultado) return segunda.resultado;
+    throw segunda.erro;
+  }
+
+  throw primeira.erro; // Propaga erro caso todas falhem
 }
 
 // Roteia consulta de midia para MP3 do YouTube ou midia social com log de erro padronizado
