@@ -12,7 +12,7 @@
 //    sem inventar numero fora dele.
 // Keyword sozinha, sem intencao, NAO chama API (economiza quota).
 
-const { normalizar } = require('../ferramentas/memoria/texto');
+const { normalizar } = require('../core/texto');
 
 const FUSO = 'America/Sao_Paulo';
 const FRASE_ESCOPO = 'Recomendação de compra ou venda foge do meu escopo 😆';

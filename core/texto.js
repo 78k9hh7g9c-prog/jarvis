@@ -1,4 +1,4 @@
-// ferramentas/memoria/texto.js
+// core/texto.js
 // Texto compartilhado: normalizar, palavras-chave, opiniao e contradicao.
 // Uma versao so para memoria, travas e refinador nao divergirem.
 

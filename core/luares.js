@@ -4,7 +4,7 @@
 // lua ou ambiguo, com motivo e confianca. Ambiguidade real NAO assume que
 // e a dona: nao salva fato sobre ela e a resposta pergunta ou fica neutra.
 
-const textoUtil = require('../ferramentas/memoria/texto');
+const textoUtil = require('./texto');
 
 function nomeDona() {
   try {

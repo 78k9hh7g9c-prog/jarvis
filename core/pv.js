@@ -6,7 +6,7 @@
 // Mensagem pronta do codigo termina com emoji de deboche (pedido da Bun),
 // exceto as do fluxo de PV, que terminam com 😅😊 (pedido posterior dela).
 
-const textoUtil = require('../ferramentas/memoria/texto'); // Normalizacao unica
+const textoUtil = require('./texto'); // Normalizacao unica
 
 const DEBOCHE = ' 🙄';
 const EMOJI_PV = ' 😅😊';

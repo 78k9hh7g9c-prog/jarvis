@@ -5,7 +5,7 @@
 // disputa e nao decide correcao. Quem decide verdade e fatos.js.
 
 const { criarArmazemJson, caminhoMemoria } = require('./base');
-const textoUtil = require('./texto');
+const textoUtil = require('../../core/texto');
 
 const MAX_TEMAS_POR_GRUPO = 20;
 const MAX_LINHAS_APRESENTACAO = 5; // Linhas mostradas por tema no resumo
