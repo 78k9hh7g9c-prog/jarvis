@@ -17,6 +17,8 @@ function tentarCarregar(caminho) {
 }
 
 const textoUtil = require('../ferramentas/memoria/texto'); // Normalizar/opiniao compartilhados
+const luaresMod = require('./luares'); // Luares (dona) x lua/luar (astro)
+const pessoasUtil = require('../whatsapp/pessoas'); // Nome de exibicao e mencoes
 
 const travas = tentarCarregar('./travas'); // Limpeza e travas de permissao/formato
 const invariantesMod = tentarCarregar('./invariantes'); // Trava final de formato, base, contradicoes e links
@@ -134,6 +136,11 @@ async function enviarMidiasBaixadas(sock, dados, resDl, msgOriginal) {
             fileName: nome + (arquivo.extensao ? '.' + arquivo.extensao : ''),
             caption: legenda
           };
+        }
+        if (conteudo.caption) {
+          const legendaPreparada = await pessoasUtil.prepararTextoComMencoes(sock, conteudo.caption, dados);
+          conteudo.caption = legendaPreparada.texto;
+          if (legendaPreparada.mentions.length) conteudo.mentions = legendaPreparada.mentions;
         }
         await sock.sendMessage(dados.chatId, conteudo, opcoes);
         enviados++;
@@ -415,7 +422,7 @@ function memoriaSegura(rotulo, fn, padrao) {
 
 function formatarTurnos(mensagens, limite) {
   return (mensagens || [])
-    .map((m) => (m.quem === 'bot' ? 'Jarves: ' : 'Pessoa: ') + String(m.texto || '').slice(0, 300))
+    .map((m) => (m.quem === 'bot' ? 'Jarves: ' : (m.nome || 'Pessoa') + ': ') + String(m.texto || '').slice(0, 300))
     .join('\n')
     .slice(0, limite);
 }
@@ -424,6 +431,13 @@ function formatarTurnos(mensagens, limite) {
 // ultimas, trocas guardadas com o bot, fatos relevantes e temas.
 function montarContextoMemoria(dados) {
   const partes = [];
+  const nomesPessoas = [...new Set(((dados.pessoas || []).map((p) => p.nome)).filter(Boolean))];
+  if (nomesPessoas.length) {
+    partes.push('\nQuem chamou: ' + (dados.nomeRemetente || 'participante') +
+      '. Pessoas nesta conversa: ' + nomesPessoas.join(', ') +
+      '. Para marcar alguem, escreva @ seguido do nome, sem numero nenhum.');
+  }
+  if (dados.notaLuares) partes.push('\n' + dados.notaLuares);
   const janela = memoriaSegura('janela', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
     .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
   if (janela.length) {
@@ -448,7 +462,8 @@ function montarContextoMemoria(dados) {
 // Salva so a troca em que o bot participou.
 function salvarTrocaCurta(dados, textoResposta) {
   if (!curta || !textoResposta) return;
-  const r = memoriaSegura('curta-salvar', () => curta.adicionarTroca(dados.chatId, dados, textoResposta), null);
+  const limpo = pessoasUtil.sanitizarTextoParaLeitura(textoResposta, dados.pessoas || []);
+  const r = memoriaSegura('curta-salvar', () => curta.adicionarTroca(dados.chatId, dados, limpo), null);
   if (r && !r.ok && r.motivo !== 'bot_nao_participou') {
     console.error('[memoria] troca nao salvou na curta:', r.motivo);
   }
@@ -471,7 +486,8 @@ async function avisarDonaPV(sock, aviso) {
     return false;
   }
   try {
-    await sock.sendMessage(destino, { text: aviso });
+    const preparado = await pessoasUtil.prepararTextoComMencoes(sock, aviso, {});
+    await sock.sendMessage(destino, { text: preparado.texto });
     return true;
   } catch (e) {
     console.error('[memoria] aviso para a dona falhou:', e.message);
@@ -514,6 +530,11 @@ function montarEvidencia(afirmacao, textoOriginal, baseFactual) {
 // ou afirmacao de estudo. Conversa comum e pergunta nunca viram fato.
 function extrairCandidatoFato(dados) {
   const bruto = String(dados.texto || '').trim();
+  const interpretacao = dados.interpretacaoLuares;
+  if (interpretacao && interpretacao.temOcorrencia && interpretacao.tipo !== 'dona' &&
+      /\b(luares|lua|luar)\b/i.test(bruto)) {
+    return null; // Lua ou ambiguo: nao salva fato, nao abre disputa, nao avisa a dona
+  }
   if (!bruto || bruto.length < 25) return null;
   if (/https?:\/\//i.test(bruto)) return null; // Link tem fluxo proprio
   const semChamada = bruto.replace(/^\s*(jarv\w*|jarvis|jarves)[,:\s]+/i, '').trim();
@@ -556,6 +577,52 @@ function temaSugeridoPara(chatId, texto) {
   return '';
 }
 
+// Completa nome de pessoa mencionada com o nome que ela usou ao falar na
+// janela recente, e troca "@participante" do texto pelo nome de verdade.
+function enriquecerPessoas(dados) {
+  if (!Array.isArray(dados.pessoas) || !dados.pessoas.length) return;
+  const janela = memoriaSegura('janela-pessoas', () => (curta ? curta.buscarJanela(dados.chatId) : []), []);
+  for (const item of janela) {
+    if (!item.remetente || !item.nome || item.nome === 'participante') continue;
+    const pessoa = pessoasUtil.acharPorNumero(dados.pessoas, pessoasUtil.numeroDoJid(item.remetente));
+    if (pessoa && pessoa.nome === 'participante') pessoa.nome = item.nome;
+  }
+  const mencionados = dados.mencionados || [];
+  let indice = 0;
+  const trocar = (texto) => String(texto || '').replace(/@participante\b/g, () => {
+    while (indice < mencionados.length) {
+      const pessoa = pessoasUtil.acharPorNumero(dados.pessoas, pessoasUtil.numeroDoJid(mencionados[indice++]));
+      if (pessoa && pessoa.nome !== 'participante') return '@' + pessoa.nome;
+    }
+    return '@participante';
+  });
+  dados.texto = trocar(dados.texto);
+  indice = 0;
+  dados.textoCitado = trocar(dados.textoCitado);
+}
+
+// Luares (dona) x lua/luar (astro): classifica com mencao/citacao reais e
+// a janela recente, e deixa a nota pronta para o contexto do LLM.
+function classificarMensagemLuares(dados) {
+  const janela = memoriaSegura('janela-luares', () => (curta ? curta.buscarJanela(dados.chatId) : []), []);
+  const contextoRecente = janela
+    .filter((m) => !dados.messageId || m.messageId !== dados.messageId)
+    .map((m) => m.texto)
+    .join(' ');
+  const mencionouDona = (dados.mencionados || []).some(
+    (j) => donaMod && donaMod.ehDona && donaMod.ehDona({ remetente: j })
+  );
+  const citouDona = !!(dados.participanteCitado && donaMod && donaMod.ehDona &&
+    donaMod.ehDona({ remetente: dados.participanteCitado }));
+  const interpretacao = luaresMod.classificarLuares(
+    (dados.texto || '') + (dados.textoCitado ? ' ' + dados.textoCitado : ''),
+    { mencionouDona, citouDona, contextoRecente }
+  );
+  dados.interpretacaoLuares = interpretacao;
+  dados.notaLuares = interpretacao.notaContexto;
+  return interpretacao;
+}
+
 // Continuidade de disputa vem antes do fluxo normal: uma pergunta so no
 // grupo, resolucao avisa a dona no PV. Retorna true se tratou a mensagem.
 async function tratarContinuacaoDisputa(sock, dados, msgOriginal, concluirAmpulheta) {
@@ -569,7 +636,7 @@ async function tratarContinuacaoDisputa(sock, dados, msgOriginal, concluirAmpulh
   const evidencia = montarEvidencia(disputa.novo, dados.texto, baseFactual);
   const resultado = memoriaSegura('fatos-continuar-disputa', () => fatos.continuarDisputaPorMensagem(
     dados.chatId, dados,
-    { evidencia, quemFalou: dados.remetente, temaSugerido: temaSugeridoPara(dados.chatId, disputa.novo) }
+    { evidencia, quemFalou: dados.nomeRemetente || 'participante', temaSugerido: temaSugeridoPara(dados.chatId, disputa.novo) }
   ), null);
   if (!resultado || !resultado.eContinuacao) return false;
 
@@ -593,7 +660,7 @@ async function tratarContinuacaoDisputa(sock, dados, msgOriginal, concluirAmpulh
 // Executa o fluxo principal da mensagem recebida no chat
 async function orquestrar(sock, dados, msgOriginal) {
   if (!sock || !dados) return; // Ignora chamadas invalidas
-  console.log('[CHAMADA] ' + new Date().toISOString() + ' | ONDE: ' + (dados.ehGrupo ? 'GRUPO' : 'PV') + ' | CHAT: ' + dados.chatId + ' | REMETENTE: ' + dados.remetente + ' | FOTO: ' + (dados.temFoto ? 'sim' : 'nao') + ' | AUDIO: ' + (dados.temAudio ? 'sim' : 'nao')); // Registra entrada no console
+  console.log('[CHAMADA] ' + new Date().toISOString() + ' | ONDE: ' + (dados.ehGrupo ? 'GRUPO' : 'PV') + ' | FOTO: ' + (dados.temFoto ? 'sim' : 'nao') + ' | AUDIO: ' + (dados.temAudio ? 'sim' : 'nao')); // Registra entrada sem identificador de pessoa
 
   const chave = chavePendente(dados); // Chave do estado pendente
   let pendente = pendentes.get(chave); // Pendente de resposta longa
@@ -609,6 +676,9 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 
   if (dados.ehGrupo && !dados.foiChamado && !pendente && !pendDl) return; // Em grupo, ignora mensagens fora do foco sem pendente
+
+  enriquecerPessoas(dados); // Nome de exibicao de quem foi mencionado
+  classificarMensagemLuares(dados); // Luares dona x lua, com nota para o LLM
 
   const deveUsarAmpulheta = !dados.soReagir; // Evita sobrepor reacao simples
   if (deveUsarAmpulheta) {
@@ -764,10 +834,22 @@ async function orquestrar(sock, dados, msgOriginal) {
       return;
     }
 
+    const interpretacao = dados.interpretacaoLuares;
+    const textoSemChamada = String(dados.texto || '').replace(/^\s*(jarv\w*|jarvis|jarves)[,:\s]+/i, '').trim();
+    if (interpretacao && interpretacao.tipo === 'ambiguo' && interpretacao.temOcorrencia &&
+        textoSemChamada.split(/\s+/).filter(Boolean).length <= 4) {
+      const nome = luaresMod.nomeDona();
+      const pergunta = 'Tu fala da ' + nome + ', minha dona, ou da lua?';
+      salvarTrocaCurta(dados, pergunta);
+      await responder(sock, dados, pergunta, msgOriginal);
+      await concluirAmpulheta();
+      return;
+    }
+
     const contextoLinguagem = resolverContextoLinguagemComCitado(dados); // Resolve estilo/idioma da resposta
-    const instrucaoLinguagem = (contextoLinguagem && contextoLinguagem.instrucao)
+    const instrucaoLinguagem = ((contextoLinguagem && contextoLinguagem.instrucao)
       ? '\n[Diretriz de linguagem]: ' + contextoLinguagem.instrucao
-      : ''; // Acrescenta diretriz quando houver
+      : '') + (dados.notaLuares ? '\n' + dados.notaLuares : ''); // Diretriz + Luares/lua quando houver
 
     let textoResposta = ''; // Resposta final a ser enviada
 
@@ -903,7 +985,7 @@ async function orquestrar(sock, dados, msgOriginal) {
         if (candidato) {
           const evidencia = montarEvidencia(candidato.texto, dados.texto, baseFactual);
           const resultadoFato = memoriaSegura('fatos-salvar', () => fatos.salvarFato(dados.chatId, candidato.texto, {
-            quemFalou: dados.remetente,
+            quemFalou: dados.nomeRemetente || 'participante',
             temaSugerido: temaSugeridoPara(dados.chatId, candidato.texto),
             evidencia
           }), null);

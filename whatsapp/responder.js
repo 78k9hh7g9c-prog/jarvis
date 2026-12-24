@@ -2,6 +2,7 @@
 // Entrega a resposta no WhatsApp sem poluir grupo, controlando continuação, PV, áudio e correções.
 
 const fs = require('fs'); // Módulo nativo para ler arquivos de áudio do disco
+const pessoasUtil = require('./pessoas'); // Mencao de verdade e rede contra LID cru
 
 const TEMPO_PENDENTE = 5 * 60 * 60 * 1000; // Validade de 5 horas para respostas pendentes de continuação
 const LIMITE_MSG = 3500; // Limite máximo de caracteres por mensagem enviada
@@ -111,12 +112,18 @@ async function reagir(sock, dados, msgOriginal) {
   } catch {}
 }
 
-// Envia uma mensagem de texto, citando a mensagem original quando informado
-async function enviarTextoUnico(sock, destino, texto, msgOriginal) {
+// Envia uma mensagem de texto, citando a mensagem original quando informado.
+// Toda saida de texto passa pela preparacao de mencoes: "@Nome" de pessoa
+// conhecida vira mencao de verdade (mentions) e identificador cru do LLM
+// nunca sai no grupo.
+async function enviarTextoUnico(sock, destino, texto, msgOriginal, dados) {
+  const preparado = await pessoasUtil.prepararTextoComMencoes(sock, texto, dados || {});
+  const conteudo = { text: preparado.texto };
+  if (preparado.mentions.length) conteudo.mentions = preparado.mentions;
   if (msgOriginal) {
-    await sock.sendMessage(destino, { text: texto }, { quoted: msgOriginal }); // Envia citando a mensagem original
+    await sock.sendMessage(destino, conteudo, { quoted: msgOriginal }); // Envia citando a mensagem original
   } else {
-    await sock.sendMessage(destino, { text: texto }); // Envia mensagem simples sem citação
+    await sock.sendMessage(destino, conteudo); // Envia mensagem simples sem citação
   }
 }
 
@@ -175,7 +182,7 @@ async function responder(sock, dados, resposta, msgOriginal) {
   const textoResposta = typeof resposta === 'string' ? resposta : (resposta && resposta.texto) || ''; // Obtém o texto da resposta
   const audioResposta = resposta && resposta.audio; // Obtém áudio opcional da resposta
   if (dados.perguntarSeContinuaEmAudio) {
-    await enviarTextoUnico(sock, dados.chatId, 'Quer que eu continue em áudio ou mando em texto?', msgOriginal); // Pergunta formato quando há dúvida de áudio
+    await enviarTextoUnico(sock, dados.chatId, 'Quer que eu continue em áudio ou mando em texto?', msgOriginal, dados); // Pergunta formato quando há dúvida de áudio
     return {
       precisaFormato: true,
       respostaPendente: {
@@ -202,10 +209,10 @@ async function responder(sock, dados, resposta, msgOriginal) {
         await reagir(sock, dados, msgOriginal); // Reage com ✅
         return {};
       }
-      await enviarTextoUnico(sock, dados.chatId, textoPrimeiro, msgOriginal); // Envia primeira parte em texto
+      await enviarTextoUnico(sock, dados.chatId, textoPrimeiro, msgOriginal, dados); // Envia primeira parte em texto
       await reagir(sock, dados, msgOriginal); // Reage com ✅ após envio
     } catch {
-      try { await enviarTextoUnico(sock, dados.chatId, 'Aconteceu um erro, fala para minha dona checar o que houve.', msgOriginal); } catch {} // Mensagem genérica de falha ao enviar
+      try { await enviarTextoUnico(sock, dados.chatId, 'Aconteceu um erro, fala para minha dona checar o que houve.', msgOriginal, dados); } catch {} // Mensagem genérica de falha ao enviar
       return { erro: true };
     }
     return {
@@ -218,11 +225,11 @@ async function responder(sock, dados, resposta, msgOriginal) {
     if (usarAudio && audioResposta) {
       await enviarAudioUnico(sock, dados.chatId, audioResposta, msgOriginal); // Envia resposta curta/normal em áudio
     } else {
-      await enviarTextoUnico(sock, dados.chatId, textoResposta, msgOriginal); // Envia resposta curta/normal em texto
+      await enviarTextoUnico(sock, dados.chatId, textoResposta, msgOriginal, dados); // Envia resposta curta/normal em texto
     }
     await reagir(sock, dados, msgOriginal); // Reage com ✅ após envio
   } catch {
-    try { await enviarTextoUnico(sock, dados.chatId, 'Aconteceu um erro, fala para minha dona checar o que houve.', msgOriginal); } catch {} // Mensagem genérica de erro
+    try { await enviarTextoUnico(sock, dados.chatId, 'Aconteceu um erro, fala para minha dona checar o que houve.', msgOriginal, dados); } catch {} // Mensagem genérica de erro
     return { erro: true };
   }
   return {}; // Finaliza sem pendência
@@ -247,13 +254,13 @@ async function continuarResposta(sock, dados, pendente, msgOriginal) {
   const textoEnviar = pedaco + (restoNovo ? '\n\nQuer que eu continue?' : ''); // Pergunta se deve continuar caso ainda haja texto
   if (dados.mandaNoPV) {
     const destino = dados.remetente; // Direciona para o privado do remetente
-    await enviarTextoUnico(sock, destino, textoEnviar, undefined); // Envia no PV sem citar mensagem do grupo
+    await enviarTextoUnico(sock, destino, textoEnviar, undefined, dados); // Envia no PV sem citar mensagem do grupo
     if (!restoNovo) return { fim: true }; // Encerra pendência se acabou o texto
     return { enviadoNoPV: true, pendenteAtualizado: { ...pendente, resto: restoNovo, noPV: true, criadoEm: pendente.criadoEm } }; // Atualiza pendência marcando envio no PV
   }
   const destino = pendente.noPV ? dados.remetente : dados.chatId; // Mantém PV se já tinha ido para o PV, senão usa o chat atual
   const quoted = pendente.noPV ? undefined : msgOriginal; // Só cita mensagem original quando responde no mesmo chat
-  await enviarTextoUnico(sock, destino, textoEnviar, quoted); // Envia próximo bloco
+  await enviarTextoUnico(sock, destino, textoEnviar, quoted, dados); // Envia próximo bloco
   if (!restoNovo) return { fim: true }; // Encerra pendência quando não há mais resto
   return { enviado: true, pendenteAtualizado: { ...pendente, resto: restoNovo, criadoEm: pendente.criadoEm } }; // Retorna pendência atualizada
 }
@@ -261,6 +268,7 @@ async function continuarResposta(sock, dados, pendente, msgOriginal) {
 module.exports = {
   responder,
   continuarResposta,
+  enviarTextoUnico,
   devePararContinuacao,
   ehCorrecao,
   extrairCorrecao,

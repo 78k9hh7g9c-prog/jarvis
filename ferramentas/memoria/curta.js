@@ -63,7 +63,8 @@ function criarCurta(caminho) {
     }
     janela.push({
       quem: 'pessoa',
-      remetente: dados.remetente || '',
+      nome: dados.nomeRemetente || 'participante', // Nome de exibicao, nunca JID/LID
+      remetente: dados.remetente || '', // Interno (RAM) para casar pessoa depois
       texto,
       foiChamado: dados.foiChamado === true,
       messageId: dados.messageId || '',
@@ -100,6 +101,7 @@ function criarCurta(caminho) {
     if (!jaTem && pergunta) {
       grupo.mensagens.push({
         quem: 'pessoa',
+        nome: dados.nomeRemetente || 'participante',
         texto: pergunta,
         messageId: dados.messageId || '',
         timestamp: normalizarTimestamp(dados.timestamp, agora)
@@ -113,7 +115,7 @@ function criarCurta(caminho) {
         janela = [];
         janelaPorChat.set(grupoId, janela);
       }
-      janela.push({ quem: 'bot', remetente: '', texto: resposta.slice(0, 1000), foiChamado: false, messageId: '', timestamp: agora });
+      janela.push({ quem: 'bot', nome: 'Jarves', remetente: '', texto: resposta.slice(0, 1000), foiChamado: false, messageId: '', timestamp: agora });
       if (janela.length > MAX_JANELA) janela.splice(0, janela.length - MAX_JANELA);
     }
     if (grupo.mensagens.length > MAX_MENSAGENS_GUARDADAS) {

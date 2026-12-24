@@ -1,0 +1,202 @@
+// whatsapp/pessoas.js
+// Identidade de exibicao e mencoes: JID/LID cru nunca vira nome no prompt,
+// na memoria ou na resposta. Pessoa tem nome de exibicao; marcar de verdade
+// e texto com @<numero do JID> + mentions:[jid] no sendMessage (Baileys 7
+// copia mentions para contextInfo.mentionedJid, aceita PN ou LID).
+
+function digitos(valor) {
+  return String(valor || '').replace(/\D/g, '');
+}
+
+// Parte numerica de um JID/LID, sem dominio nem sufixo de dispositivo.
+function numeroDoJid(jid) {
+  return digitos(String(jid || '').split('@')[0].split(':')[0]);
+}
+
+function ehJidTelefone(jid) {
+  return String(jid || '').endsWith('@s.whatsapp.net');
+}
+
+function ehLid(jid) {
+  return String(jid || '').endsWith('@lid');
+}
+
+// JID limpo (sem dispositivo), ou '' se nao parecer JID de pessoa.
+function normalizarJid(jid) {
+  const s = String(jid || '').trim();
+  const m = s.match(/^(\d+)(?::\d+)?@(s\.whatsapp\.net|lid)$/);
+  return m ? m[1] + '@' + m[2] : '';
+}
+
+// Nome seguro para exibir: sem @, sem digitos longos, sem quebra de linha.
+function limparNome(nome) {
+  const limpo = String(nome || '')
+    .replace(/@\d{7,}/g, ' ')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+  if (!limpo || /^\d+$/.test(limpo)) return '';
+  return limpo;
+}
+
+// Monta a lista de pessoas conhecidas da conversa a partir de entradas
+// { jids: [...], nome }. Junta entradas que compartilham um JID (a mesma
+// pessoa em forma PN e LID vira uma so) e prefere o nome de exibicao real.
+function montarPessoas(entradas) {
+  const pessoas = [];
+  for (const entrada of entradas || []) {
+    if (!entrada) continue;
+    const jids = [...new Set((entrada.jids || []).map(normalizarJid).filter(Boolean))];
+    if (!jids.length) continue;
+    const nome = limparNome(entrada.nome);
+    let pessoa = pessoas.find((p) => p.jids.some((j) => jids.includes(j)));
+    if (!pessoa) {
+      pessoa = { jids: [], nome: '' };
+      pessoas.push(pessoa);
+    }
+    for (const j of jids) if (!pessoa.jids.includes(j)) pessoa.jids.push(j);
+    if (nome && (!pessoa.nome || pessoa.nome === 'participante')) pessoa.nome = nome;
+  }
+  for (const p of pessoas) {
+    if (!p.nome) p.nome = 'participante';
+    // Telefone primeiro: e o JID preferido para mencionar.
+    p.jids.sort((a, b) => Number(ehJidTelefone(b)) - Number(ehJidTelefone(a)));
+    p.jidPreferido = p.jids[0];
+  }
+  return pessoas;
+}
+
+function acharPorNumero(pessoas, numero) {
+  const n = digitos(numero);
+  if (!n) return null;
+  return (pessoas || []).find((p) => p.jids.some((j) => numeroDoJid(j) === n)) || null;
+}
+
+function acharPorNome(pessoas, nome) {
+  const alvo = limparNome(nome).toLowerCase();
+  if (!alvo) return null;
+  const exatas = (pessoas || []).filter((p) => p.nome.toLowerCase() === alvo);
+  if (exatas.length === 1) return exatas[0];
+  const primeiroNome = (pessoas || []).filter(
+    (p) => p.nome.toLowerCase().split(' ')[0] === alvo
+  );
+  return primeiroNome.length === 1 ? primeiroNome[0] : null;
+}
+
+// Texto que vai para o LLM/memoria: "@<lid>" de pessoa conhecida vira
+// "@Nome"; "@<digitos longos>" desconhecido sai, nunca fica cru.
+function sanitizarTextoParaLeitura(texto, pessoas) {
+  let t = String(texto || '');
+  t = t.replace(/@(\d{7,})/g, (inteiro, numero) => {
+    const pessoa = acharPorNumero(pessoas, numero);
+    return pessoa ? '@' + pessoa.nome : '';
+  });
+  return t.replace(/[ \t]{2,}/g, ' ').replace(/ ([,.!?;:])/g, '$1').trim();
+}
+
+function comTimeout(promessa, ms) {
+  return Promise.race([
+    Promise.resolve(promessa),
+    new Promise((resolve) => setTimeout(() => resolve(null), ms))
+  ]);
+}
+
+// Resolve o melhor JID para mencionar: telefone conhecido > participantAlt
+// (ja vem em pessoa.jids) > cache lidMapping do Baileys > groupMetadata >
+// o proprio LID. Tudo best-effort com timeout curto; falhar nao quebra envio.
+async function resolverJidMencao(sock, pessoa, dados) {
+  if (!pessoa || !pessoa.jids || !pessoa.jids.length) return '';
+  const telefone = pessoa.jids.find(ehJidTelefone);
+  if (telefone) return telefone;
+  const lid = pessoa.jids.find(ehLid) || pessoa.jids[0];
+
+  try {
+    const lidMapping = sock && sock.signalRepository && sock.signalRepository.lidMapping;
+    if (lidMapping && typeof lidMapping.getPNForLID === 'function') {
+      const pn = await comTimeout(lidMapping.getPNForLID(lid), 1500);
+      const limpo = normalizarJid(typeof pn === 'string' ? pn : pn && (pn.pn || pn.jid));
+      if (ehJidTelefone(limpo)) return limpo;
+    }
+  } catch {}
+
+  try {
+    if (dados && dados.ehGrupo && dados.chatId && sock && typeof sock.groupMetadata === 'function') {
+      const meta = await comTimeout(sock.groupMetadata(dados.chatId), 1500);
+      const participantes = (meta && meta.participants) || [];
+      const achado = participantes.find((p) => {
+        const ids = [p.id, p.lid, p.phoneNumber].map(normalizarJid).filter(Boolean);
+        return ids.some((id) => pessoa.jids.includes(id));
+      });
+      if (achado) {
+        const pn = [achado.phoneNumber, achado.id].map(normalizarJid).find(ehJidTelefone);
+        if (pn) return pn;
+      }
+    }
+  } catch {}
+
+  return lid; // Marcar com o LID mesmo: o WhatsApp mostra o nome da pessoa.
+}
+
+// Prepara texto de saida: converte "@Nome" e "@<digitos>" de pessoa
+// conhecida em mencao de verdade; digito longo desconhecido nunca sai cru.
+// Retorna { texto, mentions } pronto para sock.sendMessage.
+async function prepararTextoComMencoes(sock, texto, dados) {
+  const pessoas = (dados && dados.pessoas) || [];
+  let t = String(texto || '');
+
+  // Quem deve ser marcado: quem o texto cita por @Nome ou @<digitos>.
+  const paraMarcar = new Map(); // pessoa -> true
+  t = t.replace(/@(\d{7,})/g, (inteiro, numero) => {
+    const pessoa = acharPorNumero(pessoas, numero);
+    if (!pessoa) return ''; // Desconhecido: remove, nao cuspe identificador
+    paraMarcar.set(pessoa, true);
+    return '@@MARCAR:' + pessoas.indexOf(pessoa) + '@@';
+  });
+  // "@Nome" (nome completo ou primeiro nome unico) tambem vira mencao.
+  const nomesOrdenados = [...pessoas]
+    .filter((p) => p.nome && p.nome !== 'participante')
+    .sort((a, b) => b.nome.length - a.nome.length);
+  for (const pessoa of nomesOrdenados) {
+    const escapado = pessoa.nome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp('@' + escapado + '(?![\\p{L}\\p{N}])', 'giu');
+    if (re.test(t)) {
+      paraMarcar.set(pessoa, true);
+      t = t.replace(re, '@@MARCAR:' + pessoas.indexOf(pessoa) + '@@');
+    }
+  }
+
+  const mentions = [];
+  for (const pessoa of paraMarcar.keys()) {
+    const jid = await resolverJidMencao(sock, pessoa, dados);
+    const indice = pessoas.indexOf(pessoa);
+    if (jid) {
+      if (!mentions.includes(jid)) mentions.push(jid);
+      t = t.split('@@MARCAR:' + indice + '@@').join('@' + numeroDoJid(jid));
+    } else {
+      t = t.split('@@MARCAR:' + indice + '@@').join(pessoa.nome);
+    }
+  }
+
+  // Rede final: sobrou "@<digitos longos>" sem mentions correspondente, sai.
+  t = t.replace(/@(\d{7,})/g, (inteiro, numero) =>
+    mentions.some((j) => numeroDoJid(j) === numero) ? inteiro : ''
+  );
+  t = t.replace(/[ \t]{2,}/g, ' ').replace(/ ([,.!?;:])/g, '$1').trim();
+  return { texto: t, mentions };
+}
+
+module.exports = {
+  digitos,
+  numeroDoJid,
+  ehJidTelefone,
+  ehLid,
+  normalizarJid,
+  limparNome,
+  montarPessoas,
+  acharPorNumero,
+  acharPorNome,
+  sanitizarTextoParaLeitura,
+  resolverJidMencao,
+  prepararTextoComMencoes
+};

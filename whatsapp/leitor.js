@@ -1,6 +1,8 @@
 // whatsapp/leitor.js
 // Le a mensagem crua do WhatsApp, aplica filtros iniciais e devolve objeto padronizado.
 
+const pessoasUtil = require('./pessoas'); // Nome de exibicao e mencoes sem LID cru
+
 let INICIO = Date.now(); // Marca o instante de inicializacao para ignorar mensagens antigas
 
 // Define o timestamp inicial de referencia para filtrar mensagens anteriores ao arranque
@@ -219,10 +221,14 @@ function lerMensagem(sock, msg, opcoes = {}) {
   const messageId = msg.key.id || ''; // ID da mensagem
   const ehGrupo = chatId.endsWith('@g.us'); // Identifica grupo
   const participant = msg.key.participant || ''; // Participante no grupo
+  const participantAlt = msg.key.participantAlt || ''; // JID alternativo (PN se participant e LID, e vice-versa)
+  const remoteJidAlt = msg.key.remoteJidAlt || ''; // JID alternativo no PV
   const remetente = participant || chatId; // Remetente efetivo
+  const remetenteAlt = participantAlt || remoteJidAlt; // Forma alternativa do remetente
+  const pushName = msg.pushName || ''; // Nome de exibicao de quem enviou
   const m = desembruhar(msg.message || {}); // Conteudo desembrulhado
-  const texto = extrairTextoDeConteudo(m); // Texto principal
-  const textoCitado = extrairTextoCitado(m); // Texto citado
+  const textoBruto = extrairTextoDeConteudo(m); // Texto como veio (mencao vem como @<digitos>)
+  const textoCitadoBruto = extrairTextoCitado(m); // Texto citado como veio
 
   const temFigurinha = !!m.stickerMessage; // Indica presenca de figurinha
 
@@ -243,13 +249,27 @@ function lerMensagem(sock, msg, opcoes = {}) {
       const n = normalizarNumero(j); // Numero mencionado
       return (meuNumero && n === meuNumero) || (meuLidNumero && n === meuLidNumero); // Confere mencao ao bot
     }) ||
-    (primeirosMeu && texto.includes(primeirosMeu)) ||
-    (primeirosLid && primeirosLid !== primeirosMeu && texto.includes(primeirosLid)) ||
-    (primeirosEnv && primeirosEnv !== primeirosMeu && primeirosEnv !== primeirosLid && texto.includes(primeirosEnv)); // Fallback por sequencia numerica
+    (primeirosMeu && textoBruto.includes(primeirosMeu)) ||
+    (primeirosLid && primeirosLid !== primeirosMeu && textoBruto.includes(primeirosLid)) ||
+    (primeirosEnv && primeirosEnv !== primeirosMeu && primeirosEnv !== primeirosLid && textoBruto.includes(primeirosEnv)); // Fallback por sequencia numerica
 
   const ehRespostaMarcada = !!(ctx && ctx.quotedMessage); // Indica se ha mensagem citada
   const idMensagemCitada = (ctx && ctx.stanzaId) || ''; // ID da mensagem citada
   const participanteCitado = (ctx && ctx.participant) || ''; // Autor da mensagem citada
+  const participanteCitadoAlt = (ctx && ctx.participantAlt) || ''; // JID alternativo do autor citado
+
+  // Pessoas conhecidas desta conversa: remetente (com pushName), autor
+  // citado e mencionados. E daqui que saem nome de exibicao e mencao real;
+  // JID/LID cru nao entra no texto que o LLM e a memoria leem.
+  const pessoas = pessoasUtil.montarPessoas([
+    { jids: [remetente, remetenteAlt], nome: pushName },
+    { jids: [participanteCitado, participanteCitadoAlt], nome: '' },
+    ...mencionados.map((j) => ({ jids: [j], nome: '' }))
+  ]);
+  const pessoaRemetente = pessoasUtil.acharPorNumero(pessoas, normalizarNumero(remetente));
+  const nomeRemetente = (pessoaRemetente && pessoaRemetente.nome) || 'participante';
+  const texto = pessoasUtil.sanitizarTextoParaLeitura(textoBruto, pessoas); // "@<lid>" vira "@Nome"
+  const textoCitado = pessoasUtil.sanitizarTextoParaLeitura(textoCitadoBruto, pessoas);
   const numeroCitado = normalizarNumero(participanteCitado); // Numero do autor citado
   const numeroRemetente = normalizarNumero(remetente); // Numero do remetente atual
 
@@ -289,7 +309,8 @@ function lerMensagem(sock, msg, opcoes = {}) {
   if (temFigurinha && !texto) {
     if (!foiDirecionado) return null; // Ignora figurinha sem texto fora de contexto direcionado
     return {
-      chatId, messageId, remetente, participant, quem: remetente, timestamp: ts || Date.now(),
+      chatId, messageId, remetente, remetenteAlt, participant, participantAlt, quem: remetente,
+      nomeRemetente, pessoas, mencionados, timestamp: ts || Date.now(),
       texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
       ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: true,
@@ -303,7 +324,8 @@ function lerMensagem(sock, msg, opcoes = {}) {
 
   if (ehReacaoCurtaFlag && foiDirecionado) {
     return {
-      chatId, messageId, remetente, participant, quem: remetente, timestamp: ts || Date.now(),
+      chatId, messageId, remetente, remetenteAlt, participant, participantAlt, quem: remetente,
+      nomeRemetente, pessoas, mencionados, timestamp: ts || Date.now(),
       texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
       ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: true,
@@ -362,8 +384,13 @@ function lerMensagem(sock, msg, opcoes = {}) {
     chatId,
     messageId,
     remetente,
+    remetenteAlt,
     participant,
+    participantAlt,
     quem: remetente,
+    nomeRemetente,
+    pessoas,
+    mencionados,
     timestamp: ts || Date.now(),
     texto,
     textoCitado,
