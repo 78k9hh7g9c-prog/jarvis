@@ -23,6 +23,7 @@ const autoridade = require('./autoridade'); // Recado da dona nao e autorizacao;
 const identidade = require('./identidade'); // Verdade sobre quem ele e; acusacao confere, nao se defende no automatico
 const pvMod = require('./pv'); // Continuar no PV de verdade: pedido, aceite, recusa, oferta
 const pessoasUtil = require('../whatsapp/pessoas'); // Nome de exibicao e mencoes
+const logChamada = require('./logChamada'); // Log de console: numero + tipo, sem texto/link
 
 const travas = tentarCarregar('./travas'); // Limpeza e travas de permissao/formato
 const invariantesMod = tentarCarregar('./invariantes'); // Trava final de formato, base, contradicoes e links
@@ -217,7 +218,7 @@ async function enviarMidiasBaixadas(sock, dados, resDl, msgOriginal) {
         enviados++;
       } catch (e) {
         ultimoErro = e; // Um item falhar nao impede os outros do album
-        if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-enviarMidia', e, { chatId: dados.chatId });
+        if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-enviarMidia', e, { chatId: dados.chatId, fatal: true });
       }
     }
   } finally {
@@ -317,7 +318,7 @@ async function resolverNomeMusicaDaFoto(sock, dados, msgOriginal) {
     const achada = await fotoServico.identificarMusicaNaFoto(sock, msgParaFoto);
     return { nome: (achada && achada.nome) || '', tinhaFoto: true };
   } catch (e) {
-    if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-foto-musica', e, {});
+    if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-foto-musica', e, { fatal: true });
     return { nome: '', tinhaFoto: true };
   }
 }
@@ -540,7 +541,7 @@ async function enviarLetra(sock, dados, msgOriginal, escolhida, querTraducao, ch
       salvarTrocaCurta(dados, 'Letra traduzida de ' + resultado.titulo);
       return;
     } catch (e) {
-      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra-traducao', e, {});
+      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra-traducao', e, { fatal: true });
       await enviarTextoEmPartes(sock, dados,
         'Não consegui traduzir agora, vai a original. ☺️🎶\n' + cabecalho + resultado.texto, msgOriginal);
       salvarTrocaCurta(dados, 'Letra de ' + resultado.titulo);
@@ -910,7 +911,7 @@ async function tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, conclui
   try {
     await enviarContinuacaoPV(sock, dados, oferta, pendente);
   } catch (e) {
-    if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-pv', e, {});
+    if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-pv', e, { fatal: true });
     await responder(sock, dados, pvMod.MENSAGENS.falhaGrupo, msgOriginal);
     await concluirAmpulheta();
     return true; // Pendente fica: pode tentar de novo
@@ -1186,9 +1187,8 @@ async function tratarAcusacao(sock, dados, msgOriginal, concluirAmpulheta) {
 }
 
 // Executa o fluxo principal da mensagem recebida no chat
-async function orquestrar(sock, dados, msgOriginal) {
+async function orquestrarInterno(sock, dados, msgOriginal) {
   if (!sock || !dados) return; // Ignora chamadas invalidas
-  console.log('[CHAMADA] ' + new Date().toISOString() + ' | ONDE: ' + (dados.ehGrupo ? 'GRUPO' : 'PV') + ' | FOTO: ' + (dados.temFoto ? 'sim' : 'nao') + ' | AUDIO: ' + (dados.temAudio ? 'sim' : 'nao')); // Registra entrada sem identificador de pessoa
 
   const chave = chavePendente(dados); // Chave do estado pendente
   let pendente = pendentes.get(chave); // Pendente de resposta longa
@@ -1276,7 +1276,7 @@ async function orquestrar(sock, dados, msgOriginal) {
             '*' + pendLetra.titulo + '* (traduzida pra português) ☺️🎶\n\n' + traducao, msgOriginal);
           salvarTrocaCurta(dados, 'Letra traduzida de ' + pendLetra.titulo);
         } catch (e) {
-          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra-traducao-oferta', e, {});
+          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra-traducao-oferta', e, { fatal: true });
           await responder(sock, dados, 'Não consegui traduzir agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
         }
         await concluirAmpulheta();
@@ -1305,7 +1305,7 @@ async function orquestrar(sock, dados, msgOriginal) {
           await concluirAmpulheta(); // Finaliza ampulheta
           return;
         } catch (e) {
-          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-download-formato', e, { chatId: dados.chatId }); // Registra erro no log
+          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-download-formato', e, { chatId: dados.chatId, fatal: true }); // Registra erro no log
           await responder(sock, dados, 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal); // Responde erro amigavel
           await concluirAmpulheta(); // Finaliza ampulheta
           return;
@@ -1354,7 +1354,7 @@ async function orquestrar(sock, dados, msgOriginal) {
           await concluirAmpulheta();
           return;
         } catch (e) {
-          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-download-escolha', e, { chatId: dados.chatId });
+          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-download-escolha', e, { chatId: dados.chatId, fatal: true });
           await responder(sock, dados, 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal);
           await concluirAmpulheta();
           return;
@@ -1609,7 +1609,7 @@ async function orquestrar(sock, dados, msgOriginal) {
         return;
       }
     } catch (e) {
-      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra', e, { chatId: dados.chatId });
+      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra', e, { chatId: dados.chatId, fatal: true });
       await responder(sock, dados, 'Não consegui pegar a letra agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
       await concluirAmpulheta();
       return;
@@ -1791,7 +1791,7 @@ async function orquestrar(sock, dados, msgOriginal) {
           const docMeta = (msgDocumento.message && msgDocumento.message.documentMessage) || msgDocumento.documento || {};
           let bufferDoc = null;
           try { bufferDoc = await baixarBufferDocumento(sock, msgDocumento); } catch (e) {
-            if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-documento', e, {});
+            if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-documento', e, { fatal: true });
           }
           resEstudo = bufferDoc
             ? await resumoEstudoMod.resumirBuffer(bufferDoc, {
@@ -1871,8 +1871,8 @@ async function orquestrar(sock, dados, msgOriginal) {
         }
       }
     } catch (e) {
-      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-orquestrar', e, { chatId: dados.chatId }); // Registra falha geral
-      else console.error('Erro no orquestrador:', e); // Loga no console caso servico de erro nao exista
+      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-orquestrar', e, { chatId: dados.chatId, fatal: true }); // Registra falha geral
+      else console.error('[ERRO] orquestrador | ' + logChamada.sanitizarMotivoErro(e)); // Loga no console caso servico de erro nao exista
       if (String((e && e.message) || '').includes('429')) {
         textoResposta = 'Eis, acabou o token agora. Espera um pouco que eu volto a responder.'; // Aviso de limite de tokens
       } else {
@@ -1925,4 +1925,112 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo };
+// Tipo minimamente util da chamada pro log do console, reaproveitando
+// os classificadores que o fluxo ja usa (nada de logica nova pesada).
+// Retorna { tipo, recusado } sem texto da mensagem nem link.
+function classificarTipoChamada(dados) {
+  const texto = String((dados && dados.texto) || '');
+  try {
+    if (dados.soReagir || dados.nivelChamada === 'terceira-pessoa' ||
+        dados.nivelChamada === 'nao-e-pra-ele' ||
+        (dados.ehGrupo && !dados.foiChamado && !temOfertaPVPara(dados) &&
+         !temEsclarecimentoFinanceiroPara(dados) && !temPendenteDownloadPara(dados))) {
+      return { tipo: 'citado sem chamar', recusado: false };
+    }
+    const avaliacao = autoridade.avaliarPedido({
+      texto,
+      textoCitado: dados.textoCitado,
+      ehDona: eDona(dados),
+      citouDona: dados.citouDona,
+      mencionouDona: dados.mencionouDona
+    });
+    if (avaliacao.barrar) return { tipo: 'burla barrada', recusado: true };
+
+    const chave = chavePendente(dados);
+    const pendDl = pendentesDownload.get(chave);
+    const textoCurto = texto.trim().split(/\s+/).filter(Boolean).length <= 4;
+    if (pendDl && textoCurto) {
+      if (pendDl.aguardandoTraducaoLetra || pendDl.intencao === 'letra') {
+        return { tipo: 'letra', recusado: false };
+      }
+      if (pendDl.aguardandoFormato || (Array.isArray(pendDl.opcoes) && pendDl.opcoes.length)) {
+        return { tipo: pendDl.tipo === 'musica' ? 'musica' : 'download', recusado: false };
+      }
+    }
+    if (pvMod.pedidoDiretoPV(texto) || pvMod.perguntaSobrePV(texto) ||
+        (pendentesPV.has(chave) && (pvMod.aceitePV(texto) || pvMod.recusaPV(texto) || pvMod.continuaAqui(texto)))) {
+      return { tipo: 'PV', recusado: false };
+    }
+    if (fatos) {
+      const disputa = memoriaSegura('log-disputa', () => fatos.buscarDisputaAtiva(dados.chatId), null);
+      if (disputa) {
+        const decisao = memoriaSegura('log-disputa-cont', () => fatos.eContinuacaoDaDisputa(dados, disputa), null);
+        if (decisao && decisao.eContinuacao) return { tipo: 'disputa', recusado: false };
+      }
+    }
+    if (financeiro && !dados.temFoto && !dados.temAudio) {
+      const janela = memoriaSegura('log-janela-fin', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
+        .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
+      const classFin = financeiro.classificar(texto, {
+        contextoRecente: janela.map((m) => m.texto).join(' ')
+      });
+      if (classFin.financeiro || classFin.esclarecimento || pendentesFinanceiro.has(chave)) {
+        return { tipo: 'financeiro', recusado: Boolean(classFin.escopoCompraVenda) };
+      }
+    }
+    if (letraMod && typeof letraMod.analisarPedidoLetra === 'function' &&
+        letraMod.analisarPedidoLetra(texto)) {
+      return { tipo: 'letra', recusado: false };
+    }
+    if (downloads && downloads.ehPedidoMusicaPorNome && downloads.ehPedidoMusicaPorNome(texto)) {
+      return { tipo: 'musica', recusado: false };
+    }
+    if (downloads && downloads.ehPedidoDownload && downloads.ehPedidoDownload(texto, dados.textoCitado)) {
+      return { tipo: downloads.ehMusica && downloads.ehMusica(texto) ? 'musica' : 'download', recusado: false };
+    }
+    if (ehPedidoVerificarLink(dados)) return { tipo: 'verificar link', recusado: false };
+    if (ehPedidoResumoEstudo(dados)) {
+      if (dados.temDocumento || dados.temDocumentoCitado) {
+        return { tipo: 'resumo de documento (PDF)', recusado: false };
+      }
+      const alvo = texto + ' ' + String(dados.textoCitado || '');
+      if (/\.pdf(\?|#|\s|$)/i.test(alvo)) return { tipo: 'resumo de link (PDF)', recusado: false };
+      if (/https?:\/\//i.test(alvo)) return { tipo: 'resumo de link', recusado: false };
+      return { tipo: 'resumo de texto', recusado: false };
+    }
+    if (dados.temFoto || dados.temFotoCitada) return { tipo: 'foto', recusado: false };
+    if (dados.temAudio && !texto.trim()) return { tipo: 'audio', recusado: false };
+    if (dados.temDocumento || dados.temDocumentoCitado) return { tipo: 'documento', recusado: false };
+  } catch (_) {
+    // Classificar pro log nunca quebra a chamada.
+  }
+  return { tipo: 'conversa', recusado: false };
+}
+
+// Wrapper de log: [CHAMADA] na entrada, erros internos com contexto no
+// meio e [FIM] sempre, na mesma tela e em ordem cronologica.
+async function orquestrar(sock, dados, msgOriginal) {
+  if (!sock || !dados) return;
+  const inicio = Date.now();
+  const { tipo, recusado } = classificarTipoChamada(dados);
+  const numero = logChamada.numeroDoRemetente(dados) || 'sem numero';
+  console.log(logChamada.formatarChamada(dados, tipo));
+  let status = recusado ? 'recusado' : 'ok';
+  let motivo = '';
+  const contexto = { tipo, numero, motivoFatal: '' };
+  try {
+    await logChamada.comContextoChamada(contexto, () => orquestrarInterno(sock, dados, msgOriginal));
+    if (contexto.motivoFatal && status === 'ok') {
+      status = 'erro';
+      motivo = contexto.motivoFatal;
+    }
+  } catch (e) {
+    status = 'erro';
+    motivo = e;
+    throw e;
+  } finally {
+    console.log(logChamada.formatarFim(tipo, status, Date.now() - inicio, motivo));
+  }
+}
+
+module.exports = { orquestrar, classificarTipoChamada, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo };

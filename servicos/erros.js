@@ -1,55 +1,52 @@
 // servicos/erros.js
-// Registro centralizado de falhas do Jarvis.
+// Registro centralizado de falhas do Jarvis: uma linha so, na mesma
+// tela/fluxo cronologico do [CHAMADA]/[FIM]. Dentro de uma chamada, a
+// linha carrega tipo + numero; sem stack gigante, sem segredo, sem
+// URL assinada, sem chatId/link/consulta nos extras.
 
-function limparExtras(extras) {
-  if (!extras || typeof extras !== 'object') return {};
+const logChamada = require('../core/logChamada');
 
-  const limpo = {};
+// Extras seguros de mostrar: o resto (chatId, link, url, consulta,
+// videoId, chave...) nunca vai pro console.
+const EXTRAS_SEGUROS = ['tentativa', 'modelo', 'tipo', 'preferenciaTipo'];
 
-  for (const [chave, valor] of Object.entries(extras)) {
-    const nome = chave.toLowerCase();
-
-    if (
-      nome.includes('key') ||
-      nome.includes('token') ||
-      nome.includes('authorization') ||
-      nome.includes('senha') ||
-      nome.includes('password')
-    ) {
-      limpo[chave] = '[oculto]';
-    } else {
-      limpo[chave] = valor;
-    }
+function extrasSeguros(extras) {
+  if (!extras || typeof extras !== 'object') return '';
+  const partes = [];
+  for (const chave of EXTRAS_SEGUROS) {
+    const valor = extras[chave];
+    if (valor === undefined || valor === null || valor === '') continue;
+    partes.push(chave + '=' + String(valor).replace(/[^\w.-]/g, '').slice(0, 40));
   }
+  return partes.length ? ' | ' + partes.join(' ') : '';
+}
 
-  return limpo;
+// So o primeiro frame, arquivo:linha, pra localizar sem despejar stack.
+function primeiroFrame(erro) {
+  const stack = String((erro && erro.stack) || '');
+  const m = stack.match(/\(([^()]+):(\d+):\d+\)/) || stack.match(/at\s+\S+\s+(\S+):(\d+):\d+/);
+  if (!m) return '';
+  const arquivo = m[1].split(/[\\/]/).pop();
+  return arquivo ? ' | ' + arquivo + ':' + m[2] : '';
 }
 
 function registrarErro(contexto, erro, extras = {}) {
   try {
-    const agora = new Date().toLocaleString('pt-BR', {
-      timeZone: 'America/Recife'
-    });
-
-    const mensagem = erro && erro.message ? erro.message : String(erro || 'Erro desconhecido');
-    const stack = erro && erro.stack ? erro.stack : '';
-
+    const motivo = logChamada.sanitizarMotivoErro(erro);
+    if (extras && extras.fatal) logChamada.marcarErroFatal(motivo);
+    const ctx = logChamada.contextoAtual();
+    const onde = ctx && ctx.tipo
+      ? ' | ' + logChamada.sanitizarTipo(ctx.tipo) + ' | ' + (ctx.numero || 'sem numero')
+      : '';
     console.error(
-      '[ERRO] ' + agora +
-      ' | ' + String(contexto || 'sem-contexto') +
-      ' | ' + mensagem
+      '[ERRO]' + onde +
+      ' | ' + String(contexto || 'sem-contexto').replace(/[^\w-]/g, '').slice(0, 60) +
+      ' | ' + motivo +
+      extrasSeguros(extras) +
+      primeiroFrame(erro)
     );
-
-    const extrasLimpos = limparExtras(extras);
-    if (Object.keys(extrasLimpos).length) {
-      console.error('[ERRO extras]', extrasLimpos);
-    }
-
-    if (stack) {
-      console.error(stack);
-    }
   } catch (_) {
-    console.error('[ERRO] Falha ao registrar erro em:', contexto);
+    console.error('[ERRO] Falha ao registrar erro em:', String(contexto || 'sem-contexto'));
   }
 }
 

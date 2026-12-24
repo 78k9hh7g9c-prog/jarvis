@@ -9,6 +9,7 @@ const { conectar } = require('./whatsapp/conexao');
 const { lerMensagem } = require('./whatsapp/leitor');
 const { orquestrar, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara } = require('./core/orquestrador');
 const { registrarErro } = require('./servicos/erros');
+const logChamada = require('./core/logChamada'); // Log console: numero + tipo + fim/erro
 const { enfileirar, jaProcessou } = require('./servicos/fila');
 
 // Memoria curta: janela situacional das 10 ultimas mensagens (so RAM).
@@ -22,10 +23,10 @@ try {
 
 // Erro que escapou de tudo: mostra na tela e continua ligado, não derruba
 process.on('uncaughtException', (e) => {
-  try { registrarErro('index-uncaughtException', e, {}); } catch (e2) { console.error(e); }
+  try { registrarErro('index-uncaughtException', e, {}); } catch (e2) { console.error('[ERRO] ' + logChamada.sanitizarMotivoErro(e)); }
 });
 process.on('unhandledRejection', (e) => {
-  try { registrarErro('index-unhandledRejection', e, {}); } catch (e2) { console.error(e); }
+  try { registrarErro('index-unhandledRejection', e, {}); } catch (e2) { console.error('[ERRO] ' + logChamada.sanitizarMotivoErro(e)); }
 });
 
 async function onMensagem(sock, msg) {
@@ -49,6 +50,12 @@ async function onMensagem(sock, msg) {
     // Só reagir: reação ou figurinha direcionada, só reage com 🫶 e volta, sem chamar o orquestrador e sem passar pela fila.
     // Excecao: "Jarves, sim" aceitando oferta de PV vai para o orquestrador.
     if (dados.soReagir && !respostaOfertaPV) {
+      const inicioReacao = Date.now();
+      const tipoReacao = dados.motivoReacao === 'citado-terceira-pessoa'
+        ? 'citado sem chamar' : 'reacao';
+      console.log(logChamada.formatarChamada(dados, tipoReacao));
+      let statusReacao = 'ok';
+      let motivoReacao = '';
       try {
         const key = {
           remoteJid: dados.chatId,
@@ -62,7 +69,16 @@ async function onMensagem(sock, msg) {
           react: { text: dados.reagirCom || '🫶', key }
         });
       } catch (e) {
-        try { registrarErro('index-soReagir', e, { chatId: dados.chatId }); } catch (e2) { console.error(e); }
+        statusReacao = 'erro';
+        motivoReacao = e;
+        try {
+          await logChamada.comContextoChamada(
+            { tipo: tipoReacao, numero: logChamada.numeroDoRemetente(dados) || 'sem numero' },
+            async () => registrarErro('index-soReagir', e, { chatId: dados.chatId })
+          );
+        } catch (e2) { console.error('[ERRO] index-soReagir | ' + logChamada.sanitizarMotivoErro(e)); }
+      } finally {
+        console.log(logChamada.formatarFim(tipoReacao, statusReacao, Date.now() - inicioReacao, motivoReacao));
       }
       return;
     }
@@ -73,12 +89,12 @@ async function onMensagem(sock, msg) {
       try {
         await orquestrar(sock, dados, msg);
       } catch (e) {
-        try { registrarErro('index-onMensagem-fila', e, { chatId: dados.chatId }); } catch (e2) { console.error(e); }
+        try { registrarErro('index-onMensagem-fila', e, { chatId: dados.chatId }); } catch (e2) { console.error('[ERRO] ' + logChamada.sanitizarMotivoErro(e)); }
         // Não manda nada no WhatsApp aqui, o orquestrador já manda a frase genérica quando o erro é dele
       }
     });
   } catch (e) {
-    try { registrarErro('index-onMensagem', e, {}); } catch (e2) { console.error(e); }
+    try { registrarErro('index-onMensagem', e, {}); } catch (e2) { console.error('[ERRO] ' + logChamada.sanitizarMotivoErro(e)); }
     // Não manda nada no WhatsApp aqui, o orquestrador já manda a frase genérica quando o erro é dele
   }
 }
