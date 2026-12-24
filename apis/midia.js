@@ -20,6 +20,84 @@ function obterMaxAlbumItens() {
   return Number.isFinite(valor) && valor > 0 ? valor : 15; // Usa 15 itens como padrao
 }
 
+// Limpa valor colado do painel: espacos e aspas ao redor nao fazem parte do valor
+function limparValorEnv(valor) {
+  let v = String(valor || '').trim(); // Remove espacos das pontas
+  while (v.length >= 2 && ((v[0] === '"' && v.endsWith('"')) || (v[0] === "'" && v.endsWith("'")))) {
+    v = v.slice(1, -1).trim(); // Tira aspas coladas ao redor
+  }
+  return v;
+}
+
+// Normaliza host da RapidAPI deixando so o hostname, mesmo se colarem URL inteira
+function normalizarHostRapidApi(valor, padrao = '', nomeVar = 'RAPIDAPI_HOST') {
+  const bruto = limparValorEnv(valor); // Valor como veio do .env
+  if (!bruto) return padrao; // Vazio usa o padrao da plataforma
+  let host = bruto;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(host)) {
+    try {
+      host = new URL(host).hostname; // URL inteira colada: fica so o hostname
+    } catch {
+      host = '';
+    }
+  } else {
+    host = host.split(/[/?#]/)[0]; // Tira caminho/query colados depois do host
+  }
+  host = host.split(':')[0].trim().toLowerCase(); // Tira porta e normaliza caixa
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host)) {
+    console.log('[MIDIA] ' + nomeVar + ' invalido no .env, usando host padrao ' + (padrao || '(nenhum)')); // Avisa sem expor valor
+    return padrao; // Host invalido cai pro padrao em vez de quebrar a chamada
+  }
+  return host;
+}
+
+// Normaliza URL de endpoint da RapidAPI: barras duplicadas no caminho e barra
+// final sao limpas; URL invalida/nao absoluta cai pro padrao da plataforma
+function normalizarUrlRapidApi(valor, padrao = '', nomeVar = 'RAPIDAPI_URL') {
+  const bruto = limparValorEnv(valor); // Valor como veio do .env
+  if (!bruto) return padrao; // Vazio usa o padrao da plataforma
+  let candidato = bruto;
+  if (candidato.startsWith('//')) candidato = 'https:' + candidato; // Sem esquema, assume https
+  else if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidato)) candidato = 'https://' + candidato; // Host/caminho colado sem https
+  // Protege placeholder {id} do parser de URL, que o codificaria
+  const protegido = candidato.replace(/\{id\}/gi, '__JARVES_ID__');
+  let parsed;
+  try {
+    parsed = new URL(protegido); // Valida se e URL absoluta de verdade
+  } catch {
+    parsed = null;
+  }
+  const hostValido = parsed && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(parsed.hostname);
+  if (!parsed || !/^https?:$/i.test(parsed.protocol) || !hostValido) {
+    console.log('[MIDIA] ' + nomeVar + ' invalida no .env, usando URL padrao ' + (padrao || '(nenhuma)')); // Avisa sem expor valor
+    return padrao; // Invalida cai pro padrao em vez de quebrar (ex.: new URL do MP3)
+  }
+  parsed.pathname = parsed.pathname.replace(/\/{2,}/g, '/'); // Colapsa // do caminho, preservando https://
+  if (parsed.pathname.length > 1) parsed.pathname = parsed.pathname.replace(/\/+$/, ''); // Tira barra final do caminho
+  return parsed.toString().replace(/__JARVES_ID__/g, '{id}'); // Restaura placeholder
+}
+
+// Escolhe o primeiro host/URL valido entre especifico, generico e padrao
+function resolverParRapidApi(candidatos, padrao, nomeVar, normalizar) {
+  for (const candidato of candidatos) {
+    if (!limparValorEnv(candidato)) continue; // Pula var vazia
+    const normalizado = normalizar(candidato, '', nomeVar); // '' sinaliza invalido
+    if (normalizado) return normalizado; // Primeiro valido vence
+  }
+  return padrao; // Nenhum valido: padrao da plataforma
+}
+
+// Host + caminho final chamado, sem chave e sem query, pra log de diagnostico
+function descreverDestinoLog(host, url) {
+  let caminho = '';
+  try {
+    caminho = new URL(url).pathname; // So o caminho, query com link do usuario fica fora
+  } catch {
+    caminho = '(url invalida)';
+  }
+  return 'host=' + host + ' caminho=' + caminho;
+}
+
 // Extrai o ID de 11 caracteres de um link ou texto do YouTube
 function extrairIdYouTube(entrada = '') {
   const texto = String(entrada || '').trim(); // Remove espacos nas pontas
@@ -49,33 +127,33 @@ function limparLinkSocial(link) {
 // Resolve host, URL e formato da RapidAPI conforme a plataforma do link e variaveis do .env
 function resolverDestinoSocial(urlLimpa, preferenciaTipo = '') {
   const u = String(urlLimpa || '').toLowerCase(); // Normaliza URL para deteccao
-  const hostGenerico = String(process.env.RAPIDAPI_HOST_SOCIAL || '').trim(); // Host social generico opcional
-  const urlGenerica = String(process.env.RAPIDAPI_URL_SOCIAL || '').trim(); // URL social generica opcional
+  const hostGenerico = process.env.RAPIDAPI_HOST_SOCIAL; // Host social generico opcional
+  const urlGenerica = process.env.RAPIDAPI_URL_SOCIAL; // URL social generica opcional
 
   if (u.includes('instagram.com')) {
     return {
-      host: String(process.env.RAPIDAPI_HOST_INSTAGRAM || hostGenerico || 'instagram-downloader-v2-scraper-reels-igtv-posts-stories.p.rapidapi.com').trim(),
-      url: String(process.env.RAPIDAPI_URL_INSTAGRAM || urlGenerica || 'https://instagram-downloader-v2-scraper-reels-igtv-posts-stories.p.rapidapi.com/get-post').trim()
+      host: resolverParRapidApi([process.env.RAPIDAPI_HOST_INSTAGRAM, hostGenerico], 'instagram-downloader-v2-scraper-reels-igtv-posts-stories.p.rapidapi.com', 'RAPIDAPI_HOST_INSTAGRAM/SOCIAL', normalizarHostRapidApi),
+      url: resolverParRapidApi([process.env.RAPIDAPI_URL_INSTAGRAM, urlGenerica], 'https://instagram-downloader-v2-scraper-reels-igtv-posts-stories.p.rapidapi.com/get-post', 'RAPIDAPI_URL_INSTAGRAM/SOCIAL', normalizarUrlRapidApi)
     };
   }
   if (u.includes('tiktok.com')) {
     return {
-      host: String(process.env.RAPIDAPI_HOST_TIKTOK || hostGenerico || 'tiktok-video-audio-downloader-api.p.rapidapi.com').trim(),
-      url: String(process.env.RAPIDAPI_URL_TIKTOK || urlGenerica || 'https://tiktok-video-audio-downloader-api.p.rapidapi.com/json').trim()
+      host: resolverParRapidApi([process.env.RAPIDAPI_HOST_TIKTOK, hostGenerico], 'tiktok-video-audio-downloader-api.p.rapidapi.com', 'RAPIDAPI_HOST_TIKTOK/SOCIAL', normalizarHostRapidApi),
+      url: resolverParRapidApi([process.env.RAPIDAPI_URL_TIKTOK, urlGenerica], 'https://tiktok-video-audio-downloader-api.p.rapidapi.com/json', 'RAPIDAPI_URL_TIKTOK/SOCIAL', normalizarUrlRapidApi)
     };
   }
   if (u.includes('youtube.com') || u.includes('youtu.be')) {
     const formatoConfig = String(process.env.RAPIDAPI_YT_FORMAT || '').trim(); // Qualidade configurada no .env
     const formatoPadrao = preferenciaTipo === 'musica' ? 'mp3' : (formatoConfig || '1080p'); // Define formato do YouTube
     return {
-      host: String(process.env.RAPIDAPI_HOST_YT_VIDEO || 'instagram-tiktok-youtube-downloader.p.rapidapi.com').trim(),
-      url: String(process.env.RAPIDAPI_URL_YT_VIDEO || 'https://instagram-tiktok-youtube-downloader.p.rapidapi.com/youtube/download').trim(),
+      host: normalizarHostRapidApi(process.env.RAPIDAPI_HOST_YT_VIDEO, 'instagram-tiktok-youtube-downloader.p.rapidapi.com', 'RAPIDAPI_HOST_YT_VIDEO'),
+      url: normalizarUrlRapidApi(process.env.RAPIDAPI_URL_YT_VIDEO, 'https://instagram-tiktok-youtube-downloader.p.rapidapi.com/youtube/download', 'RAPIDAPI_URL_YT_VIDEO'),
       formatoYouTube: formatoPadrao
     };
   }
   return {
-    host: hostGenerico || 'auto-download-all-in-one.p.rapidapi.com',
-    url: urlGenerica || 'https://auto-download-all-in-one.p.rapidapi.com/v1/social/autolink'
+    host: normalizarHostRapidApi(hostGenerico, 'auto-download-all-in-one.p.rapidapi.com', 'RAPIDAPI_HOST_SOCIAL'),
+    url: normalizarUrlRapidApi(urlGenerica, 'https://auto-download-all-in-one.p.rapidapi.com/v1/social/autolink', 'RAPIDAPI_URL_SOCIAL')
   }; // Fallback padrao quando plataforma nao e identificada
 }
 
@@ -127,10 +205,11 @@ async function consultarMp3YouTube(idOuLink) {
     throw new Error('RAPIDAPI_KEY nao configurada no .env.'); // Bloqueia chamada sem credencial
   }
 
-  const hostMp3 = String(process.env.RAPIDAPI_HOST_MP3 || 'youtube-mp36.p.rapidapi.com').trim(); // Host do servico MP3
-  const urlMp3 = String(process.env.RAPIDAPI_URL_MP3 || 'https://youtube-mp36.p.rapidapi.com/dl').trim(); // URL do servico MP3
-  const endpoint = new URL(urlMp3); // Monta URL de requisicao
+  const hostMp3 = normalizarHostRapidApi(process.env.RAPIDAPI_HOST_MP3, 'youtube-mp36.p.rapidapi.com', 'RAPIDAPI_HOST_MP3'); // Host do servico MP3
+  const urlMp3 = normalizarUrlRapidApi(process.env.RAPIDAPI_URL_MP3, 'https://youtube-mp36.p.rapidapi.com/dl', 'RAPIDAPI_URL_MP3'); // URL do servico MP3
+  const endpoint = new URL(urlMp3); // Monta URL de requisicao (normalizada, nao quebra)
   endpoint.searchParams.set('id', videoId); // Passa ID do video na query
+  console.log('[MIDIA] mp3 ' + descreverDestinoLog(hostMp3, urlMp3)); // Loga destino sem chave/query
 
   const resp = await fetch(endpoint.toString(), {
     method: 'GET',
@@ -300,7 +379,7 @@ async function consultarMidiaSocial(link, preferenciaTipo = '') {
 
   const destino = resolverDestinoSocial(urlLimpa, preferenciaTipo); // Resolve host, URL e formato
   const videoIdYt = extrairIdYouTube(urlLimpa); // Extrai ID caso o link seja do YouTube
-  console.log('[MIDIA] social link limpo=' + urlLimpa + ' host=' + destino.host); // Loga link e host usados
+  console.log('[MIDIA] social link limpo=' + urlLimpa + ' ' + descreverDestinoLog(destino.host, destino.url)); // Loga link, host e caminho usados
 
   const tentativas = montarTentativasRequisicao(destino, urlLimpa, videoIdYt); // Monta tentativas adequadas
 
@@ -323,7 +402,7 @@ async function consultarMidiaSocial(link, preferenciaTipo = '') {
       const resp = await fetch(t.urlComQuery || destino.url, opcoesFetch); // Envia requisicao com timeout
 
       const textoResp = await resp.text(); // Le corpo textual da resposta
-      console.log('[MIDIA] social tentativa ' + (i + 1) + ' HTTP ' + resp.status + ' resposta=' + textoResp.slice(0, 300)); // Loga status e trecho inicial
+      console.log('[MIDIA] social tentativa ' + (i + 1) + ' ' + descreverDestinoLog(destino.host, t.urlComQuery || destino.url) + ' HTTP ' + resp.status + ' resposta=' + textoResp.slice(0, 300)); // Loga destino, status e trecho inicial
 
       if (!resp.ok) {
         ultimoErro = new Error('API social retornou HTTP ' + resp.status); // Registra falha HTTP
@@ -379,6 +458,9 @@ async function buscarMidia(entrada, preferenciaTipo = '') {
 module.exports = {
   extrairIdYouTube,
   normalizarTipoMidia,
+  normalizarHostRapidApi,
+  normalizarUrlRapidApi,
+  resolverDestinoSocial,
   consultarMp3YouTube,
   consultarMidiaSocial,
   buscarMidia
