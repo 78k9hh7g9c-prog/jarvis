@@ -143,7 +143,7 @@ function detectarContradicoes(trechos) {
 }
 
 // Aponta lacunas objetivas quando os trechos nao trazem dados cobrados pela consulta
-function identificarLacunas(consulta, trechos, contradicoes = []) {
+function identificarLacunas(consulta, trechos, contradicoes = [], termosChave = []) {
   const lacunas = []; // Lista de pontos nao confirmados no material
   const qNorm = normalizarTexto(consulta); // Consulta normalizada
   const baseNorm = normalizarTexto(trechos.map((t) => t.trecho).join(' ')); // Todo o conteudo dos trechos filtrados
@@ -156,6 +156,12 @@ function identificarLacunas(consulta, trechos, contradicoes = []) {
   if (contradicoes.length) {
     lacunas.push('Existem contradicoes entre trechos que exigem cautela antes de concluir.'); // Registra impacto das contradicoes
   }
+
+  const ausentes = termosChave.filter((t) => !baseNorm.includes(t));
+  if (ausentes.length) {
+    lacunas.push('Termos da consulta nao encontrados literalmente nos trechos: ' + ausentes.slice(0, 5).join(', ') + '.'); // Sinaliza termos ausentes na base
+  }
+
   if (/\b(data|quando|ano|prazo|cronograma)\b/.test(qNorm) && !/\b(19|20)\d{2}\b/.test(baseNorm)) {
     lacunas.push('Ano ou data especifica nao consta nos trechos.'); // Lacuna de tempo
   }
@@ -222,7 +228,7 @@ async function refinarTrechos(consulta, trechosBrutos, opcoes = {}) {
 
   if (!normalizados.length) {
     const contradicoes = []; // Sem trechos para comparar contradicoes
-    const lacunas = identificarLacunas(consulta, [], contradicoes); // Registra falta de base
+    const lacunas = identificarLacunas(consulta, [], contradicoes, termosChave); // Registra falta de base
     return {
       ok: false,
       semBase: true,
@@ -271,7 +277,7 @@ async function refinarTrechos(consulta, trechosBrutos, opcoes = {}) {
   }
 
   const contradicoes = detectarContradicoes(selecionados); // Identifica e explica choques entre trechos
-  const lacunas = identificarLacunas(consulta, selecionados, contradicoes); // Detecta lacunas frente ao pedido
+  const lacunas = identificarLacunas(consulta, selecionados, contradicoes, termosChave); // Detecta lacunas frente ao pedido
   const texto = formatarSaidaRefinada(consulta, selecionados, fatos, inferencias, contradicoes, lacunas); // Monta texto estruturado limitado a 5000 chars
 
   return {
