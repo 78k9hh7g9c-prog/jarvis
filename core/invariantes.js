@@ -4,7 +4,7 @@
 // Negrito nao mora aqui: fica em linguagens/formatacao.
 
 const { resolverLinguagem } = require('../linguagens'); // Devolve { nome, dominios, instrucao, posAjuste }
-const { ajustarEmojis, contarEmojis, temClusterEmojis, temEmojiNoMeio } = require('../linguagens/emoji');
+const { ajustarEmojis } = require('../linguagens/emoji');
 const { ajustarFormatacao, temNegritoDuplo, temItalicoDuplo } = require('../linguagens/formatacao');
 const identidade = require('./identidade'); // Trava de identidade: nao inventa modelo/empresa
 
@@ -69,7 +69,7 @@ function aplicarTravasContexto(texto, contexto = {}) {
     }
   }
 
-  if (semBase && !/nao ha base|sem base|nao encontrei base|nao consegui confirmar|nao sei/i.test(saida)) {
+  if (semBase && !/nao ha base|sem base|nao encontrei base|nao consegui confirmar|nao consegui acessar|nao consegui ler|nao consigo resumir|nao vou afirmar|nao sei/i.test(saida)) {
     const avisoSemBase = 'Nao ha base suficiente no material consultado para confirmar isso com seguranca.';
     saida = saida ? saida + '\n\n' + avisoSemBase : avisoSemBase;
   }
@@ -94,48 +94,8 @@ function corrigirResposta(texto, contexto = {}) {
   return saida;
 }
 
-// Valida se a resposta possui problemas de formato ou inconsistencia com o contexto
-function validarResposta(texto, contexto = {}) {
-  const erros = [];
-  if (!texto) {
-    erros.push('resposta vazia');
-    return { ok: false, erros };
-  }
-
-  const linguagem = nomeDaLinguagem(contexto.linguagem || contexto.dominio, texto);
-  const ehLinguagemEspecial = /(^|\+)(programacao|matematica)(\+|$)/.test(linguagem);
-
-  if (!ehLinguagemEspecial && String(texto).includes('|')) erros.push('tem barra vertical');
-  if (!ehLinguagemEspecial && /^\s*---+\s*$/m.test(String(texto))) erros.push('tem linha ---');
-  if (!ehLinguagemEspecial && /^#{1,6}\s/m.test(String(texto))) erros.push('tem titulo com #');
-
-  const tem = contarEmojis(texto);
-  if (tem === 0) erros.push('tem 0 emoji, tem que ter no comeco e, se for longo, no final');
-  if (tem > 2) erros.push('tem mais que 2 emojis, tem que ser so comeco e final');
-  if (temClusterEmojis(texto)) erros.push('tem emojis juntos, tem que ser um em cada ponta');
-  if (temEmojiNoMeio(texto)) erros.push('tem emoji no meio, corpo de explicacao e so negrito');
-
-  if (temNegritoDuplo(texto)) erros.push('tem negrito com **, tem que ser *');
-  if (temItalicoDuplo(texto)) erros.push('tem italico com __, tem que ser _');
-
-  if (contexto && contexto.semBase && !/nao ha base|sem base|nao encontrei base|nao consegui confirmar|nao sei/i.test(String(texto))) {
-    erros.push('falta sinalizacao clara de ausencia de base');
-  }
-
-  if (contexto && Array.isArray(contexto.contradicoes) && contexto.contradicoes.length && !/contradic|diverg|conflit|choque/i.test(String(texto))) {
-    erros.push('falta explicacao de contradicao detectada');
-  }
-
-  return { ok: erros.length === 0, erros };
-}
-
 module.exports = {
   INVARIANTES,
-  validarResposta,
   corrigirResposta,
-  ajustarApresentacao,
-  garantirEmojis: ajustarApresentacao,
-  contarEmojis,
-  temClusterEmojis,
-  temEmojiNoMeio
+  ajustarApresentacao
 };

@@ -2,19 +2,12 @@
 // Modulo de busca de midia para download e busca factual em cadeia de fontes.
 
 const midia = require('./midia'); // Busca no YouTube (so descobre o videoId; MP3 e da API MP3)
-const http = require('http'); // Cliente HTTP nativo do Node.js
-const https = require('https'); // Cliente HTTPS nativo do Node.js
 const { LIMITE_TRECHO, cortarTrecho, buscarNoTavily } = require('./fontes/tavily'); // Fonte primaria Tavily
 const { buscarNoDuckDuckGo } = require('./fontes/duckduckgo'); // Fonte complementar DuckDuckGo
 const { buscarNaWikipedia } = require('./fontes/wikipedia'); // Fonte enciclopedica Wikipedia
-const { validarUrlPublica, criarLookupFixo } = require('../servicos/urlSegura'); // Bloqueia SSRF (rede interna/localhost)
+const { lerLink } = require('../servicos/leituraLink'); // Leitura de link (HTML/texto/PDF) com anti-SSRF
 
 const MAX_TRECHOS_PROVA = 3; // Maximo de trechos retornados na busca factual
-
-// Aguarda um intervalo em milissegundos antes de prosseguir
-function dormir(ms) {
-  return new Promise((r) => setTimeout(r, ms)); // Resolve apos ms milissegundos
-}
 
 // Remove acentos de uma string via decomposicao Unicode
 function tirarAcento(t) {
@@ -24,18 +17,6 @@ function tirarAcento(t) {
 // Normaliza string para comparacoes simples sem acento e em minusculas
 function normalizarTexto(t) {
   return tirarAcento(String(t || '')).toLowerCase().trim(); // Padroniza caixa e acentos
-}
-
-// Valida e formata URL HTTP/HTTPS de forma segura
-function parsearUrlSegura(link) {
-  if (!link) return null; // Link vazio nao e valido
-  try {
-    const u = new URL(String(link).trim()); // Tenta construir objeto URL
-    if (u.protocol === 'http:' || u.protocol === 'https:') return u; // Aceita apenas HTTP e HTTPS
-    return null; // Rejeita outros protocolos
-  } catch {
-    return null; // Rejeita URL malformada
-  }
 }
 
 // Extrai URL http/https e remove pontuacao ou aspas grudadas ao final
@@ -103,48 +84,19 @@ function decidirTipoPorTexto(texto, link) {
   return 'video'; // Fallback padrao
 }
 
-// Verifica se uma URL responde com sucesso ou bloqueio esperado de bot (403/429/405).
-// So conecta em destino publico validado (anti-SSRF); nao segue redirecionamento.
-async function verificarLink(link) {
-  const validacao = await validarUrlPublica(link); // Confere esquema, host e IPs resolvidos
-  if (!validacao.ok) return false; // Rejeita URL invalida ou de rede interna sem conectar
-  const url = validacao.url; // URL ja validada
-  const lookup = criarLookupFixo(validacao.enderecos); // Conecta so nos IPs validados
-
-  return new Promise((resolve) => {
-    const lib = url.protocol === 'http:' ? http : https; // Seleciona modulo conforme esquema
-
-    const tentar = (metodo, headers, jaTentouGet) => {
-      const req = lib.request(url, { method: metodo, headers, timeout: 8000, lookup }, (res) => {
-        const codigo = res.statusCode || 0; // Status HTTP
-        res.resume(); // Descarta corpo para liberar socket
-        if (codigo >= 200 && codigo < 400) return resolve(true); // Resposta valida
-        if ([403, 429, 405].includes(codigo)) return resolve(true); // Bloqueio comum indica existencia
-        if (metodo === 'HEAD' && !jaTentouGet) {
-          return tentar('GET', { Range: 'bytes=0-0', 'User-Agent': 'Mozilla/5.0' }, true); // Tenta GET parcial de 1 byte
-        }
-        resolve(false); // Link indisponivel
-      });
-      req.on('timeout', () => {
-        req.destroy(); // Destroi requisicao estourada
-        if (metodo === 'HEAD' && !jaTentouGet) {
-          tentar('GET', { Range: 'bytes=0-0', 'User-Agent': 'Mozilla/5.0' }, true); // Tenta GET no timeout do HEAD
-        } else {
-          resolve(false); // Timeout definitivo
-        }
-      });
-      req.on('error', () => {
-        if (metodo === 'HEAD' && !jaTentouGet) {
-          tentar('GET', { Range: 'bytes=0-0', 'User-Agent': 'Mozilla/5.0' }, true); // Tenta GET no erro do HEAD
-        } else {
-          resolve(false); // Erro definitivo de rede
-        }
-      });
-      req.end(); // Finaliza requisicao
-    };
-
-    tentar('HEAD', { 'User-Agent': 'Mozilla/5.0' }, false); // Inicia verificacao via HEAD
-  });
+// Verifica um link de verdade: abre e le o conteudo (HTML, texto
+// puro ou PDF, seguindo redirect com anti-SSRF). Devolve o texto
+// lido pra conferir afirmacao/resumir, ou o motivo honesto da falha.
+async function verificarLink(link, opcoes = {}) {
+  const leitura = await lerLink(link, opcoes);
+  return {
+    ok: leitura.ok,
+    abre: leitura.ok,
+    texto: leitura.texto || '',
+    tipo: leitura.tipo || '',
+    urlFinal: leitura.urlFinal || link,
+    motivo: leitura.motivo
+  };
 }
 
 // --- Musica por nome: pontuacao de certeza ---
@@ -284,32 +236,6 @@ async function buscarVideo(nome) {
   }
 }
 
-// Resolve o fluxo de busca para download: valida link direto ou busca por nome
-async function buscarLinkParaDownload(texto) {
-  const link = extrairLink(texto);
-  if (link) {
-    const abre = await verificarLink(link);
-    if (!abre) return { erro: 'Esse link nao abriu. Manda outro.' };
-    return { link, tipo: decidirTipoPorTexto(texto, link), verificado: true };
-  }
-  const nome = limparNome(texto);
-  if (!nome) return { precisaNome: true };
-  const tipo = decidirTipoPorTexto(texto, '');
-  if (tipo === 'musica') {
-    const res = await buscarMusica(nome);
-    if (res.erroBusca) return { erro: res.erro };
-    if (res.certeza && res.escolhida) {
-      return { link: res.escolhida.link, tipo, verificado: true, titulo: res.escolhida.titulo };
-    }
-    if (!res.opcoes.length) return { erro: 'Não achei por esse nome. Manda o nome certinho, com o artista se souber. 🤨' };
-    return { precisaEscolha: true, opcoes: res.opcoes, tipo };
-  }
-  const res = await buscarVideo(nome);
-  if (res.erroBusca) return { erro: 'A busca falhou agora. Tenta de novo daqui a pouco. 🙄' };
-  if (!res.opcoes.length) return { erro: 'Nao achei.' };
-  return { precisaEscolha: true, opcoes: res.opcoes, tipo };
-}
-
 // Coleta chaves TAVILY_API_KEY_1, TAVILY_API_KEY_2... em ordem sem duplicar
 function obterChavesTavily() {
   const chaves = []; // Lista ordenada de chaves
@@ -404,29 +330,6 @@ async function buscarParaProvar(termo, limite = MAX_TRECHOS_PROVA) {
   return itens.slice(0, maxItens); // Retorna no maximo 3 trechos { titulo, trecho, link }
 }
 
-// Mantem compatibilidade devolvendo apenas links verificados a partir da busca factual
-async function buscarLinksParaProvar(termo, limite = 2) {
-  const q = limparNome(termo) || String(termo || '').trim(); // Limpa consulta
-  if (!q) return { links: [] }; // Sem termo retorna vazio
-
-  const tentar = async (tentativa) => {
-    const itens = await buscarParaProvar(q, Math.min(Math.max(Number(limite) || 2, 1), MAX_TRECHOS_PROVA)); // Busca trechos com fonte
-    const verificados = []; // Links validados
-    for (const item of itens) {
-      if (verificados.length >= limite) break; // Respeita limite pedido
-      const ok = await verificarLink(item.link); // Confirma acessibilidade do link
-      if (ok && !verificados.includes(item.link)) verificados.push(item.link); // Adiciona link verificado
-    }
-    if (!verificados.length && tentativa === 1) {
-      await dormir(2000); // Aguarda 2s para unica repeticao
-      return tentar(2); // Repete uma vez
-    }
-    return { links: verificados }; // Devolve links verificados
-  };
-
-  return tentar(1); // Executa primeira tentativa
-}
-
 // Interpreta escolha numerada/ordinal (1, 2, 3) ou pedido de nova busca quando a mensagem cita a pergunta do bot
 function escolherOpcao(opcoes, resposta, ehRespostaMarcada) {
   const t = normalizarTexto(resposta); // Normaliza resposta
@@ -467,10 +370,8 @@ module.exports = {
   decidirMusica,
   buscarMusica,
   buscarVideo,
-  buscarLinkParaDownload,
   escolherOpcao,
   verificarLink,
   buscarParaProvar,
   buscarFatos: buscarParaProvar,
-  buscarLinksParaProvar
 };

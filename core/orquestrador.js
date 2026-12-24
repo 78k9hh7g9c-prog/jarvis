@@ -347,24 +347,74 @@ function resolverContextoLinguagemComCitado(dados) {
   return resolvidoTexto; // Retorna resultado base
 }
 
-// Identifica pedido EXPLICITO de resumo de estudo/material. So o texto
-// atual conta: palavra solta no citado ("Resumo rapido do que rolou...")
-// nao dispara, link sozinho nao dispara, e pergunta sobre PV/conversa
-// nunca cai aqui (bug visto ao vivo: "O que voce mandou no PV?").
+// Identifica pedido EXPLICITO de resumo. So o texto atual conta:
+// palavra solta no citado nao dispara, link sozinho nao dispara, e
+// pergunta sobre PV/conversa nunca cai aqui. "Resume isso ai" e
+// variantes naturais tambem sao pedido (alvo resolvido a parte).
 function ehPedidoResumoEstudo(dados) {
   if (!resumoEstudoMod || typeof resumoEstudoMod.lerEResumirEstudo !== 'function') return false;
   const texto = String(dados && dados.texto ? dados.texto : '').trim();
   if (!texto) return false;
   if (pvMod.perguntaSobrePV(texto)) return false;
-  const t = textoUtil.normalizar(texto);
+  const t = textoUtil.normalizar(texto).replace(/\bjarv\w*\b/g, '').trim();
   const temLink = /https?:\/\//i.test(texto);
+  // Variantes naturais: "resume isso ai", "resume ai", "faz resumo disso".
+  if (/^(resume|resumir|resuma)\s+(isso|esse|essa|ai|aqui|disso|desse|dessa|pra mim|para mim)\b/.test(t)) return true;
+  if (/^(faz|faca|manda|quero|preciso( de)?)\s+(um\s+)?(resumo|resenha|sintese)\s+(disso|desse|dessa|deste|desta|do|da|de|pra mim|para mim|ai|aqui)\b/.test(t)) return true;
+  if (/^(resume|resumir|resuma|resumo)\s*$/.test(t)) return true;
   const pedeResumo = /\b(resume|resumir|resuma|resumo|resenha|sintetiza|sintese)\b/.test(t);
-  const objetoEstudo = /\b(link|texto|estudo|artigo|paper|material|capitulo|aula|isso|esse|essa|este|esta)\b/.test(t);
+  const objetoEstudo = /\b(link|texto|estudo|artigo|paper|material|capitulo|aula|isso|esse|essa|este|esta|pdf)\b/.test(t);
   if (pedeResumo && (objetoEstudo || temLink || /\b(faz|faca|manda|quero|preciso)\b[^.?!]{0,20}\b(resumo|resenha|sintese)\b/.test(t))) return true;
-  // Estudo/material com verbo de leitura explicito, sem palavra "resumo".
   if (/\b(estudo|material|artigo|paper)\b/.test(t) &&
       /\b(le|ler|explica|explicar|analisa|analisar|estuda|estudar)\b/.test(t)) return true;
   return false;
+}
+
+// Alvo do "resume isso ai": 1) mensagem citada (link/PDF/texto nela),
+// 2) link ou texto longo na propria mensagem, 3) ultimo link/texto
+// longo claro da janela das 10. Ambiguo (dois alvos recentes
+// diferentes) ou nenhum: pergunta, sem inventar.
+function resolverAlvoResumo(dados, janela) {
+  const texto = String((dados && dados.texto) || '');
+  const citado = String((dados && dados.textoCitado) || '').trim();
+  const linkDe = (txt) => {
+    const m = String(txt || '').match(/https?:\/\/[^\s)\]}]+/i);
+    return m ? m[0].replace(/[.,;!?)\]"']+$/, '') : '';
+  };
+  if (citado) {
+    const linkCitado = linkDe(citado);
+    if (linkCitado) return { entrada: linkCitado, origemAlvo: 'citado_link' };
+    if (citado.length >= 40) return { entrada: citado, origemAlvo: 'citado_texto' };
+  }
+  const linkProprio = linkDe(texto);
+  if (linkProprio) return { entrada: texto, origemAlvo: 'proprio_link' };
+  const semComando = texto.replace(/^\s*(jarv\w*[,:\s]+)?(resume|resumir|resuma|faz|faca|manda|quero|preciso)[^.:\n]{0,40}?(?::|-|\n|$)\s*/i, '').trim();
+  if (semComando.length >= 120) return { entrada: semComando, origemAlvo: 'proprio_texto' };
+  const candidatos = [];
+  for (const msg of (Array.isArray(janela) ? janela : []).slice().reverse()) {
+    const txt = String((msg && msg.texto) || '').trim();
+    if (!txt || txt === texto.trim()) continue;
+    if (msg.quem === 'bot') continue;
+    const link = linkDe(txt);
+    if (link) candidatos.push({ entrada: link, origemAlvo: 'janela_link' });
+    else if (txt.length >= 200) candidatos.push({ entrada: txt, origemAlvo: 'janela_texto' });
+    if (candidatos.length >= 2) break;
+  }
+  if (candidatos.length === 1) return candidatos[0];
+  if (candidatos.length >= 2 && candidatos[0].entrada !== candidatos[1].entrada) {
+    return { ambiguo: true, pergunta: 'Resumir o que exatamente? Manda o link, cita a mensagem ou cola o texto. 🙄' };
+  }
+  if (candidatos.length >= 1) return candidatos[0];
+  return { ambiguo: true, pergunta: 'Resumir o que exatamente? Manda o link, cita a mensagem ou cola o texto. 🙄' };
+}
+
+// "Isso e verdade? [link]": abre o link pra conferir de verdade.
+function ehPedidoVerificarLink(dados) {
+  const texto = String((dados && dados.texto) || '');
+  const citado = String((dados && dados.textoCitado) || '');
+  if (!/https?:\/\//i.test(texto + ' ' + citado)) return false;
+  const t = textoUtil.normalizar(texto);
+  return /\b(e verdade|isso e verdade|verdade isso|confere|conferir|verifica|verificar|checa|checar|fake|boato|procede|e real|real isso)\b/.test(t);
 }
 
 // Busca midia por nome: devolve o resultado completo (certeza/opcoes/erro).
@@ -1595,8 +1645,39 @@ async function orquestrar(sock, dados, msgOriginal) {
         } else {
           textoResposta = await llm.responder((dados.texto || 'Descreva essa foto') + instrucaoLinguagem, dados.textoCitado); // Fallback direto no LLM
         }
+      } else if (ehPedidoVerificarLink(dados) && busca && typeof busca.verificarLink === 'function') {
+        const linkVerificar = busca.extrairLink(dados.texto + ' ' + (dados.textoCitado || ''));
+        const leitura = await busca.verificarLink(linkVerificar);
+        if (!leitura.ok) {
+          // Aviso honesto ja diz tudo: sem semBase pra nao duplicar.
+          contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [linkVerificar] };
+          textoResposta = 'Nao consegui abrir esse link pra conferir (' + leitura.motivo + '), entao nao vou afirmar se e verdade sem ler. Cola o texto aqui que eu confiro. 🙄';
+        } else {
+          const afirmacao = String(dados.texto || '').replace(/https?:\/\/[^\s]+/gi, ' ').trim();
+          const trechos = await prepararBaseFactual(afirmacao || leitura.texto.slice(0, 200));
+          contextoInvariantes = {
+            semBase: false,
+            contradicoes: trechos.contradicoes,
+            linksPermitidos: [linkVerificar, leitura.urlFinal, ...trechos.linksPermitidos].filter(Boolean)
+          };
+          textoResposta = await llm.responder(
+            'A pessoa perguntou se isso e verdade e mandou um link. Confira usando SOMENTE o conteudo lido do link e os trechos de busca abaixo. Diga o que o link afirma, se a busca confirma, contradiz ou nao confirma, sem inventar.' +
+            '\n\nPergunta: ' + dados.texto +
+            '\n\nConteudo lido do link (' + leitura.tipo + '):\n' + leitura.texto.slice(0, 6000) +
+            (trechos.blocoRefinado ? '\n\nTrechos de busca:\n' + trechos.blocoRefinado : '\n\nBusca nao trouxe trecho util pra confirmar por fora.') +
+            instrucaoLinguagem,
+            dados.textoCitado
+          );
+        }
       } else if (ehPedidoResumoEstudo(dados)) {
-        const entradaEstudo = String(dados.texto || dados.textoCitado || '').trim(); // Conteudo de estudo enviado ou citado
+        const janelaResumo = memoriaSegura('janela-resumo', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
+          .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
+        const alvoResumo = resolverAlvoResumo(dados, janelaResumo);
+        if (alvoResumo.ambiguo) {
+          contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [] };
+          textoResposta = alvoResumo.pergunta;
+        } else {
+        const entradaEstudo = alvoResumo.entrada;
         const resEstudo = await resumoEstudoMod.lerEResumirEstudo(entradaEstudo, {
           gerarResumo: async (promptEstrito, meta) => {
             let baseFinal = promptEstrito; // Prompt estrito padrao
@@ -1616,12 +1697,15 @@ async function orquestrar(sock, dados, msgOriginal) {
         }); // Executa leitura e resumo sem inventar dados ausentes
 
         if (!resEstudo || !resEstudo.ok) {
-          contextoInvariantes.semBase = true; // Marca ausencia de base segura
-          textoResposta = (resEstudo && resEstudo.aviso) || 'Nao consegui ler o conteudo do estudo para resumir sem inventar.'; // Devolve aviso objetivo quando nao ha base segura
+          // Aviso honesto ja diz tudo: sem semBase, senao a trava final
+          // cola um segundo aviso ("nao ha base suficiente...").
+          contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [] };
+          textoResposta = (resEstudo && resEstudo.aviso) || 'Nao consegui ler o conteudo do estudo para resumir sem inventar. 🙄';
         } else {
           textoResposta = resEstudo.aviso
             ? (resEstudo.aviso + '\n\n' + resEstudo.resumo).trim()
-            : resEstudo.resumo; // Inclui aviso de limitacao caso a leitura tenha sido parcial
+            : resEstudo.resumo;
+        }
         }
       } else if (dados.temAudio && !dados.texto) {
         textoResposta = 'Recebi teu audio, mas ainda nao consigo transcrever audio sozinho. Manda em texto que eu respondo na hora.'; // Aviso claro para audio sem texto
@@ -1730,4 +1814,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo };
+module.exports = { orquestrar, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink };
