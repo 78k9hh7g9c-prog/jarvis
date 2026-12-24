@@ -5,7 +5,7 @@
   "type": "commonjs",
   "scripts": {
     "start": "node index.js",
-    "test": "node --test ferramentas/memoria/memoria.test.js core/luares.test.js core/autoridade.test.js core/pv.test.js whatsapp/pessoas.test.js"
+    "test": "node --test \"testes/*.test.js\""
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^7.0.2",
