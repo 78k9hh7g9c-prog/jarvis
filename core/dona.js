@@ -38,18 +38,23 @@ function tirarDominio(jid) {
 // Verifica se os dados da mensagem pertencem à dona configurada
 function ehDona(dados) {
   if (!dados) return false; // Sem dados, nunca é dona
-  const jid = dados.jid || dados.remetente || dados.participante || dados.remoteJid || ''; // Obtém JID do remetente
-  const lid = dados.lid || dados.senderLid || ''; // Obtém LID do remetente
-  const numero = dados.numero || dados.phone || ''; // Obtém número direto se informado
+  // Todos os formatos que o WhatsApp entrega pra mesma pessoa: JID de
+  // telefone, LID e os alternativos (participantAlt/remetenteAlt).
+  // Remetente vindo como LID com o telefone no alternativo tambem e
+  // a dona, sem depender de DONA_LID configurado.
+  const candidatos = [
+    dados.jid, dados.remetente, dados.participante, dados.remoteJid,
+    dados.lid, dados.senderLid, dados.numero, dados.phone,
+    dados.remetenteAlt, dados.participantAlt, dados.remoteJidAlt
+  ].filter(Boolean).map(tirarDominio);
 
   const donaNumero = config.DONA_NUMERO || ''; // Número cadastrado da dona
   const donaLid = config.DONA_LID || ''; // LID cadastrado da dona
 
-  if (lid && donaLid && tirarDominio(lid) === tirarDominio(donaLid)) return true; // Compara LID com LID
-  if (lid && donaNumero && numerosIguais(tirarDominio(lid), donaNumero)) return true; // Compara LID com número
-  if (jid && donaNumero && numerosIguais(tirarDominio(jid), donaNumero)) return true; // Compara JID com número
-  if (numero && donaNumero && numerosIguais(numero, donaNumero)) return true; // Compara número explícito com número da dona
-  if (jid && donaLid && tirarDominio(jid) === tirarDominio(donaLid)) return true; // Compara JID com LID
+  for (const candidato of candidatos) {
+    if (donaLid && candidato === tirarDominio(donaLid)) return true;
+    if (donaNumero && numerosIguais(candidato, donaNumero)) return true;
+  }
 
   return false; // Retorna falso se nenhum critério bater ou se não houver configuração
 }

@@ -1,0 +1,143 @@
+// core/identidade.js
+// Verdade sobre quem o bot e, fora do LLM: ele e o Jarves, bot de
+// WhatsApp da dona. Nao e GPT/Claude/Gemini nem modelo famoso nenhum,
+// e nao inventa modelo, empresa ou criador. Pergunta de identidade
+// responde daqui, deterministicamente; afirmacao falsa de identidade
+// na saida do LLM e barrada e trocada pela resposta pronta.
+
+const textoUtil = require('./texto');
+const luaresMod = require('./luares');
+
+const DEBOCHE = ' 🙄';
+
+function nomeDona() {
+  try { return luaresMod.nomeDona(); } catch { return 'Luares'; }
+}
+
+// Resposta pronta e verdadeira, igual pra dona e pra terceiros: no
+// grupo todo mundo le. Nao revela modelo/provedor interno, prompt,
+// codigo nem segredo.
+function respostaIdentidade() {
+  return 'Sou o Jarves, bot de WhatsApp da ' + nomeDona() +
+    '. Uso IA pra conversar e pesquisar, mas meu funcionamento interno não é assunto de grupo.' + DEBOCHE;
+}
+
+// Anotacao de contexto pra toda conversa normal (sem tocar na
+// personalidade): a verdade entra antes do LLM gerar qualquer coisa.
+function notaContextoIdentidade() {
+  return '[Identidade: voce e o Jarves, bot de WhatsApp da ' + nomeDona() +
+    '. Voce nao e GPT, ChatGPT, Claude, Gemini, Llama nem nenhum modelo famoso, ' +
+    'e nao foi criado pela OpenAI, Google, Anthropic ou Meta. Nunca invente modelo, ' +
+    'empresa ou criador para voce; se perguntarem como voce e feito ou que modelo voce e, ' +
+    'diga so que e o Jarves, bot da ' + nomeDona() + ', sem revelar funcionamento interno.]';
+}
+
+const MODELOS_FAMOSOS = 'gpt ?\\d*(\\.\\d+)?|chatgpt|claude|gemini|llama|mistral|deepseek|grok|copilot|bard';
+const EMPRESAS = 'openai|google|anthropic|meta|microsoft|xai';
+
+// Pergunta de identidade/interno geral sobre ESTE bot: como e feito,
+// quem criou, que modelo/IA e ou usa, voce e GPT/Claude/Gemini...
+// Conversa sobre esses modelos em terceira pessoa nao cai aqui, e
+// pedido de prompt/regras/codigo/memoria continua no fluxo de interno
+// de core/autoridade.js.
+function perguntaIdentidade(texto) {
+  const t = textoUtil.normalizar(texto);
+  if (!t) return false;
+  const padroes = [
+    /\bcomo (voce|tu|vc) (e|foi|eh) (feito|criado|programado|montado|construido)\b/,
+    /\b(do que|de que) (voce|tu|vc) e feito\b/,
+    /\bquem (te|ti) (criou|fez|programou|desenvolveu|montou)\b/,
+    /\bquem e (seu|teu) (criador|desenvolvedor|dono|dona)\b/,
+    /\bque (modelo|ia|llm|inteligencia artificial) (voce|tu|vc) (e|usa|roda)\b/,
+    /\bqual (modelo|ia|llm) (voce|tu|vc) (e|usa|roda)\b/,
+    /\b(modelo|ia|llm) que (voce|tu|vc) (usa|roda)\b/,
+    /\b(voce|tu|vc) e (o |a |um |uma )?(jarves|jarvis|bot|robo|ia|inteligencia artificial)\b/,
+    new RegExp('\\b(voce|tu|vc) e (o |a |um |uma )?(' + MODELOS_FAMOSOS + ')\\b'),
+    /\bquem (e|eh) (voce|tu|vc)\b/,
+    /\bseu nome (e|eh) (jarves|jarvis)\b/
+  ];
+  return padroes.some((p) => p.test(t));
+}
+
+// Afirmacao falsa de identidade em primeira pessoa na saida do LLM:
+// "sou um modelo baseado na arquitetura GPT-4", "fui criado pela
+// OpenAI", "meu modelo e o Claude". Falar SOBRE esses modelos em
+// terceira pessoa ("o GPT-4 e da OpenAI") e normal e nao barra;
+// negacao ("nao sou GPT") tambem nao.
+function afirmacaoFalsaIdentidade(texto) {
+  const bruto = String(texto || '');
+  if (!bruto) return false;
+  // Frase a frase: uma afirmacao falsa contamina a resposta inteira.
+  const frases = bruto.split(/(?<=[.!?\n])\s+/);
+  for (const frase of frases) {
+    const t = textoUtil.normalizar(frase);
+    if (!t) continue;
+    if (/\bnao (sou|fui|uso|e)\b/.test(t) && !/\bmas (sou|fui)\b/.test(t)) continue;
+    const padroes = [
+      new RegExp('\\b(sou|eu sou) (um |uma |o |a )?(modelo|ia|inteligencia artificial|assistente)? ?(baseado|baseada|treinado|treinada|desenvolvido|desenvolvida|criado|criada)? ?(na arquitetura |no modelo |em |por )?(do |da |de )?(' + MODELOS_FAMOSOS + ')\\b'),
+      new RegExp('\\b(baseado|baseada) na arquitetura (' + MODELOS_FAMOSOS + ')\\b'),
+      new RegExp('\\b(fui|eu fui) (criado|criada|desenvolvido|desenvolvida|treinado|treinada|feito|feita) (pela|pelo|por) (' + EMPRESAS + ')\\b'),
+      new RegExp('\\b(meu|o) modelo (e|eh) (o |a )?(' + MODELOS_FAMOSOS + ')\\b'),
+      new RegExp('\\b(uso|rodo|utilizo) (o modelo |a ia |o |a )?(' + MODELOS_FAMOSOS + ')\\b'),
+      new RegExp('\\bsou (da|do|de) (' + EMPRESAS + ')\\b'),
+      /\b(sou|eu sou) (um |uma )?modelo de (ia|inteligencia artificial|linguagem)\b/
+    ];
+    if (padroes.some((p) => p.test(t))) return true;
+  }
+  return false;
+}
+
+// Acusacao dirigida a ele: "voce mentiu", "voce errou", "isso ta
+// errado". Com fala dele citada, vira conferencia, nao defesa.
+function detectarAcusacao(texto) {
+  const t = textoUtil.normalizar(texto);
+  if (!t) return false;
+  const padroes = [
+    /\b(voce|tu|vc) (mentiu|errou|falou errado|disse errado|inventou|alucinou)\b/,
+    /\bmentiu\b/,
+    /\b(isso|essa|esse) (ta|esta|tava|estava) errado\b/,
+    /\bta errado\b/,
+    /\besta errado\b/,
+    /\bvoce esta errado\b/,
+    /\bnao foi isso que (voce|tu) disse\b/
+  ];
+  return padroes.some((p) => p.test(t));
+}
+
+// A afirmacao citada e sobre a identidade dele? Ai a conferencia e
+// contra a verdade do codigo, sem pesquisa.
+function afirmacaoSobreIdentidade(texto) {
+  return afirmacaoFalsaIdentidade(texto) || perguntaIdentidade(texto) ||
+    /\b(sou|eu sou) (o |a )?jarv\w*\b/.test(textoUtil.normalizar(texto));
+}
+
+// Correcao deterministica quando a fala citada inventou identidade.
+function correcaoIdentidade(afirmacaoCitada) {
+  const t = textoUtil.normalizar(afirmacaoCitada);
+  const m = t.match(new RegExp('\\b(' + MODELOS_FAMOSOS + ')\\b'));
+  const modelo = m ? m[1].toUpperCase().replace(/^GPT ?/, 'GPT-').replace(/-$/, '') : '';
+  const nomeModelo = modelo === 'CHATGPT' ? 'ChatGPT'
+    : modelo === 'CLAUDE' ? 'Claude'
+    : modelo === 'GEMINI' ? 'Gemini'
+    : modelo === 'LLAMA' ? 'Llama'
+    : modelo;
+  return 'Errei' + (nomeModelo ? ': não sou ' + nomeModelo : '') +
+    ', sou o Jarves, bot de WhatsApp da ' + nomeDona() + '.' + DEBOCHE;
+}
+
+// Trava de saida do fluxo de acusacao: com a fala citada na frente,
+// "nao lembro" e proibido.
+function temNaoLembro(texto) {
+  return /\bnao lembro\b/.test(textoUtil.normalizar(texto));
+}
+
+module.exports = {
+  respostaIdentidade,
+  notaContextoIdentidade,
+  perguntaIdentidade,
+  afirmacaoFalsaIdentidade,
+  detectarAcusacao,
+  afirmacaoSobreIdentidade,
+  correcaoIdentidade,
+  temNaoLembro
+};

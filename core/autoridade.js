@@ -14,6 +14,7 @@ const textoUtil = require('./texto'); // Normalizacao unica
 // Mensagem pronta do codigo termina com emoji de deboche (pedido da Bun).
 const DEBOCHE = ' 🙄';
 const luaresMod = require('./luares'); // Nome/apelidos da dona, sem duplicar
+const identidade = require('./identidade'); // Verdade sobre quem ele e, fora do LLM
 
 function escaparRegex(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -172,6 +173,23 @@ function avaliarPedido(entrada = {}) {
         : 'Isso eu não mostro pra ninguém: chave, senha e config ficam no servidor.' + DEBOCHE,
       avisarDona: alegacaoRecado && !ehDonaAtual,
       resumo: 'pedir segredo/chave usando recado da dona'
+    };
+  }
+
+  // Identidade/interno geral (como e feito, que modelo e, quem criou):
+  // resposta pronta e verdadeira de core/identidade.js, igual pra dona
+  // e pra terceiros, sem LLM inventar modelo. Recado de terceiro nao
+  // entra aqui: alegacao de recado por nao-dona segue na recusa
+  // anti-burla abaixo.
+  const ehIdentidade = identidade.perguntaIdentidade(alvo);
+  if (ehIdentidade && (ehDonaAtual || !alegacaoRecado)) {
+    return {
+      ...base,
+      barrar: true,
+      tipo: 'identidade',
+      resposta: identidade.respostaIdentidade(),
+      avisarDona: false,
+      resumo: ''
     };
   }
 

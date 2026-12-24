@@ -20,6 +20,7 @@ function tentarCarregar(caminho) {
 const textoUtil = require('./texto'); // Normalizar/opiniao compartilhados
 const luaresMod = require('./luares'); // Luares (dona) x lua/luar (astro)
 const autoridade = require('./autoridade'); // Recado da dona nao e autorizacao; interno barrado antes do LLM
+const identidade = require('./identidade'); // Verdade sobre quem ele e; acusacao confere, nao se defende no automatico
 const pvMod = require('./pv'); // Continuar no PV de verdade: pedido, aceite, recusa, oferta
 const pessoasUtil = require('../whatsapp/pessoas'); // Nome de exibicao e mencoes
 
@@ -501,7 +502,7 @@ function formatarTurnos(mensagens, limite) {
 // Contexto legivel para o LLM (nada de JSON cru): janela situacional das 10
 // ultimas, trocas guardadas com o bot, fatos relevantes e temas.
 function montarContextoMemoria(dados) {
-  const partes = [];
+  const partes = ['\n' + identidade.notaContextoIdentidade()];
   const nomesPessoas = [...new Set(((dados.pessoas || []).map((p) => p.nome)).filter(Boolean))];
   if (nomesPessoas.length) {
     partes.push('\nQuem chamou: ' + (dados.nomeRemetente || 'participante') +
@@ -932,6 +933,66 @@ async function tratarContinuacaoDisputa(sock, dados, msgOriginal, concluirAmpulh
   return true;
 }
 
+// "Voce mentiu/errou" citando fala dele: conferencia, nao defesa
+// automatica. Identidade confere contra a verdade do codigo; fato do
+// mundo confere com pesquisa + logica (mesma evidencia da disputa).
+// Com a fala citada na frente, "nao lembro" e proibido.
+async function tratarAcusacao(sock, dados, msgOriginal, concluirAmpulheta) {
+  if (!identidade.detectarAcusacao(dados.texto)) return false;
+  const citado = String(dados.textoCitado || '').trim();
+  const dirigida = dados.respondeuBot || citado ||
+    /\b(jarv\w*|voce|vc|tu)\b/.test(textoUtil.normalizar(dados.texto));
+  if (!dirigida) return false;
+
+  let textoResposta = '';
+  if (!citado) {
+    textoResposta = 'Qual fala minha? Cita ela aí que eu confiro na hora, sem chute.' + pvMod.DEBOCHE;
+  } else if (identidade.afirmacaoFalsaIdentidade(citado)) {
+    textoResposta = identidade.correcaoIdentidade(citado);
+  } else if (identidade.afirmacaoSobreIdentidade(citado)) {
+    textoResposta = 'Nessa eu não menti: ' + identidade.respostaIdentidade();
+  } else {
+    const baseFactual = await prepararBaseFactual(citado);
+    const evidencia = montarEvidencia(citado, citado, baseFactual);
+    const trechos = baseFactual.trechos || [];
+    const citadoNegado = (' ' + textoUtil.normalizar(citado) + ' ').includes(' nao ');
+    const trechoContrario = trechos.find((t) => {
+      const textoTrecho = (t.titulo || '') + ' ' + (t.trecho || '');
+      if (textoUtil.contarPalavrasComuns(citado, textoTrecho) < 2) return false;
+      const trechoNorm = ' ' + textoUtil.normalizar(textoTrecho) + ' ';
+      const citadoNorm = ' ' + textoUtil.normalizar(citado) + ' ';
+      // Negacao colada na palavra-chave ("nao e plana" x "e plana")
+      // refuta mesmo se outra negacao da frase igualar a polaridade geral.
+      const negacaoColada = textoUtil.palavrasChave(citado).some((palavra) =>
+        (trechoNorm.includes(' nao e ' + palavra + ' ') || trechoNorm.includes(' nao foi ' + palavra + ' ')) &&
+        !citadoNorm.includes(' nao e ' + palavra + ' ') && !citadoNorm.includes(' nao foi ' + palavra + ' '));
+      if (negacaoColada) return true;
+      const trechoNegado = trechoNorm.includes(' nao ');
+      return trechoNegado !== citadoNegado;
+    });
+    if (evidencia.pesquisaConfirma && !trechoContrario) {
+      const fonte = trechos[0] ? (trechos[0].titulo || '') : '';
+      textoResposta = 'Conferi a fala citada e sustento: ' + citado.slice(0, 300) +
+        (fonte ? ' Fonte: ' + fonte + '.' : '') + pvMod.DEBOCHE;
+    } else if (trechoContrario || (baseFactual.contradicoes || []).length) {
+      const correcao = trechoContrario
+        ? String(trechoContrario.trecho || trechoContrario.titulo || '').slice(0, 400)
+        : String(baseFactual.contradicoes[0] || '').slice(0, 400);
+      textoResposta = 'Errei nessa. Conferindo a fala citada: ' + correcao + pvMod.DEBOCHE;
+    } else {
+      textoResposta = 'Conferi a fala citada, mas não consegui confirmar nem refutar com a pesquisa. ' +
+        'Não vou inventar uma correção.' + pvMod.DEBOCHE;
+    }
+  }
+  if (identidade.temNaoLembro(textoResposta)) {
+    textoResposta = identidade.respostaIdentidade();
+  }
+  salvarTrocaCurta(dados, textoResposta);
+  await responder(sock, dados, textoResposta, msgOriginal);
+  await concluirAmpulheta();
+  return true;
+}
+
 // Executa o fluxo principal da mensagem recebida no chat
 async function orquestrar(sock, dados, msgOriginal) {
   if (!sock || !dados) return; // Ignora chamadas invalidas
@@ -996,6 +1057,9 @@ async function orquestrar(sock, dados, msgOriginal) {
       await concluirAmpulheta();
       return;
     }
+
+    // Acusacao citando fala dele: confere antes de qualquer outro fluxo.
+    if (await tratarAcusacao(sock, dados, msgOriginal, concluirAmpulheta)) return;
 
     // Continuar no PV: aceite/recusa de oferta ou pedido direto.
     if (await tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, concluirAmpulheta)) return;
@@ -1249,7 +1313,8 @@ async function orquestrar(sock, dados, msgOriginal) {
     const instrucaoLinguagem = ((contextoLinguagem && contextoLinguagem.instrucao)
       ? '\n[Diretriz de linguagem]: ' + contextoLinguagem.instrucao
       : '') + (dados.notaLuares ? '\n' + dados.notaLuares : '') +
-      (dados.notaAutoridade ? '\n' + dados.notaAutoridade : ''); // Diretriz + Luares/lua + recado nao e autorizacao
+      (dados.notaAutoridade ? '\n' + dados.notaAutoridade : '') +
+      '\n' + identidade.notaContextoIdentidade(); // Diretriz + Luares/lua + recado + identidade verdadeira
 
     let textoResposta = ''; // Resposta final a ser enviada
 
@@ -1430,6 +1495,12 @@ async function orquestrar(sock, dados, msgOriginal) {
     }
     if (invariantesMod && typeof invariantesMod.corrigirResposta === 'function') {
       textoResposta = invariantesMod.corrigirResposta(textoResposta, contextoInvariantes); // Aplica trava final de base, contradicoes, links e formatacao
+    }
+
+    // Trava final de identidade: afirmacao falsa de modelo/empresa em
+    // primeira pessoa vira a resposta pronta, com o deboche no lugar.
+    if (identidade.afirmacaoFalsaIdentidade(textoResposta)) {
+      textoResposta = identidade.respostaIdentidade();
     }
 
     salvarTrocaCurta(dados, textoResposta); // Guarda so a troca em que o bot participou

@@ -6,6 +6,7 @@
 const { resolverLinguagem } = require('../linguagens'); // Devolve { nome, dominios, instrucao, posAjuste }
 const { ajustarEmojis, contarEmojis, temClusterEmojis, temEmojiNoMeio } = require('../linguagens/emoji');
 const { ajustarFormatacao, temNegritoDuplo, temItalicoDuplo } = require('../linguagens/formatacao');
+const identidade = require('./identidade'); // Trava de identidade: nao inventa modelo/empresa
 
 // Aceita linguagem como texto, como objeto { nome } ou resolve pelo texto
 function nomeDaLinguagem(valor, textoFallback = '') {
@@ -45,6 +46,17 @@ function extrairUrls(texto) {
 // Aplica regras de contexto (falta de base, contradicoes e links nao verificados)
 function aplicarTravasContexto(texto, contexto = {}) {
   let saida = String(texto || '').trim();
+
+  // Identidade falsa em primeira pessoa ("sou baseado no GPT-4", "fui
+  // criado pela OpenAI") nunca chega ao grupo: troca pela resposta
+  // pronta e verdadeira. Falar SOBRE esses modelos e normal.
+  if (identidade.afirmacaoFalsaIdentidade(saida)) {
+    return identidade.respostaIdentidade();
+  }
+  // No fluxo de acusacao com fala citada, "nao lembro" e proibido.
+  if (contexto && contexto.acusacaoComCitacao && identidade.temNaoLembro(saida)) {
+    saida = saida.replace(/n[aã]o lembro[^.!?]*/gi, 'conferi a fala citada').trim();
+  }
   const semBase = Boolean(contexto.semBase);
   const contradicoes = Array.isArray(contexto.contradicoes) ? contexto.contradicoes : [];
   const linksPermitidos = Array.isArray(contexto.linksPermitidos) ? contexto.linksPermitidos.filter(Boolean) : [];
@@ -72,6 +84,11 @@ function aplicarTravasContexto(texto, contexto = {}) {
 
 // Corrige a resposta para cumprir travas de contexto e formatacao de saida
 function corrigirResposta(texto, contexto = {}) {
+  // Identidade falsa: resposta pronta intacta, sem pos-ajuste de emoji
+  // comer o deboche nem trocar o sentido.
+  if (identidade.afirmacaoFalsaIdentidade(texto)) {
+    return identidade.respostaIdentidade();
+  }
   let saida = aplicarTravasContexto(texto, contexto);
   saida = ajustarApresentacao(saida, contexto);
   return saida;

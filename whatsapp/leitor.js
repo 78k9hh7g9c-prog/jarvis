@@ -51,6 +51,18 @@ function ehReacaoCurta(texto) {
   return reacoes.includes(semJarv); // Confere correspondencia na lista
 }
 
+// A mensagem citada e uma pergunta/pedido? Nome dele + citada assim
+// significa "responde isso ai": o pedido esta na citada, nao e so
+// reacao curta. Citada sendo afirmacao comum nao promove.
+function citadaEhPerguntaOuPedido(textoCitado) {
+  const bruto = String(textoCitado || '').trim();
+  if (!bruto) return false;
+  if (bruto.includes('?')) return true;
+  const t = normalizarTexto(bruto).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/^(quanto|quantos|quantas|qual|quais|quem|onde|quando|como|por que|porque|o que|que|cade|sera|pode|consegue|sabe|quer|vai|tem|foi)\b/.test(t)) return true;
+  return /^(baixa|baixar|manda|mandar|explica|explicar|faz|fazer|cria|criar|resume|resumir|traduz|traduzir|procura|procurar|busca|buscar|olha|olhar|ajuda|ajudar|responde|responder|conta|contar|mostra|mostrar|gera|gerar|escreve|escrever|calcula|calcular|pesquisa|pesquisar|toca|envia|enviar|descreve|analisa|confere|verifica)\b/.test(t);
+}
+
 // Extrai contextInfo de diferentes tipos de mensagem do Baileys
 function pegarContextoDeObjeto(obj) {
   if (!obj) return null; // Objeto vazio nao possui contexto
@@ -383,7 +395,13 @@ function lerMensagem(sock, msg, opcoes = {}) {
     }; // Retorna instrucao de apenas reagir com coracao
   }
 
-  if (ehReacaoCurtaFlag && foiDirecionado) {
+  // Nome dele (ou chamada curta) citando uma pergunta/pedido: ele le a
+  // citada como o pedido e responde, sem so reagir. Nome sozinho sem
+  // citacao continua reacao curta, como a dona decidiu.
+  const citadaEhPedido = ehReacaoCurtaFlag && foiDirecionado &&
+    (foiChamadoPorNome || foiMarcado || !ehGrupo) &&
+    citadaEhPerguntaOuPedido(textoCitado);
+  if (ehReacaoCurtaFlag && foiDirecionado && !citadaEhPedido) {
     return {
       chatId, messageId, remetente, remetenteAlt, participant, participantAlt, quem: remetente,
       nomeRemetente, pessoas, mencionados, timestamp: ts || Date.now(),
@@ -400,7 +418,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   }
 
   const reacaoSemChamadaOuResposta = ehReacaoCurtaFlag && !foiMarcado && !respondeuBot; // Reacao curta sem @ ou resposta ao bot
-  const foiChamado = !ehGrupo ? true : (!reacaoSemChamadaOuResposta && chamadoClassificado); // Define se deve processar em grupo
+  const foiChamado = !ehGrupo ? true : (citadaEhPedido || (!reacaoSemChamadaOuResposta && chamadoClassificado)); // Define se deve processar em grupo
 
   if (ehGrupo && !foiChamado && !opcoes.paraJanela) {
     return null; // Em grupo, ignora mensagens nao direcionadas ao bot
@@ -456,7 +474,9 @@ function lerMensagem(sock, msg, opcoes = {}) {
     pessoas,
     mencionados,
     timestamp: ts || Date.now(),
-    texto,
+    texto: citadaEhPedido ? textoCitado : texto,
+    textoChamadaOriginal: citadaEhPedido ? texto : '',
+    textoDaCitada: citadaEhPedido,
     textoCitado,
     textoCitadoUso: textoCitado ? 'explicacao' : '',
     ehGrupo,
@@ -501,5 +521,6 @@ module.exports = {
   definirInicio,
   chamouJarv,
   palavraComecaComJarv,
-  ehReacaoCurta
+  ehReacaoCurta,
+  citadaEhPerguntaOuPedido
 };
