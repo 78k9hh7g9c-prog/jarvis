@@ -122,7 +122,4 @@ async function responder(texto, textoCitado, opcoes = {}) {
   return await chamarGroq(mensagens, opcoes); // Executa chamada com rotacao de chaves
 }
 
-module.exports = {
-  responder,
-  responderComTexto: responder
-};
+module.exports = { responder };

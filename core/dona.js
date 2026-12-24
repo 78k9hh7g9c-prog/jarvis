@@ -59,16 +59,4 @@ function ehDona(dados) {
   return false; // Retorna falso se nenhum critério bater ou se não houver configuração
 }
 
-// Verifica se um JID corresponde ao próprio número do bot
-function ehBot(jid, botJid) {
-  const bot = botJid || config.BOT_NUMERO || ''; // Usa botJid passado ou fallback do config
-  if (!jid || !bot) return false; // Retorna falso se faltar algum identificador
-  return numerosIguais(tirarDominio(jid), tirarDominio(bot)); // Compara identificadores normalizados
-}
-
-module.exports = {
-  ehDona,
-  ehBot,
-  normalizarNumero,
-  numerosIguais
-}; // Exporta funções de identificação
+module.exports = { ehDona };

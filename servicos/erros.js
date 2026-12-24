@@ -53,8 +53,4 @@ function registrarErro(contexto, erro, extras = {}) {
   }
 }
 
-module.exports = {
-  registrarErro,
-  logErro: registrarErro,
-  salvarErro: registrarErro
-};
+module.exports = { registrarErro };

@@ -14,8 +14,7 @@ function pegar(nome, obrigatorio) {
   return valor; // Retorna o valor encontrado ou string vazia
 }
 
-const donaNumero = pegar('DONA_NUMERO', true); // Número principal da dona (obrigatório)
-const donaLid = pegar('DONA_LID', false); // LID da dona no WhatsApp (opcional)
+// Dona mora so em config/dona.js (uma fonte so, sem duplicar aqui).
 const groqKey = pegar('GROQ_API_KEY', true); // Chave primária da API Groq (obrigatória)
 const groqKey2 = pegar('GROQ_API_KEY_2', false); // Chave secundária da Groq para fallback (opcional)
 const groqModel = pegar('GROQ_MODEL', false) || 'openai/gpt-oss-120b'; // Modelo padrão de texto da Groq
@@ -25,10 +24,7 @@ const geminiKey = pegar('GEMINI_API_KEY', false); // Chave da API Gemini (opcion
 const groqKeys = [groqKey, groqKey2].filter(Boolean); // Filtra apenas chaves preenchidas
 
 module.exports = {
-  donaNumero,
-  donaLid,
   groqKey,
-  groqKey2,
   groqKeys,
   groqModel,
   geminiKey

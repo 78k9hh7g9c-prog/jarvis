@@ -460,6 +460,4 @@ module.exports = {
   ...padrao,
   criarFatos,
   avaliarEvidencia,
-  eSoOpiniao: textoUtil.eOpiniao,
-  temContradicao: textoUtil.temContradicao
 };

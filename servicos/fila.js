@@ -39,8 +39,5 @@ function enfileirar(chatId, fn) {
   return proxima;
 }
 
-function tamanhoFila(chatId) {
-  return filas.has(chatId || 'geral') ? 1 : 0;
-}
 
-module.exports = { enfileirar, jaProcessou, tamanhoFila };
+module.exports = { enfileirar, jaProcessou };
