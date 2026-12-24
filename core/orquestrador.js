@@ -555,9 +555,11 @@ async function enviarLetra(sock, dados, msgOriginal, escolhida, querTraducao, ch
     }
     try {
       const traducao = await letraMod.traduzirParaPortugues(resultado.texto, resultado.titulo);
+      const tituloTraduzido = (traducao && traducao.titulo) || resultado.titulo;
+      const textoTraduzido = typeof traducao === 'string' ? traducao : traducao.texto;
       await enviarTextoEmPartes(sock, dados,
-        '*' + resultado.titulo + '* (traduzida pra português)\n' +
-        '(transcrição do áudio, pode ter erro de ouvido) ☺️🎶\n\n' + traducao, msgOriginal);
+        '*' + tituloTraduzido + '* (traduzida pra português)\n' +
+        '(transcrição do áudio, pode ter erro de ouvido) ☺️🎶\n\n' + textoTraduzido, msgOriginal);
       salvarTrocaCurta(dados, 'Letra traduzida de ' + resultado.titulo);
       return;
     } catch (e) {
@@ -1292,8 +1294,10 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
         }
         try {
           const traducao = await letraMod.traduzirParaPortugues(pendLetra.texto, pendLetra.titulo);
+          const tituloTraduzido = (traducao && traducao.titulo) || pendLetra.titulo;
+          const textoTraduzido = typeof traducao === 'string' ? traducao : traducao.texto;
           await enviarTextoEmPartes(sock, dados,
-            '*' + pendLetra.titulo + '* (traduzida pra português) ☺️🎶\n\n' + traducao, msgOriginal);
+            '*' + tituloTraduzido + '* (traduzida pra português) ☺️🎶\n\n' + textoTraduzido, msgOriginal);
           salvarTrocaCurta(dados, 'Letra traduzida de ' + pendLetra.titulo);
         } catch (e) {
           if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra-traducao-oferta', e, { fatal: true });
@@ -1811,6 +1815,11 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
               if (refinado && refinado.texto) {
                 baseFinal = promptEstrito + '\n\nNotas refinadas:\n' + refinado.texto; // Acrescenta refinamento sem perder trava estrita
               }
+            }
+            if (ehPdfResumo) {
+              // PDF: payload minimo (sem personalidade/linguagem/contexto)
+              // e saida curta, pra caber no teto por minuto sem 413.
+              return llm.responder(baseFinal, '', { maxTokens: 450, semPersonalidade: true });
             }
             return llm.responder(baseFinal + instrucaoLinguagem, '', { maxTokens: 900 }); // Resumo curto, sem citado duplicado
           };

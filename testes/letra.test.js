@@ -96,7 +96,7 @@ test('ponta a ponta: so letra, opcoes, oferta de traducao e traduzida direto', a
       return { ok: true, status: 200, json: async () => dados };
     }
     if (u.hostname === 'api.groq.com' && u.pathname === '/openai/v1/chat/completions') {
-      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'Imagine todas as pessoas\nvivendo pelo hoje' } }] }) };
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'TITULO: John Lennon - Imagine Todas as Pessoas\n\nMusica: John Lennon - Imagine\n\nImagine todas as pessoas\nvivendo pelo hoje' } }] }) };
     }
     throw new Error('fetch nao mockado: ' + u.hostname + u.pathname);
   };
@@ -147,13 +147,15 @@ test('ponta a ponta: so letra, opcoes, oferta de traducao e traduzida direto', a
     const buscasAntes = conta('/youtube/search');
     const transcricoesAntes = conta('/openai/v1/audio/transcriptions');
     const e3 = await enviar('sim', 'l3');
-    assert.ok(textos(e3).some((t) => t.includes('Imagine todas as pessoas')), textos(e3).join('|'));
+    assert.ok(textos(e3).some((t) => t.includes('*John Lennon - Imagine Todas as Pessoas* (traduzida pra português)') && t.includes('Imagine todas as pessoas')), textos(e3).join('|'));
+    assert.ok(!textos(e3).some((t) => /m[uú]sica\s*:/i.test(t)), 'sem linha Musica: duplicada: ' + textos(e3).join('|'));
     assert.strictEqual(conta('/youtube/search'), buscasAntes, 'nao re-busca');
     assert.strictEqual(conta('/openai/v1/audio/transcriptions'), transcricoesAntes, 'nao re-transcreve');
 
     // Pedido ja traduzido: direto traduzida, sem oferta.
     const e4 = await enviar('Jarves, manda a letra de Imagine John Lennon traduzida', 'l4');
-    assert.ok(textos(e4).some((t) => t.includes('traduzida pra português') && t.includes('Imagine todas as pessoas')), textos(e4).join('|'));
+    assert.ok(textos(e4).some((t) => t.includes('*John Lennon - Imagine Todas as Pessoas* (traduzida pra português)') && t.includes('Imagine todas as pessoas')), textos(e4).join('|'));
+    assert.ok(!textos(e4).some((t) => /m[uú]sica\s*:/i.test(t)), 'sem linha Musica: duplicada: ' + textos(e4).join('|'));
     assert.ok(!textos(e4).some((t) => t.includes('Quer traduzida')), textos(e4).join('|'));
     assert.strictEqual(audios(e4).length, 0);
 
@@ -185,4 +187,17 @@ test('ponta a ponta: so letra, opcoes, oferta de traducao e traduzida direto', a
   } finally {
     global.fetch = fetchOriginal;
   }
+});
+
+test('titulo traduzido: separa, limpa duplicado e cai pro original sem linha valida', () => {
+  const r1 = letra.separarTituloTraduzido(
+    "TITULO: Israel Kamakawiwo'ole - Em Algum Lugar Alem do Arco-Iris\n\nMusica: Israel Kamakawiwo'ole - Somewhere Over The Rainbow\n\nEm algum lugar alem do arco-iris",
+    "Israel Kamakawiwo'ole - Somewhere Over The Rainbow");
+  assert.strictEqual(r1.titulo, "Israel Kamakawiwo'ole - Em Algum Lugar Alem do Arco-Iris");
+  assert.strictEqual(r1.texto, 'Em algum lugar alem do arco-iris');
+  const r2 = letra.separarTituloTraduzido('So a letra traduzida', 'Artista - Song');
+  assert.deepStrictEqual(r2, { titulo: 'Artista - Song', texto: 'So a letra traduzida' });
+  const r3 = letra.separarTituloTraduzido('TITULO: ' + 'x'.repeat(300) + '\n\nletra', 'Artista - Song');
+  assert.strictEqual(r3.titulo, 'Artista - Song');
+  assert.strictEqual(r3.texto, 'letra');
 });

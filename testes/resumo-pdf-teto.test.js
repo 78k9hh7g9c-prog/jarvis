@@ -164,3 +164,30 @@ test('alvo: documento recente vence link antigo e resume nunca e letra', async (
   assert.ok(logs.some((l) => l.includes('[RESUMO]') && l.includes('modo=sumario')), logs.join('\n'));
   assert.ok(logs.some((l) => l.includes('[FIM] resumo de documento (PDF) | erro:')), logs.join('\n'));
 });
+
+test('413 duas vezes: retry progressivo ate caber, teto inicial pequeno', async () => {
+  assert.ok(LIMITE_AMOSTRA_PDF <= 5000, String(LIMITE_AMOSTRA_PDF));
+  const prompts = [];
+  const r = await resumirBuffer(pdfComTexto(texto176()), {
+    gerarResumo: async (prompt) => {
+      prompts.push(prompt);
+      if (prompts.length < 3) throw new Error('Groq erro HTTP na posicao 2: 413');
+      return 'Resumo minimo ok.';
+    }
+  });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(prompts.length, 3);
+  assert.ok(prompts[1].length < prompts[0].length && prompts[2].length < prompts[1].length,
+    prompts.map((p) => p.length).join(','));
+});
+
+test('sumario sem pontinhos ou colapsado tambem vira mapa', () => {
+  const corpo = ('Paragrafo longo do documento com dados. ').repeat(800);
+  const semPontos = 'SUMARIO\nApresentacao 7\nMetodologia aplicada 21\nResultados obtidos 45\n' + corpo;
+  const p1 = prepararBaseResumo(semPontos, { ehPdf: true });
+  assert.ok(p1.modo.startsWith('sumario'), p1.modo);
+  assert.ok(p1.titulos >= 3);
+  const colapsado = 'Apresentacao ........ 7 Metodologia aplicada ........ 21 Resultados obtidos ........ 45 ' + corpo;
+  const p2 = prepararBaseResumo(colapsado, { ehPdf: true });
+  assert.ok(p2.modo.startsWith('sumario'), p2.modo);
+});

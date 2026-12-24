@@ -141,6 +141,33 @@ async function transcreverAudio(buffer, nomeArquivo) {
   throw ultimoErro || new Error('transcricao falhou');
 }
 
+// Separa o titulo traduzido que o modelo devolve na primeira linha
+// ("TITULO: artista - titulo em portugues") do corpo da letra.
+// Sem linha valida, cai pro titulo original. Linha duplicada de
+// "Musica: ..." ou do proprio titulo no comeco do corpo e removida.
+function separarTituloTraduzido(resposta, tituloOriginal) {
+  const original = String(tituloOriginal || '').trim();
+  let corpo = String(resposta || '').trim();
+  let titulo = original;
+  const m = corpo.match(/^T[IÍ]TULO\s*:\s*(.+)$/im);
+  if (m && corpo.indexOf(m[0]) < 40) {
+    const candidato = m[1].replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+    if (candidato && candidato.length <= 180) titulo = candidato;
+    corpo = corpo.slice(corpo.indexOf(m[0]) + m[0].length).trim();
+  }
+  const linhas = corpo.split('\n');
+  while (linhas.length) {
+    const primeira = linhas[0].trim().replace(/^\*+|\*+$/g, '').trim();
+    const semRotulo = primeira.replace(/^m[uú]sica\s*:\s*/i, '').trim();
+    if (!primeira) { linhas.shift(); continue; }
+    if (/^m[uú]sica\s*:/i.test(primeira) || semRotulo === original || semRotulo === titulo) {
+      linhas.shift(); continue;
+    }
+    break;
+  }
+  return { titulo: titulo || 'Música', texto: linhas.join('\n').trim() };
+}
+
 async function traduzirParaPortugues(texto, titulo) {
   const chaves = chavesGroq();
   if (!chaves.length) throw new Error('sem chave Groq para traduzir');
@@ -159,11 +186,14 @@ async function traduzirParaPortugues(texto, titulo) {
             {
               role: 'system',
               content: 'Voce traduz letras de musica transcritas para portugues brasileiro. ' +
-                'Traduza SOMENTE o texto recebido, verso a verso, mantendo as quebras de linha e os blocos. ' +
-                'Nao invente verso que nao esta no texto, nao complete trecho faltando, nao comente, ' +
-                'nao adicione titulo nem explicacao. Responda so a traducao.'
+                'A primeira linha da resposta deve ser exatamente "TITULO: " seguida do titulo recebido ' +
+                'com o nome da musica traduzido para portugues (nome do artista nao se traduz; ' +
+                'titulo ja em portugues ou nome proprio fica como esta). Depois uma linha em branco ' +
+                'e a traducao da letra, verso a verso, mantendo as quebras de linha e os blocos. ' +
+                'Traduza SOMENTE o texto recebido. Nao invente verso que nao esta no texto, ' +
+                'nao complete trecho faltando, nao comente e nao repita o titulo no corpo.'
             },
-            { role: 'user', content: (titulo ? 'Musica: ' + titulo + '\n\n' : '') + texto }
+            { role: 'user', content: (titulo ? 'TITULO_ORIGINAL: ' + titulo + '\n\nLETRA:\n' : '') + texto }
           ]
         }),
         signal: AbortSignal.timeout(timeoutGroqMs())
@@ -175,7 +205,7 @@ async function traduzirParaPortugues(texto, titulo) {
       const dados = await resp.json();
       const traducao = dados && dados.choices && dados.choices[0] &&
         dados.choices[0].message && dados.choices[0].message.content;
-      if (traducao && String(traducao).trim()) return String(traducao).trim();
+      if (traducao && String(traducao).trim()) return separarTituloTraduzido(traducao, titulo);
       ultimoErro = new Error('traducao vazia');
     } catch (e) {
       ultimoErro = e;
@@ -218,5 +248,6 @@ module.exports = {
   formatarTranscricao,
   transcreverAudio,
   traduzirParaPortugues,
+  separarTituloTraduzido,
   obterLetra
 };

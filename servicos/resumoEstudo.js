@@ -12,7 +12,7 @@ const { extrairLink, buscarParaProvar } = require('../apis/busca');
 const { lerLink, htmlParaTexto, mensagemFalhaLeitura, interpretarConteudo, LIMITE_BYTES } = require('./leituraLink');
 
 const LIMITE_TEXTO_ESTUDO = 9000;
-const LIMITE_AMOSTRA_PDF = 12000; // chars (~3k tokens) de base pro LLM
+const LIMITE_AMOSTRA_PDF = 5000; // chars de base pro LLM (PDF com tabela/numero tokeniza ~2,5 chars/token; 12k estourou 413 ao vivo)
 
 // Texto longo: amostra distribuida (inicio, meio e fim) em vez de so
 // o comeco, pra resumo de TCC/artigo nao ser so da introducao.
@@ -46,7 +46,7 @@ function limparTitulo(linha) {
 function ehTituloNumerado(linha) {
   const l = limparTitulo(linha);
   if (l.length < 6 || l.length > 110) return false;
-  if (/^\d+(\.\d+){0,3}\.?\s+[A-ZÀ-Ú]/.test(l) && !/[.!?;]$/.test(l)) return true;
+  if (/^\d+(\.\d+){0,3}\.?\s+[-–—]?\s*[A-Za-zÀ-ú]/.test(l) && !/[.!?;]$/.test(l) && l.split(/\s+/).length <= 14) return true;
   if (/^(cap[ií]tulo|parte|se[cç][aã]o|unidade|m[oó]dulo)\s+\d+/i.test(l)) return true;
   return false;
 }
@@ -74,12 +74,20 @@ function extrairTitulosDoTexto(texto) {
     titulos.push(titulo);
   };
 
+  // Sumario colapsado numa linha so pela extracao: "Titulo .... 12 Outro .... 30"
+  const inline = [...String(texto || '').matchAll(/([A-ZÀ-Ú][^.\n]{3,80}?)\.{3,}\s*\d{1,4}\b/g)];
+  if (inline.length >= 3) {
+    for (const m of inline.slice(0, 120)) adicionar(m[1]);
+    if (titulos.length >= 3) return titulos;
+    titulos.length = 0; vistos.clear();
+  }
   const idxSumario = linhas.findIndex((l) => /^(sum[aá]rio|[ií]ndice|contents)\b/i.test(l));
   if (idxSumario >= 0) {
     let falhasSeguidas = 0;
     for (let i = idxSumario + 1; i < linhas.length && titulos.length < 120; i++) {
       const l = linhas[i];
-      if (ehTituloNumerado(l) || /\.{3,}\s*\d+\s*$/.test(l) || ehTituloCaixaAlta(l)) {
+      if (ehTituloNumerado(l) || /\.{3,}\s*\d+\s*$/.test(l) || ehTituloCaixaAlta(l) ||
+          (/^[A-Za-zÀ-ú][^.!?;]{3,90}\s\d{1,4}$/.test(l) && l.split(/\s+/).length <= 14)) {
         adicionar(l);
         falhasSeguidas = 0;
       } else if (++falhasSeguidas > 6 && titulos.length >= 3) break;
@@ -205,27 +213,30 @@ function ehErro413(e) {
   return /\b413\b|payload too large|request too large|too large/i.test(String((e && e.message) || e || ''));
 }
 
-// Gera com teto; 413 tenta de novo UMA vez com metade da base.
-// Loga so tamanhos (chars/tokens estimados), nunca o conteudo.
+// Gera com teto; 413 tenta de novo com base progressivamente menor
+// (limite -> metade -> quarto, piso 600 chars). Loga so tamanhos
+// (chars/tokens estimados conservador ~2,5 chars/token), nunca conteudo.
 async function gerarComTeto(resumirFn, textoBruto, opcoes = {}) {
   const limite = opcoes.limite || LIMITE_AMOSTRA_PDF;
+  let limiteAtual = limite;
   let preparada = prepararBaseResumo(textoBruto, { ...opcoes, limite });
-  for (let tentativa = 1; tentativa <= 2; tentativa++) {
+  for (let tentativa = 1; tentativa <= 3; tentativa++) {
     const prompt = montarPromptResumoEstrito(preparada.base, opcoes.origemRotulo || opcoes.origem || 'estudo', preparada.modo);
     console.log('[RESUMO] origem=' + (opcoes.origem || 'estudo') + ' modo=' + preparada.modo +
       ' titulos=' + preparada.titulos + ' charsAmostra=' + preparada.base.length +
-      ' tokensEst=' + Math.ceil(prompt.length / 4) + ' charsOriginal=' + preparada.charsOriginal +
+      ' charsPrompt=' + prompt.length +
+      ' tokensEst=' + Math.ceil(prompt.length / 2.5) + ' charsOriginal=' + preparada.charsOriginal +
       ' tentativa=' + tentativa);
     try {
       const resumo = await resumirFn(prompt, {
         baseTexto: preparada.base, origem: opcoes.origem, link: opcoes.link,
-        trechosBase: [preparada.base], modo: preparada.modo
+        trechosBase: [preparada.base], modo: preparada.modo, tentativa
       });
       return { resumo: String(resumo || '').trim(), preparada };
     } catch (e) {
-      if (tentativa === 1 && ehErro413(e)) {
-        const limiteRetry = Math.max(1200, Math.min(Math.floor(limite / 2), Math.floor(preparada.base.length / 2)));
-        preparada = prepararBaseResumo(textoBruto, { ...opcoes, limite: limiteRetry });
+      if (tentativa < 3 && ehErro413(e)) {
+        limiteAtual = Math.max(600, Math.min(Math.floor(limiteAtual / 2), Math.floor(preparada.base.length / 2) || 600));
+        preparada = prepararBaseResumo(textoBruto, { ...opcoes, limite: limiteAtual });
         continue;
       }
       throw e;

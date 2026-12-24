@@ -54,6 +54,12 @@ async function chamarGroq(mensagens, opcoes = {}) {
     throw new Error('Nenhuma chave da Groq configurada.'); // Falha clara quando nao ha credencial
   }
 
+  const charsMensagens = mensagens.reduce((n, m) => n + String((m && m.content) || '').length, 0);
+  const maxTokens = Number(opcoes.maxTokens) > 0 ? Number(opcoes.maxTokens) : 3000;
+  // Log so de tamanhos/modelo (sem conteudo nem chave): diagnostico de 413/429.
+  console.log('[GROQ] modelo=' + (config.groqModel || 'openai/gpt-oss-120b') +
+    ' charsMensagens=' + charsMensagens + ' tokensEst=' + Math.ceil(charsMensagens / 2.5) +
+    ' maxTokens=' + maxTokens + ' totalEst=' + (Math.ceil(charsMensagens / 2.5) + maxTokens));
   let ultimoErro = null; // Guarda ultimo erro ocorrido durante a rotacao
   for (let i = 0; i < chaves.length; i++) {
     const chave = chaves[i]; // Seleciona chave atual da fila
@@ -68,7 +74,7 @@ async function chamarGroq(mensagens, opcoes = {}) {
           model: config.groqModel || 'openai/gpt-oss-120b',
           messages: mensagens,
           temperature: 0.7,
-          max_tokens: Number(opcoes.maxTokens) > 0 ? Number(opcoes.maxTokens) : 3000
+          max_tokens: maxTokens
         }),
         signal: AbortSignal.timeout(GROQ_TIMEOUT_MS) // Nao trava a conversa se a Groq pendurar
       }); // Envia requisicao ao endpoint da Groq
@@ -79,6 +85,8 @@ async function chamarGroq(mensagens, opcoes = {}) {
       }
 
       if (!res.ok) {
+        console.log('[GROQ] posicao=' + (i + 1) + ' status=' + res.status +
+          ' modelo=' + (config.groqModel || 'openai/gpt-oss-120b') + ' charsMensagens=' + charsMensagens + ' maxTokens=' + maxTokens);
         ultimoErro = new Error('Groq erro HTTP na posicao ' + (i + 1) + ': ' + res.status); // Registra erro HTTP da resposta
         continue; // Tenta proxima chave disponivel
       }
@@ -113,6 +121,14 @@ function montarConteudoUsuario(texto, textoCitado) {
 async function responder(texto, textoCitado, opcoes = {}) {
   if (!PERSONALIDADE) {
     throw new Error('Personalidade nao carregada. Nao uso prompt antigo de reserva.'); // Mantem bloqueio explicito sem prompt de reserva
+  }
+  // Resumo de PDF: sem personalidade/contexto extra (payload minimo,
+  // teto por minuto da Groq); system curto anti-invencao no lugar.
+  if (opcoes.semPersonalidade) {
+    return await chamarGroq([
+      { role: 'system', content: 'Resuma somente com o material recebido, em portugues, sem inventar.' },
+      { role: 'user', content: String(texto || '') }
+    ], opcoes);
   }
   const conteudo = montarConteudoUsuario(texto, textoCitado); // Prepara mensagem do usuario
   const mensagens = [
