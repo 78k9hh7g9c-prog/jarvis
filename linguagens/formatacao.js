@@ -32,10 +32,15 @@ function removerResumoMarcado(texto) {
 }
 
 function ehInicioParagrafo(linhas, i) {
-  return i === 0 || linhas[i - 1].trim() === '' || /^\s*[-•]\s+/.test(linhas[i]) || /^\s*\d+[.)]\s+/.test(linhas[i]);
+  return (
+    i === 0 ||
+    linhas[i - 1].trim() === '' ||
+    /^\s*[-•]\s+/.test(linhas[i]) ||
+    /^\s*\d+[.)]\s+/.test(linhas[i])
+  );
 }
 
-const PREFIXO = String.raw`^(\s*(?:[-•]\s*)?(?:\d+[.)]\s*)?(?:\p{Extended_Pictographic}(?:\uFE0F)?\s+)?)`;
+const PREFIXO = String.raw`^(\s*(?:[-•]\s*)?(?:\d+[.)]\s*)?(?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}(?:\uFE0F)?)*\s+)?)`;
 
 // Tema ja em negrito no comeco: *QI* ..., - *QE*: ..., 1. *Logica* ...
 function temTemaNegrito(linha) {
@@ -74,6 +79,13 @@ function ajustarTemaNegrito(linha) {
     return `${prefixo}*${tema}*${limpo.slice(tema.length)}`;
   });
 }
+
+// Sigla ou termo com definicao curta entre parenteses no inicio:
+// "QE (Quantitative Easing) e um programa..." -> "*QE (Quantitative Easing)* e um programa..."
+const RE_SIGLA_PARENTESES = new RegExp(
+  PREFIXO + String.raw`([A-ZÀ-Ú0-9]{2,12}\s*\([^()\n]{2,50}\))(?=\s+(?:e|é|são|significa|representa|mede|avalia|envolve|indica|funciona|consiste)\b)`,
+  'u'
+);
 
 // Rotulo de abertura com virgula: "No aspecto social, a velocidade..."
 const RE_ROTULO_VIRGULA = new RegExp(
@@ -122,6 +134,9 @@ function garantirRotulosExplicacao(texto) {
     const ajustada = ajustarTemaNegrito(linha);
     if (!ajustada.trim() || temTemaNegrito(ajustada)) return ajustada;
     if (!ehInicioParagrafo(linhas, i)) return ajustada;
+
+    const comSigla = marcarTema(ajustada, RE_SIGLA_PARENTESES);
+    if (comSigla !== ajustada) return comSigla;
 
     const comVirgula = marcarTema(ajustada, RE_ROTULO_VIRGULA);
     if (comVirgula !== ajustada) return comVirgula;
