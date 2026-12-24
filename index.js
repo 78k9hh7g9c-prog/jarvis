@@ -39,6 +39,9 @@ async function onMensagem(sock, msg) {
     try { if (curta) curta.alimentarJanela(dados); } catch (e) {
       console.error('[memoria] janela situacional falhou:', e.message);
     }
+    // Encaminhada em grupo sem chamar ele: silencio total, so janela.
+    // Nem aceite de oferta pendente nem comando de voz ressuscitam.
+    if (dados.ehGrupo && dados.encaminhada && !dados.foiChamado && !dados.soReagir) return;
     // Aceite/recusa de oferta de PV entra mesmo sem chamar o bot ("sim").
     const respostaOfertaPV = temOfertaPVPara(dados) || temEsclarecimentoFinanceiroPara(dados) ||
       (typeof temPendenteDownloadPara === 'function' && temPendenteDownloadPara(dados)) ||

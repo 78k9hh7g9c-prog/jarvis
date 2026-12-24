@@ -149,6 +149,33 @@ function pegarContexto(m) {
   return null; // Sem contexto
 }
 
+// Mensagem encaminhada? O Baileys marca no contextInfo de cada tipo
+// (texto estendido, foto, video, documento, audio, figurinha):
+// isForwarded true ou forwardingScore > 0. Procura tambem nas
+// camadas (viewOnce/efemera/documento com legenda) antes de
+// desembrulhar, porque o contexto externo pode ser o da encaminhada.
+// Citada encaminhada nao conta: so a mensagem atual.
+function contextoEhEncaminhada(ctx) {
+  return !!(ctx && (ctx.isForwarded === true || Number(ctx.forwardingScore || 0) > 0));
+}
+
+function ehEncaminhada(obj, profundidade = 0) {
+  if (!obj || typeof obj !== 'object' || profundidade > 5) return false;
+  if (contextoEhEncaminhada(obj.contextInfo)) return true;
+  const tipos = ['extendedTextMessage', 'imageMessage', 'videoMessage', 'documentMessage', 'audioMessage', 'stickerMessage'];
+  for (const tipo of tipos) {
+    if (obj[tipo] && contextoEhEncaminhada(obj[tipo].contextInfo)) return true;
+  }
+  const camadas = ['viewOnceMessage', 'viewOnceMessageV2', 'ephemeralMessage', 'documentWithCaptionMessage'];
+  for (const camada of camadas) {
+    const interna = obj[camada];
+    if (!interna) continue;
+    if (contextoEhEncaminhada(interna.contextInfo)) return true;
+    if (interna.message && ehEncaminhada(interna.message, profundidade + 1)) return true;
+  }
+  return false;
+}
+
 // Extrai apenas os digitos numericos de um JID ou LID do WhatsApp
 function normalizarNumero(jid) {
   if (!jid) return ''; // JID vazio
@@ -240,6 +267,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   const remetente = participant || chatId; // Remetente efetivo
   const remetenteAlt = participantAlt || remoteJidAlt; // Forma alternativa do remetente
   const pushName = msg.pushName || ''; // Nome de exibicao de quem enviou
+  const encaminhada = ehEncaminhada(msg.message || {}); // Etiqueta "Encaminhada" do WhatsApp
   const m = desembruhar(msg.message || {}); // Conteudo desembrulhado
   const textoBruto = extrairTextoDeConteudo(m); // Texto como veio (mencao vem como @<digitos>)
   const textoCitadoBruto = extrairTextoCitado(m); // Texto citado como veio
@@ -321,7 +349,12 @@ function lerMensagem(sock, msg, opcoes = {}) {
   const segundosAudio = (m.audioMessage && (m.audioMessage.seconds || m.audioMessage.duration)) || 0;
   const possivelVozGrupo = temAudio && audioPtt && segundosAudio > 0 && segundosAudio <= 60;
   if (temAudio && ehGrupo && !foiMarcado && !respondeuBot && !possivelVozGrupo) {
-    return null; // Em grupo, ignora audio que nao marca nem responde ao bot
+    // Audio encaminhado sem chamar ele ainda entra na janela das 10
+    // (silencio total, foiChamado:false mais abaixo); o resto segue
+    // ignorado como antes.
+    if (!(encaminhada && opcoes.paraJanela)) {
+      return null; // Em grupo, ignora audio que nao marca nem responde ao bot
+    }
   }
 
   const foiChamadoPorNome = chamouJarv(texto); // Verifica se o nome dele aparece no texto
@@ -347,6 +380,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       ehGrupo,
       mencaoReal,
       respondeuBot,
+      encaminhada,
       nomesConhecidos: pessoas.map((p) => p.nome),
       temMidia: temFoto || temVideo || temAudio || temDocumento || temFigurinha
     });
@@ -355,14 +389,22 @@ function lerMensagem(sock, msg, opcoes = {}) {
   }
   const nivelChamada = classificacao ? classificacao.nivel : 'ambiguo';
   const motivoChamada = classificacao ? classificacao.motivo : 'classificacao-falhou';
+  // Encaminhada em grupo: so as excecoes chamam (vocativo jarv*, @
+  // real, citar fala dele com pedido). Nem fallback de digitos nem
+  // fail-open da classificacao ressuscitam encaminhada sem chamada.
+  const excecaoEncaminhada = !encaminhada || !ehGrupo ||
+    chamadaMod.temVocativo(texto) || mencaoReal ||
+    (respondeuBot && chamadaMod.pedidoNaCitacao(normalizarTexto(texto)));
   let chamadoClassificado;
   if (!ehGrupo) {
     chamadoClassificado = true; // PV como hoje
+  } else if (encaminhada && !excecaoEncaminhada) {
+    chamadoClassificado = false; // Silencio total, so janela
   } else if (!classificacao) {
     chamadoClassificado = chamouJarvFlag || respondeuBot; // Comportamento antigo
   } else if (classificacao.chamado) {
     chamadoClassificado = true;
-  } else if (nivelChamada !== 'nao-e-pra-ele' && foiMarcado && !mencaoReal && !foiChamadoPorNome) {
+  } else if (nivelChamada !== 'nao-e-pra-ele' && nivelChamada !== 'encaminhada-sem-chamada' && foiMarcado && !mencaoReal && !foiChamadoPorNome) {
     chamadoClassificado = true; // Fallback de digitos sem nome: como estava
   } else {
     chamadoClassificado = false;
@@ -378,7 +420,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
       ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: false,
-      nivelChamada, motivoChamada,
+      nivelChamada, motivoChamada, encaminhada,
       soReagir: true, reagirCom: '🙂', motivoReacao: 'citado-terceira-pessoa',
       temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temDocumentoCitado, temFigurinha,
       duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
@@ -387,7 +429,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
     }; // Retorna instrucao de apenas reagir 🙂 ao ser citado
   }
 
-  if (temFigurinha && !texto) {
+  if (temFigurinha && !texto && !(encaminhada && ehGrupo && !foiDirecionado && opcoes.paraJanela)) {
     if (!foiDirecionado) return null; // Ignora figurinha sem texto fora de contexto direcionado
     return {
       chatId, messageId, remetente, remetenteAlt, participant, participantAlt, quem: remetente,
@@ -395,7 +437,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
       ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: true,
-      nivelChamada, motivoChamada,
+      nivelChamada, motivoChamada, encaminhada,
       soReagir: true, reagirCom: '🫶', motivoReacao: 'figurinha',
       temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temDocumentoCitado, temFigurinha,
       duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
@@ -417,7 +459,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       texto, textoCitado, textoCitadoUso: textoCitado ? 'explicacao' : '',
       ehGrupo, foiMarcado, foiChamado: false, foiChamadoPorNome, chamouJarv: chamouJarvFlag,
       marcouBot: respondeuBot, respondeuBot, ehReacaoCurta: true,
-      nivelChamada, motivoChamada,
+      nivelChamada, motivoChamada, encaminhada,
       soReagir: true, reagirCom: '🫶', motivoReacao: 'reacao',
       temFoto, temFotoCitada, temVideoCitada, temVideo, temAudio, temDocumento, temDocumentoCitado, temFigurinha,
       duracaoAudio: 0, temLink: false, temLinkCitado: false, ehRespostaMarcada, idMensagemCitada, participanteCitado,
@@ -499,6 +541,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
     ehReacaoCurta: ehReacaoCurtaFlag,
     nivelChamada,
     motivoChamada,
+    encaminhada,
     soReagir: false,
     reagirCom: '',
     motivoReacao: '',
@@ -535,5 +578,6 @@ module.exports = {
   chamouJarv,
   palavraComecaComJarv,
   ehReacaoCurta,
-  citadaEhPerguntaOuPedido
+  citadaEhPerguntaOuPedido,
+  ehEncaminhada
 };

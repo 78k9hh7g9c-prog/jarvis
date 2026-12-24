@@ -145,8 +145,23 @@ function resultado(nivel, motivo) {
   };
 }
 
+function temVocativo(texto) {
+  const t = limpar(texto);
+  return temNome(t) && vocativo(t);
+}
+
+// Citar fala dele com pedido/pergunta/continuacao na encaminhada:
+// "fala mais", "e o elenco?", "continua". Legenda solta ("Aqui.")
+// citando ele nao e pedido.
+function pedidoNaCitacao(t) {
+  if (!t) return false;
+  if (t.includes('?')) return true;
+  if (RE_PEDIDO.test(t) || PERGUNTAS.test(t)) return true;
+  return /\b(fala mais|continua|continuar|e ai|e o|e a|mais sobre|detalha|explica melhor)\b/.test(t);
+}
+
 // Classifica a chamada. Entrada:
-// { texto, textoCitado, ehGrupo, mencaoReal, respondeuBot, temMidia }
+// { texto, textoCitado, ehGrupo, mencaoReal, respondeuBot, temMidia, encaminhada }
 // mencaoReal = @ real ao bot (mentionedJid exato), sem o fallback de
 // digitos (esse segue como estava, fora do escopo desta regra).
 // Saida: { nivel, motivo, chamado, reagir }
@@ -168,6 +183,17 @@ function classificarChamada(entrada = {}) {
   const voc = nomeNoTexto && vocativo(t);
   const terceira = nomeNoTexto && !voc && terceiraPessoa(t);
   const outro = dirigidoAOutro(textoOriginal, t, entrada.nomesConhecidos);
+
+  // Encaminhada em grupo sem chamar ele: silencio total, so janela
+  // das 10. Nem reacao 🙂, nem fail-open do ambiguo: quem encaminha
+  // nao esta falando com ele. Excecoes: vocativo jarv*, @ real ao
+  // bot e citar fala dele com pedido/pergunta/continuacao.
+  if (entrada.encaminhada) {
+    if (voc) return resultado('chamado', 'encaminhada-vocativo');
+    if (entrada.mencaoReal && !terceira) return resultado('chamado', 'encaminhada-mencao-real');
+    if (entrada.respondeuBot && pedidoNaCitacao(t)) return resultado('chamado', 'encaminhada-citou-bot-pedido');
+    return resultado('encaminhada-sem-chamada', 'encaminhada-sem-chamada');
+  }
 
   // Resposta/citacao a uma fala dele continua a conversa, mesmo sem
   // pergunta — salvo se a mensagem atual e dirigida a outra pessoa.
@@ -202,4 +228,4 @@ function classificarChamada(entrada = {}) {
   return resultado('ambiguo', 'ambiguo-erra-falando');
 }
 
-module.exports = { classificarChamada, disseQueNaoEPraEle, temNome };
+module.exports = { classificarChamada, disseQueNaoEPraEle, temNome, temVocativo, pedidoNaCitacao };
