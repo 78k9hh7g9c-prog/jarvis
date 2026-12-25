@@ -183,6 +183,34 @@ function escaparRegex(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// --- Pergunta de lista/classificacao ("racas de molosso", "quais
+// sao os tipos de X", "exemplos de Y", "X pertence a que grupo"):
+// cada item da resposta precisa de suporte literal na fonte; item
+// sem suporte corta (print 20:46: chow chow, que e spitz, entrou
+// como molosso porque nome de raca em minuscula passava da porta).
+const RE_CLASSIFICACAO = /\b(racas?|tipos?|grupos?|especies|familias?|categorias|classes) (de|do|da|dos|das|sao|eh|e)\b|\bquais\b[^?]*\b(racas|tipos|grupos|especies|familias|categorias|classes)\b|\bexemplos? de\b|\bpertence(m)? a (que|qual) (grupo|familia|classe|categoria)\b|\bclassificacao (de|do|da)\b|\b(que|qual) (grupo|familia|classe) (e|eh|sao)\b|\be (um|uma) (molosso|spitz|pastor|retriever|terrier|galgo|perdigueiro)\b/;
+
+function ehPerguntaClassificacao(texto) {
+  return RE_CLASSIFICACAO.test(normalizar(texto));
+}
+
+// Busca reformulada pra lista/classificacao: pergunta em frase
+// ("quais racas sao molossos?") volta fraca; consulta vira termo
+// central + racas/exemplos/classificacao (+ registro oficial
+// quando e raca de cao), pra fonte trazer a lista de verdade.
+function reformularConsultaClassificacao(texto) {
+  const bruto = String(texto || '').trim();
+  if (!ehPerguntaClassificacao(bruto)) return bruto;
+  const genericas = new Set(['racas','raca','tipos','tipo','grupos','grupo','especies','especie','familias','familia','categorias','categoria','classes','classe','exemplos','exemplo','quais','sao','pertence','pertencem','classificacao','cao','caes','cachorro','cachorros','animal','animais']);
+  const centrais = palavrasChave(bruto).filter((p) => !genericas.has(p));
+  if (!centrais.length) return bruto;
+  const ehRaca = /\bracas?\b/.test(normalizar(bruto));
+  const extras = ehRaca
+    ? 'racas exemplos classificacao grupo CBKC FCI'
+    : 'exemplos classificacao grupo';
+  return (centrais.join(' ') + ' ' + extras).trim();
+}
+
 module.exports = {
   escaparRegex,
   tirarAcento,
@@ -206,5 +234,7 @@ module.exports = {
   opiniaoSemBase,
   temJustificativa,
   temContradicao,
-  temSinalEstudo
+  temSinalEstudo,
+  ehPerguntaClassificacao,
+  reformularConsultaClassificacao
 };

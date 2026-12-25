@@ -12,7 +12,7 @@ const { buscarNaWikipedia } = require('../apis/fontes/wikipedia'); // Fonte enci
 const { lerLink } = require('../servicos/leitura-link'); // Leitura de link (HTML/texto/PDF) com anti-SSRF
 const assuntos = require('./index'); // Pastas de assuntos: fonte principal/cascata/precisao por tema
 const { comTeto } = require('../apis/fontes/auxiliares'); // Teto unico por fonte
-const { palavrasChave } = require('../core/texto'); // Consulta simplificada pro retry
+const { palavrasChave, ehPerguntaClassificacao, reformularConsultaClassificacao } = require('../core/texto'); // Consulta simplificada pro retry + lista/classificacao
 
 const MAX_TRECHOS_PROVA = 3; // Maximo de trechos retornados na busca factual
 
@@ -130,7 +130,13 @@ async function buscarParaProvar(termo, limite = MAX_TRECHOS_PROVA, opcoes = {}) 
     buscarDdg: (consulta) => fnDdg(consulta, { maxResultados: maxItens, timeoutMs }),
     buscarWiki: (consulta) => fnWiki(consulta, { maxResultados: maxItens, timeoutMs })
   };
-  let gerais = await assuntos.buscarFontesGerais(q, depsGerais);
+  // Lista/classificacao ("racas de molosso"): busca reformulada
+  // (termo + racas/exemplos/classificacao/registro) traz a lista
+  // da fonte; pergunta em frase volta fraca e o modelo completa
+  // de cabeca com item errado (chow chow como molosso).
+  const consultaGerais = ehPerguntaClassificacao(q)
+    ? reformularConsultaClassificacao(q) : q;
+  let gerais = await assuntos.buscarFontesGerais(consultaGerais, depsGerais);
   if (!gerais || !gerais.length) {
     // Pergunta em frase pode voltar vazia de todas as fontes;
     // tenta uma vez so com as palavras-chave antes de desistir.

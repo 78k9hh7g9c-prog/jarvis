@@ -423,7 +423,7 @@ function instrucaoContrato(contrato) {
     case 'factual':
       return contrato.recomendacao
         ? '\n[Recomendacao]: responda com o material da busca, atribuindo o ranking/escolha as fontes (ranking e opiniao de quem listou, nao fato absoluto); nome, lugar, data ou numero fora do material nao entra.'
-        : '\n[Factual]: responda somente com o material da busca; nome, data ou numero fora do material nao entra.';
+        : '\n[Factual]: responda somente com o material da busca; nome, data ou numero fora do material nao entra. Lista/classificacao (racas, tipos, grupos, exemplos): cada item so entra se estiver literalmente no material; item sem suporte corta, nao complete a lista de memoria.';
     default:
       return '';
   }

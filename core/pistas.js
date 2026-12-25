@@ -11,7 +11,7 @@
 // adicionou (nome/data/numero fora de pergunta+citada+base), com
 // normalizacao de datas, abreviacoes e traducoes conhecidas.
 
-const { normalizarFrase, semVocativo, NOME_BOT_COM_DIGITOS } = require('./texto'); // Familia normalizar + nome do bot moram em core/texto.js
+const { normalizarFrase, semVocativo, NOME_BOT_COM_DIGITOS, palavrasChave, ehPerguntaClassificacao } = require('./texto'); // Familia normalizar + nome do bot moram em core/texto.js
 const { ehIdentidadePropria } = require('./regras/identidade'); // Predicado de identidade mora em regras/identidade.js
 const { DEBOCHE, EMOJI_PV, RECUSA_FONTE } = require('./conversa/mensagens'); // Mensagens prontas num lugar so
 
@@ -249,6 +249,55 @@ function dataSuportada(data, corpus) {
 // pergunta+citada+base e cortada. Se sobrar pouco, recusa honesta.
 const segmentos = require('../linguagens/segmentos');
 
+
+// --- Lista/classificacao: item sem suporte corta ---
+// Nome de raca/tipo em minuscula ("chow chow") nao e nome proprio
+// capitalizado, entao passava da porta e entrava em grupo errado
+// (chow chow e spitz, nao molosso). Em pergunta de lista/
+// classificacao, cada item enumerado/bullet e o sujeito de
+// "X e um Y" precisam aparecer literalmente na base/pergunta.
+const PALAVRAS_ITEM_LIVRES = new Set(['cao','caes','cachorro','cachorros','raca','racas','grupo','grupos','tipo','tipos','exemplo','exemplos','animal','animais','ele','ela','eles','elas','isso','esse','essa','este','esta','molosso','molossos','spitz']);
+
+function palavraSuportada(palavra, corpus) {
+  const variantes = [palavra, palavra + 's', palavra.replace(/s$/, '')];
+  return variantes.some((v) => v && corpus.norm.includes(' ' + v + ' '));
+}
+
+function itemSuportado(item, corpus) {
+  const nome = String(item || '').split(/\s[-–—:]\s|\(/)[0];
+  const palavras = palavrasChave(nome)
+    .filter((p) => !PALAVRAS_ITEM_LIVRES.has(p));
+  if (!palavras.length) return true;
+  return palavras.every((p) => palavraSuportada(p, corpus));
+}
+
+// Devolve a frase com itens sem suporte cortados, null se a frase
+// inteira cai, ou a frase intacta quando nao e lista/assertiva.
+function cortarItensSemSuporte(frase, corpus) {
+  const limpa = String(frase || '').trim();
+  // Bullet numerado/marcado: item e o nome antes de -/:/(
+  const bullet = limpa.match(/^(?:[•\-*]|\d+[.)])\s+(.+)$/);
+  if (bullet) return itemSuportado(bullet[1], corpus) ? limpa : null;
+  // Assertiva de pertencimento: "O chow chow e um cao chines..."
+  const assertiva = limpa.match(/^(.{2,60}?)\s+(?:é|eh|são|sao|pertence|pertencem|faz parte)(?=\s|$)/i);
+  if (assertiva && !/,/.test(assertiva[1]) &&
+      !itemSuportado(assertiva[1], corpus)) return null;
+  // Enumeracao depois de :/como/sao/inclui/exemplos, com virgulas.
+  const corte = limpa.match(/^(.+?(?::|\bcomo\b|\bsão\b|\bsao\b|\binclui\w*\b))\s+(.+)$/i);
+  if (!corte || !corte[2].includes(',')) return limpa;
+  const prefixo = corte[1].trim();
+  const resto = corte[2].replace(/\.+$/, '');
+  const itens = resto.split(/\s*,\s*|\s+;\s*|\s+e\s+/i)
+    .map((i) => i.trim()).filter(Boolean);
+  if (itens.length < 2) return limpa;
+  const suportados = itens.filter((i) => itemSuportado(i, corpus));
+  // Nenhum item suportado: pode ser descricao, nao lista de nomes;
+  // nao mangla a frase (assertiva/bullet acima ja cortam o nome).
+  if (!suportados.length || suportados.length === itens.length) return limpa;
+  const separador = prefixo.endsWith(':') ? ' ' : ' ';
+  return prefixo + separador + suportados.join(', ') + '.';
+}
+
 function portaSaidaFactual(texto, opcoes = {}) {
   const original = String(texto || '').trim();
   if (!original) return { texto: original, cortou: false, recusou: false };
@@ -273,10 +322,18 @@ function portaSaidaFactual(texto, opcoes = {}) {
     return { texto: saida, cortou, recusou: false };
   }
   const corpus = corpusPermitido([opcoes.base, opcoes.pergunta, opcoes.citada]);
+  const classificacao = ehPerguntaClassificacao(opcoes.pergunta || '');
   const frases = original.split(/(?<=[.!?])\s+|\n+/).map((f) => f.trim()).filter(Boolean);
   const mantidas = [];
   let cortou = false;
-  for (const frase of frases) {
+  for (const fraseBruta of frases) {
+    let frase = fraseBruta;
+    if (classificacao) {
+      const semItens = cortarItensSemSuporte(frase, corpus);
+      if (semItens === null) { cortou = true; continue; }
+      if (semItens !== frase) cortou = true;
+      frase = semItens;
+    }
     const nomes = [...extrairNomesProprios(frase)].filter((n) => !nomeSuportado(n, corpus));
     const datas = [...extrairDatas(frase)].filter((d) => !dataSuportada(d, corpus));
     const numeros = [...extrairNumeros(frase)].filter((n) => !corpus.numeros.has(n) && Number(n) > 3);
@@ -324,5 +381,6 @@ module.exports = {
   semVocativo,
   extrairNomesProprios,
   extrairDatas,
-  extrairNumeros
+  extrairNumeros,
+  cortarItensSemSuporte
 };

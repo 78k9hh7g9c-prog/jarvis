@@ -156,7 +156,7 @@ function identificarLacunas(consulta, trechos, contradicoes = [], termosChave = 
 }
 
 // Monta o texto estruturado respeitando o teto total de 5000 caracteres
-function formatarSaidaRefinada(consulta, trechos, fatos, inferencias, contradicoes, lacunas) {
+function formatarSaidaRefinada(consulta, trechos, fatos, inferencias, contradicoes, lacunas, classificacao = false) {
   const linhas = [
     'Consulta: ' + limparEspacos(consulta),
     'Fatos no material:'
@@ -172,6 +172,14 @@ function formatarSaidaRefinada(consulta, trechos, fatos, inferencias, contradico
   for (const t of trechos) {
     const sufixoLink = t.link ? ' [' + t.link + ']' : ''; // Acrescenta fonte quando disponivel
     linhas.push(t.indice + '. ' + t.titulo + sufixoLink + ': ' + t.trecho); // Exibe trecho
+  }
+
+  if (classificacao) {
+    linhas.push('Regra de lista/classificacao: cite SOMENTE item que aparece ' +
+      'literalmente nos trechos acima; item sem suporte na fonte corta, ' +
+      'nao complete a lista de memoria nem por semelhanca (ex.: raca de ' +
+      'outro grupo nao entra). Se a fonte nao listar item, diga que nao ' +
+      'confirmou a lista.'); // Cada item precisa de suporte
   }
 
   linhas.push('Contradicoes identificadas e explicacao:'); // Secao de contradicoes
@@ -201,7 +209,13 @@ function formatarSaidaRefinada(consulta, trechos, fatos, inferencias, contradico
 // Refina ate 3 trechos filtrando relevancia e separando fatos, inferencias, contradicoes e lacunas
 async function refinarTrechos(consulta, trechosBrutos, opcoes = {}) {
   const maxItens = Math.min(Math.max(Number(opcoes.maxTrechos) || MAX_TRECHOS_REFINADOS, 1), MAX_TRECHOS_REFINADOS); // Garante teto de 3 trechos
-  const termosChave = extrairTermosChave(consulta); // Termos principais da consulta
+  // Lista/classificacao: termo generico ("racas", "quais") nao e
+  // relevancia; o termo central ("molossos") e que precisa estar
+  // na base, senao fonte boa com a lista e recusada por vocabulario.
+  const genericasClassificacao = new Set(['racas','raca','tipos','tipo','grupos','grupo','especies','familias','categorias','classes','exemplos','exemplo','quais','classificacao']);
+  const termosChave = extrairTermosChave(consulta)
+    .filter((t) => !textoUtil.ehPerguntaClassificacao(consulta) ||
+      !genericasClassificacao.has(t)); // Termos principais da consulta
   const normalizados = (Array.isArray(trechosBrutos) ? trechosBrutos : [])
     .map((item, idx) => normalizarTrecho(item, idx))
     .filter(Boolean); // Normaliza entradas
@@ -307,7 +321,9 @@ async function refinarTrechos(consulta, trechosBrutos, opcoes = {}) {
 
   const contradicoes = detectarContradicoes(selecionados); // Identifica e explica choques entre trechos
   const lacunas = identificarLacunas(consulta, selecionados, contradicoes, termosChave); // Detecta lacunas frente ao pedido
-  const texto = formatarSaidaRefinada(consulta, selecionados, fatos, inferencias, contradicoes, lacunas); // Monta texto estruturado limitado a 5000 chars
+  const classificacao = textoUtil.ehPerguntaClassificacao(consulta);
+  if (classificacao) lacunas.push('Lista/classificacao: so item com suporte literal nos trechos; item sem suporte corta.');
+  const texto = formatarSaidaRefinada(consulta, selecionados, fatos, inferencias, contradicoes, lacunas, classificacao); // Monta texto estruturado limitado a 5000 chars
 
   return {
     ok: true,
@@ -317,6 +333,7 @@ async function refinarTrechos(consulta, trechosBrutos, opcoes = {}) {
     inferencias,
     contradicoes,
     lacunas,
+    classificacao,
     texto
   }; // Devolve resultado refinado para o respondedor
 }
