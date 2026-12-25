@@ -10,6 +10,77 @@ function semBlocosCodigo(texto) {
   return segmentos.textoForaProtegidos(texto);
 }
 
+// Trava de markdown cru no WhatsApp: tabela com | vira topicos
+// "campo: valor", titulo #/## vira *negrito* e separador --- some
+// (vira linha em branco). Roda so fora de segmento protegido, entao
+// codigo/LaTeX com | ou # dentro ficam intactos.
+function celulasTabela(linha) {
+  return linha.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+}
+
+function ehLinhaSeparadoraTabela(linha) {
+  if (!linha.includes('-')) return false;
+  const celulas = celulasTabela(linha);
+  return celulas.length > 0 && celulas.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function ehLinhaTabela(linha) {
+  const t = linha.trim();
+  return t.includes('|') && (t.startsWith('|') || t.endsWith('|') || ehLinhaSeparadoraTabela(t));
+}
+
+function converterTabela(linhasTabela) {
+  const linhas = linhasTabela.filter((l) => !ehLinhaSeparadoraTabela(l));
+  if (!linhas.length) return [];
+  const cabecalho = celulasTabela(linhas[0]);
+  const dados = linhas.slice(1).map(celulasTabela);
+  if (!dados.length) {
+    return ['• ' + cabecalho.filter(Boolean).join(' — ')];
+  }
+  return dados.map((celulas) => {
+    const pares = celulas.map((valor, i) => {
+      const campo = (cabecalho[i] || '').replace(/\*\*/g, '').trim();
+      return campo ? `*${campo}:* ${valor}` : valor;
+    }).filter(Boolean);
+    return '• ' + pares.join(' — ');
+  });
+}
+
+function converterMarkdownCru(texto) {
+  const linhas = String(texto || '').split('\n');
+  const saida = [];
+  for (let i = 0; i < linhas.length; i++) {
+    const linha = linhas[i];
+    // Separador horizontal sozinho: some, fica o respiro.
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(linha)) {
+      if (saida.length && saida[saida.length - 1].trim() !== '') saida.push('');
+      continue;
+    }
+    // Titulo markdown vira negrito do WhatsApp.
+    const titulo = linha.match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/);
+    if (titulo) {
+      const limpo = titulo[1].replace(/\*\*/g, '').trim();
+      saida.push(limpo ? `*${limpo}*` : '');
+      continue;
+    }
+    // Bloco de tabela: linhas seguidas com | nas pontas/separadora.
+    if (ehLinhaTabela(linha)) {
+      const bloco = [linha];
+      while (i + 1 < linhas.length && ehLinhaTabela(linhas[i + 1])) {
+        bloco.push(linhas[++i]);
+      }
+      if (bloco.length >= 2 || bloco.some(ehLinhaSeparadoraTabela)) {
+        saida.push(...converterTabela(bloco));
+        continue;
+      }
+      saida.push(linha);
+      continue;
+    }
+    saida.push(linha);
+  }
+  return saida.join('\n');
+}
+
 // **negrito** vira *negrito* e __italico__ vira _italico_.
 // Destaque que o modelo fez no meio da explicacao e mantido.
 function converterNegritoItalico(texto) {
@@ -148,7 +219,7 @@ function ajustarFormatacao(texto) {
   return segmentos.aplicarForaProtegidos(texto, (parte) =>
     garantirRotulosExplicacao(
       removerResumoMarcado(
-        converterNegritoItalico(parte)
+        converterNegritoItalico(converterMarkdownCru(parte))
       )
     )
   );
@@ -164,6 +235,7 @@ function temItalicoDuplo(texto) {
 
 module.exports = {
   ajustarFormatacao,
+  converterMarkdownCru,
   converterNegritoItalico,
   garantirRotulosExplicacao,
   temNegritoDuplo,
