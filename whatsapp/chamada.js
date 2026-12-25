@@ -66,7 +66,8 @@ const PEDIDOS = [
   'pesquisar', 'toca', 'envia', 'enviar', 'continua', 'continuar', 'para',
   'espera', 'escuta', 've', 'diz', 'fala', 'falar', 'chama', 'chamar',
   'lembra', 'lembrar', 'apaga', 'apagar', 'salva', 'salvar', 'verifica',
-  'confere', 'analisa', 'descreve', 'le', 'ler', 'ouve', 'pensa', 'decide'
+  'confere', 'analisa', 'descreve', 'le', 'ler', 'ouve', 'pensa', 'decide',
+  'da', 'dar', 'recebe', 'receber', 'acolhe', 'acolher'
 ];
 const RE_PEDIDO = new RegExp('^(' + PEDIDOS.join('|') + ')\\b');
 

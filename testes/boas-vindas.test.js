@@ -172,3 +172,72 @@ test('PV: cartinha pra propria pessoa que pediu', async () => {
   assert.strictEqual(enviadasCartinha.length, 1);
   assert.deepStrictEqual(enviadasCartinha[0].conteudo.mentions, [REMETENTE]);
 });
+
+test('porta do grupo: vocativo no inicio sem virgula + da/recebe/acolhe chama e manda cartinha', async () => {
+  // Caso real 2026-12-25: "Jarvis da bem vinda a @pessoa" era barrado
+  // na porta do grupo (verbo fora da lista de pedidos do vocativo),
+  // antes de chegar no detector/fluxo de boas-vindas. Nome ficticio.
+  const variantes = [
+    'Jarvis da bem vinda a @Participante Ficticia',
+    'Jarves dá bem-vinda a @Participante Ficticia',
+    'jarv da boas-vindas a @Participante Ficticia',
+    'Jarvis, da bem vinda a @Participante Ficticia',
+    'da bem-vinda a @Participante Ficticia, jarv',
+    'Jarvis recebe a @Participante Ficticia com bem-vinda',
+    'Jarves acolhe a @Participante Ficticia, bem-vinda pra ela',
+    'Jarvis dar bem vinda a @Participante Ficticia',
+    'Jarvis receber a @Participante Ficticia de bem-vinda',
+    'Jarvis acolher a @Participante Ficticia com boas-vindas'
+  ];
+  for (const texto of variantes) {
+    const enviadas = [];
+    const sock = sockFake(enviadas);
+    const msg = msgGrupo(texto, { mentionedJid: [ALVO] });
+    const dados = lerMensagem(sock, msg);
+    assert.ok(dados && dados.foiChamado, texto);
+    assert.strictEqual(orquestrador.classificarTipoChamada(dados).tipo, 'boas-vindas', texto);
+    await orquestrador.orquestrar(sock, dados, msg);
+    const enviadasCartinha = cartinhas(enviadas);
+    assert.strictEqual(enviadasCartinha.length, 1, texto);
+    assert.deepStrictEqual(enviadasCartinha[0].conteudo.mentions, [ALVO], texto);
+  }
+});
+
+test('porta do grupo: negativos nao viram boas-vindas automatica', () => {
+  const sock = sockFake([]);
+  // Sem chamar ele: conversa comum, sem cartinha.
+  for (const texto of [
+    'bem-vindo, @Participante Ficticia!',
+    'da bem vinda a @Participante Ficticia, gente',
+    'gente, olha isso aqui'
+  ]) {
+    const dados = lerMensagem(sock, msgGrupo(texto, { mentionedJid: [ALVO] }), { paraJanela: true });
+    assert.ok(dados, texto);
+    assert.strictEqual(boasVindas.ehPedidoBoasVindas(dados.texto, dados), false, texto);
+  }
+  // Chamou, mas nao e pedido: afirmacao e negacao nao disparam.
+  for (const texto of [
+    'Jarves, ela é bem-vinda aqui',
+    'não da bem vinda pra ela, jarv'
+  ]) {
+    const dados = lerMensagem(sock, msgGrupo(texto, { mentionedJid: [ALVO] }));
+    assert.ok(dados && dados.foiChamado, texto);
+    assert.strictEqual(boasVindas.ehPedidoBoasVindas(dados.texto, dados), false, texto);
+    assert.notStrictEqual(orquestrador.classificarTipoChamada(dados).tipo, 'boas-vindas', texto);
+  }
+  // Terceira pessoa: falando dele, nao com ele — sem chamada/cartinha.
+  const terceira = lerMensagem(
+    sock,
+    msgGrupo('o Jarvis da bem-vinda pra todo mundo', { mentionedJid: [ALVO] }),
+    { paraJanela: true }
+  );
+  assert.ok(terceira);
+  assert.strictEqual(terceira.foiChamado, false);
+  // Encaminhada sem chamar: silencio total, so janela.
+  const encaminhada = lerMensagem(sock, msgGrupo('da bem vinda a @Participante Ficticia', {
+    mentionedJid: [ALVO], isForwarded: true, forwardingScore: 1
+  }), { paraJanela: true });
+  assert.ok(encaminhada);
+  assert.strictEqual(encaminhada.foiChamado, false);
+  assert.strictEqual(encaminhada.soReagir, false);
+});
