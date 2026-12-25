@@ -415,8 +415,10 @@ async function finalizarResposta(ctx) {
         console.log('[formula] render falhou:', (e && e.message) || e);
         imagensFormula = [];
       }
-      if (contratoAtual.conta && !imagensFormula.length) {
-        console.log('[formula] conta conferida sem imagem (render vazio)');
+      if (contratoAtual.conta && !imagensFormula.length &&
+          formulaImagem.formulaDoCalculo(contratoAtual.conta)) {
+        console.log('[formula] conta conferida sem imagem: ' +
+          (formulaImagem.ultimoErroRender() || 'render vazio'));
       }
     }
     // Mensagem pronta (recusa de fonte inclusa) sai intacta: pos-ajuste
@@ -527,7 +529,17 @@ async function finalizarResposta(ctx) {
           msgOriginal ? { quoted: msgOriginal } : undefined);
         console.log('[formula] imagem enviada');
       } catch (e) {
-        console.log('[formula] envio da imagem falhou:', (e && e.message) || e);
+        // Citada pode ser o problema: tenta uma vez sem citar antes
+        // de desistir da imagem.
+        console.log('[formula] envio citando falhou, tentando sem citar:',
+          (e && e.message) || e);
+        try {
+          await sock.sendMessage(dados.chatId,
+            { image: imagem.png, mimetype: 'image/png' });
+          console.log('[formula] imagem enviada (sem citar)');
+        } catch (e2) {
+          console.log('[formula] envio da imagem falhou:', (e2 && e2.message) || e2);
+        }
       }
     }
     if (resultado && resultado.respostaPendente) {

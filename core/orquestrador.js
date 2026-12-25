@@ -76,6 +76,16 @@ const linguagensMod = tentarCarregar('../linguagens'); // Resolucao e pos-ajuste
 // carregaram e quais falharam (so nomes de caminho, sem segredo/numero).
 console.log('[modulos] carregados: ' + modulosCarregados.join(', ') +
   ' | falharam: ' + (modulosFalharam.length ? modulosFalharam.join(', ') : 'nenhum'));
+// Motor da formula em imagem (MathJax + resvg): se a dependencia nao
+// instalou no deploy, aparece aqui na subida em vez de a imagem
+// sumir em silencio na conversa (print 18:59).
+try {
+  const diagFormula = require('../servicos/formula-imagem').diagnostico();
+  console.log('[formula] motor ' + (diagFormula.ok
+    ? 'ok' : 'INDISPONIVEL: ' + diagFormula.motivo));
+} catch (e) {
+  console.log('[formula] motor INDISPONIVEL: ' + String((e && e.message) || e).slice(0, 200));
+}
 
 // Reforco da regra de precisao que mora na personalidade: repetida
 // perto do fim do prompt, depois do material e antes da diretriz de

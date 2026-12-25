@@ -81,6 +81,20 @@ function extrairFormulasComplexas(texto) {
 // --- Renderizacao (preguicosa: so carrega MathJax/resvg no 1o uso) ---
 
 let motor = null;
+let ultimoErro = '';
+function ultimoErroRender() { return ultimoErro; }
+// Diagnostico pra subida: motor de desenho (MathJax + resvg nativo)
+// carrega nesta hospedagem? Sem isso a formula some em silencio e
+// ninguem sabe se foi dependencia nao instalada no deploy.
+function diagnostico() {
+  try {
+    carregarMotor();
+    const teste = renderizarFormula('\\frac{1}{2}');
+    return teste ? { ok: true } : { ok: false, motivo: ultimoErro || 'render de teste vazio' };
+  } catch (e) {
+    return { ok: false, motivo: String((e && e.message) || e).slice(0, 200) };
+  }
+}
 function carregarMotor() {
   if (motor) return motor;
   const { mathjax } = require('mathjax-full/js/mathjax.js');
@@ -225,7 +239,7 @@ function renderizarFormula(latexBruto) {
   if (/\\(input|include|write|openout|def|newcommand|renewcommand|href|url|includegraphics)\b/.test(latex)) return null;
   try {
     let desenho = desenharSvg(latex);
-    if (!desenho) return null;
+    if (!desenho) { ultimoErro = 'mathjax nao desenhou (sintaxe?)'; return null; }
     // Larga demais: tenta 2, 3, 4 linhas e fica com a primeira que
     // cabe na proporcao (fonte maior que so encolher a linha unica).
     for (let n = 2; n <= MAX_LINHAS && proporcao(desenho) > PROPORCAO_QUEBRA; n++) {
@@ -254,9 +268,13 @@ function renderizarFormula(latexBruto) {
       '<g color="#111111">' + desenho.interior + '</g></svg>';
     const png = new Resvg(svgFinal, { fitTo: { mode: 'width', value: larguraPx } })
       .render().asPng();
-    if (!png || png.length < 100) return null;
+    if (!png || png.length < 100) { ultimoErro = 'png vazio'; return null; }
+    ultimoErro = '';
     return { png: Buffer.from(png), largura: larguraPx, altura: alturaPx };
-  } catch (_) {
+  } catch (e) {
+    // Motivo guardado pro log: dependencia faltando no deploy
+    // (mathjax-full/@resvg) nao pode sumir em silencio.
+    ultimoErro = String((e && e.message) || e).slice(0, 200);
     return null;
   }
 }
@@ -400,5 +418,7 @@ module.exports = {
   registrarUltimaFormula,
   pegarUltimaFormula,
   formulaDaCitada,
+  ultimoErroRender,
+  diagnostico,
   MAX_FORMULAS
 };

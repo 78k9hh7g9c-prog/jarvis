@@ -260,3 +260,30 @@ test('print 18:44: passo a passo curto, sem extrapolar, com imagem', async () =>
     delete process.env.GROQ_API_KEY;
   }
 });
+
+test('print 18:59: determinante e integral deterministicos mandam imagem; diagnostico ok', async () => {
+  assert.strictEqual(formula.diagnostico().ok, true, formula.ultimoErroRender());
+  const orquestrador = require('../core/orquestrador');
+  for (const texto of ['"determinante da matriz [[1,21,[3,41]"',
+    'Responde "integral de sen(x) de 0 a pi"']) {
+    const enviadas = [];
+    const sock = {
+      user: { id: '5511999990000@s.whatsapp.net' },
+      sendMessage: async (jid, conteudo) => { enviadas.push(conteudo); return {}; },
+      groupMetadata: async () => ({ participants: [] })
+    };
+    const dados = {
+      chatId: '5511999990004@s.whatsapp.net',
+      remetente: '5511999990004@s.whatsapp.net',
+      nomeRemetente: 'Pessoa', pessoas: [], mencionados: [],
+      texto, textoCitado: '', ehGrupo: false, foiChamado: true,
+      messageId: 'm-1859-' + Math.random()
+    };
+    const msg = { key: { remoteJid: dados.chatId, id: 'm4', fromMe: false },
+      message: { conversation: texto } };
+    await orquestrador.orquestrar(sock, dados, msg);
+    assert.ok(enviadas.some((e) => e.text), texto);
+    assert.ok(enviadas.some((e) => e.image && e.mimetype === 'image/png'),
+      'imagem acompanha: ' + texto);
+  }
+});
