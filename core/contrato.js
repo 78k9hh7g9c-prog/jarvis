@@ -238,14 +238,21 @@ function classificarContratoInterno(texto, opcoes = {}) {
   const citadaDele = Boolean(opcoes.respondeuBot && String(opcoes.textoCitado || '').trim());
   const encaminhadaLongaPV = Boolean(opcoes.encaminhada && !opcoes.ehGrupo &&
     bruto.length >= 300);
+  // Audio citado ja transcrito e material trazido pela pessoa, igual
+  // a encaminhada longa: a base e o que ela ouviu/mandou, "poderia
+  // falar sobre?" nao e fato novo sem assunto. Fato atual explicito
+  // continua factual com a transcricao como contexto.
+  const audioCitadoBase = Boolean(opcoes.audioCitadoTranscrito &&
+    String(opcoes.textoCitado || '').trim());
   const pedeContinuacao = RE_CONTINUACAO_BASE.test(t);
   if (!RE_ATUAL.test(t) && !RE_FACTUAL_EXPLICITO.test(t) && !RE_LEVE.test(t) &&
       ((pedeContinuacao && (citadaDele || fioPV)) ||
        (fioPV && (RE_CONTINUACAO.test(t) || RE_REFERENCIAL.test(t))) ||
-       encaminhadaLongaPV)) {
+       encaminhadaLongaPV || audioCitadoBase)) {
     return montarContrato('continuacao', {
       explicito: true, detalhado, continuacao: true,
-      motivo: encaminhadaLongaPV && !pedeContinuacao ? 'encaminhada-base' : 'continuacao-base'
+      motivo: audioCitadoBase && !pedeContinuacao ? 'audio-citado-base'
+        : encaminhadaLongaPV && !pedeContinuacao ? 'encaminhada-base' : 'continuacao-base'
     });
   }
   // Nomear o assunto sem base ("era um assunto sobre Baileys"): e

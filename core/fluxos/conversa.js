@@ -344,7 +344,10 @@ async function finalizarResposta(ctx) {
     if (travas && travas.limparFinal) {
       textoResposta = travas.limparFinal(textoResposta);
     }
+    // Mensagem pronta (recusa de fonte inclusa) sai intacta: pos-ajuste
+    // de emoji nao troca o 🙄 dela por emoji de categoria (🔎 busca).
     const prontaIntacta = textoResposta === identidade.respostaIdentidade() ||
+      textoResposta === RECUSA_FONTE ||
       contratoAtual.tipo === 'generico' ||
       (contratoAtual.tipo === 'matematica' && contratoAtual.matematicaDeterministica);
     let emojiAplicado = prontaIntacta;
@@ -365,7 +368,7 @@ async function finalizarResposta(ctx) {
             }
           }
         : null,
-      prontaFinal: (texto) => texto === identidade.respostaIdentidade(),
+      prontaFinal: (texto) => texto === identidade.respostaIdentidade() || texto === RECUSA_FONTE,
       posAjuste: (!prontaIntacta && contextoLinguagem &&
           typeof contextoLinguagem.posAjuste === 'function')
         ? (texto) => {
@@ -395,7 +398,8 @@ async function finalizarResposta(ctx) {
     const temEmojiPontas = /^\p{Extended_Pictographic}/u.test(textoResposta.trim()) &&
       /\p{Extended_Pictographic}(?:\uFE0F)?$/u.test(textoResposta.trim());
     const prontaFinalAgora = prontaIntacta ||
-      textoResposta === identidade.respostaIdentidade();
+      textoResposta === identidade.respostaIdentidade() ||
+      textoResposta === RECUSA_FONTE;
     if (!prontaFinalAgora && (!emojiAplicado || (textoLongoFinal && !temEmojiPontas))) {
       console.log('[emoji] aplicando reserva nas pontas (longo/detalhado ou modulo fora)');
       textoResposta = aplicarEmojiReserva(textoResposta, dados.texto);

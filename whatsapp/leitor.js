@@ -203,9 +203,14 @@ function lerMensagem(sock, msg, opcoes = {}) {
   // Audio de voz curto em grupo passa pra checagem de comando/pergunta
   // por voz: so age se a transcricao comecar chamando ele. Musica/audio
   // longo sem marcacao continua ignorado, conversa alheia nao dispara.
-  const audioPtt = !!(m.audioMessage && m.audioMessage.ptt);
+  // ptt ausente nao e "musica": alguns clientes/encaminhadas nao marcam.
+  // null = nao sei; no PV isso ainda e audio pra ele resolver, em grupo
+  // so ptt confirmado entra na checagem de voz (porta do grupo intacta).
+  const audioPtt = m.audioMessage
+    ? (m.audioMessage.ptt === undefined ? null : !!m.audioMessage.ptt)
+    : false;
   const segundosAudio = (m.audioMessage && (m.audioMessage.seconds || m.audioMessage.duration)) || 0;
-  const possivelVozGrupo = temAudio && audioPtt && segundosAudio > 0 && segundosAudio <= 60;
+  const possivelVozGrupo = temAudio && audioPtt === true && segundosAudio > 0 && segundosAudio <= 60;
   if (temAudio && ehGrupo && !foiMarcado && !respondeuBot && !possivelVozGrupo) {
     // Audio sem chamar ele ainda entra na janela das 10 (silencio
     // total, foiChamado:false mais abaixo); sem janela, nem volta.
@@ -216,7 +221,10 @@ function lerMensagem(sock, msg, opcoes = {}) {
 
   const foiChamadoPorNome = chamouJarv(texto); // Verifica se o nome dele aparece no texto
   const chamouJarvFlag = foiChamadoPorNome || foiMarcado; // Nome ou marcacao (inclui fallback de digitos)
-  const ehReacaoCurtaFlag = ehReacaoCurta(texto); // Marca reacao curta
+  // Texto vazio com midia (audio de voz sem legenda, foto sem legenda)
+  // NAO e reacao curta: e pedido pra ele resolver. Era isso que fazia
+  // audio no PV ganhar so 🫶 e nunca chegar no fluxo de voz.
+  const ehReacaoCurtaFlag = Boolean(String(texto || '').trim()) && ehReacaoCurta(texto);
 
   // Marcacao @ real (mentionedJid exato), sem o fallback de digitos.
   const mencaoReal = mencionados.some((j) => {

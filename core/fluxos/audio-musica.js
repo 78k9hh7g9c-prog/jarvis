@@ -204,7 +204,10 @@ function temPossivelComandoVozPara(dados) {
   if (!dados || !dados.temAudio || String(dados.texto || '').trim()) return false;
   if (dados.audioPtt === false) return false; // Musica/arquivo nao e voz
   const segundos = Number(dados.duracaoAudio) || 0;
-  if (dados.ehGrupo && !(segundos > 0 && segundos <= (audioMod ? audioMod.LIMITE_SEGUNDOS_VOZ : 60))) return false;
+  // Grupo: so voz curta confirmada (ptt) e so age se chamar ele.
+  // PV: tudo e pra ele resolver, sem citar e sem chamar pelo nome.
+  if (dados.ehGrupo && (dados.audioPtt !== true ||
+      !(segundos > 0 && segundos <= (audioMod ? audioMod.LIMITE_SEGUNDOS_VOZ : 60)))) return false;
   return true;
 }
 

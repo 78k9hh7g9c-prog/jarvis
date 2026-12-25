@@ -171,3 +171,111 @@ test('leitor: voz curta em grupo passa, musica longa sem marcacao nao', () => {
   const musicaSemJanela = lerMensagem(sock, { ...base, message: { audioMessage: { mimetype: 'audio/mpeg', seconds: 204, ptt: false } } });
   assert.strictEqual(musicaSemJanela, null);
 });
+
+// --- Regra da Lu (2026-12-25): tudo no PV e pra ele resolver; audio
+// que chega ele le sozinho, sem a pessoa precisar citar. ---
+function mockFetchAudioEChat(textoAudio, respostaChat, prompts) {
+  const original = global.fetch;
+  global.fetch = async (url, opcoes) => {
+    const u = String(url);
+    if (u.includes('/audio/transcriptions')) {
+      return { ok: true, status: 200, headers: { get: () => null },
+        json: async () => ({ text: textoAudio, language: 'portuguese', segments: [{ text: textoAudio }] }) };
+    }
+    if (u.includes('/chat/completions')) {
+      if (prompts) prompts.push(String((opcoes && opcoes.body) || ''));
+      return { ok: true, status: 200, headers: { get: () => null },
+        json: async () => ({ choices: [{ message: { content: respostaChat }, finish_reason: 'stop' }],
+          usage: { total_tokens: 10 } }) };
+    }
+    return { ok: false, status: 404, headers: { get: () => null },
+      json: async () => ({}), text: async () => '' };
+  };
+  return () => { global.fetch = original; };
+}
+
+test('leitor: audio de voz no PV sem legenda nao vira so reacao', () => {
+  const sock = { user: { id: '5511999990000@s.whatsapp.net' } };
+  const base = {
+    key: { remoteJid: '5511999990001@s.whatsapp.net', id: 'pv1', fromMe: false },
+    pushName: 'Pessoa A',
+    messageTimestamp: Math.floor(Date.now() / 1000)
+  };
+  const voz = lerMensagem(sock,
+    { ...base, message: { audioMessage: { mimetype: 'audio/ogg; codecs=opus', seconds: 16, ptt: true } } },
+    { paraJanela: true });
+  assert.ok(voz && voz.temAudio && voz.foiChamado === true);
+  assert.strictEqual(voz.soReagir, false, 'audio no PV e pra resolver, nao so 🫶');
+  assert.strictEqual(orquestrador.temPossivelComandoVozPara(voz), true);
+  // ptt ausente no PV tambem resolve; em grupo, sem ptt confirmado, silencio.
+  const semPtt = lerMensagem(sock,
+    { ...base, message: { audioMessage: { mimetype: 'audio/ogg; codecs=opus', seconds: 16 } } },
+    { paraJanela: true });
+  assert.strictEqual(orquestrador.temPossivelComandoVozPara(semPtt), true);
+  const grupoSemPtt = lerMensagem(sock, {
+    key: { remoteJid: '120363000000000000@g.us', id: 'g2', fromMe: false, participant: '5511999990001@s.whatsapp.net' },
+    pushName: 'Pessoa A', messageTimestamp: Math.floor(Date.now() / 1000),
+    message: { audioMessage: { mimetype: 'audio/ogg', seconds: 16 } }
+  }, { paraJanela: true });
+  assert.strictEqual(orquestrador.temPossivelComandoVozPara(grupoSemPtt), false);
+});
+
+test('PV: audio direto com assunto resolve sem citar e sem chamar pelo nome', async () => {
+  const prompts = [];
+  const restaurar = mockFetchAudioEChat(
+    'o que é carga mental?',
+    'Carga mental é o trabalho invisível de planejar e lembrar das tarefas.',
+    prompts);
+  try {
+    const enviadas = [];
+    const dados = dadosBase({ temAudio: true, audioPtt: true, duracaoAudio: 16 });
+    await orquestrador.orquestrar(sockFake(enviadas), dados, msgAudio(16));
+    const textos = enviadas.map((e) => e.text || '').join('\n');
+    assert.match(textos, /trabalho invisível/);
+    assert.doesNotMatch(textos, /Não confirmei isso na fonte/);
+    assert.ok(prompts.join('\n').includes('carga mental'),
+      'transcricao entrou como mensagem escrita');
+  } finally { restaurar(); }
+});
+
+test('PV: citada de audio + "poderia falar sobre?" responde sobre o conteudo', async () => {
+  const prompts = [];
+  const restaurar = mockFetchAudioEChat(
+    'movimentos para homens aprenderem como dividir a carga mental',
+    'Existem movimentos que ensinam homens a dividir a carga mental em casa.',
+    prompts);
+  try {
+    const enviadas = [];
+    const dados = dadosBase({ texto: 'Poderia falar sobre?', temAudioCitado: true });
+    const msg = {
+      key: { remoteJid: dados.chatId, id: 'm2', fromMe: false },
+      message: {
+        extendedTextMessage: {
+          text: 'Poderia falar sobre?',
+          contextInfo: { quotedMessage: { audioMessage: { mimetype: 'audio/ogg', seconds: 16, ptt: true } } }
+        }
+      }
+    };
+    await orquestrador.orquestrar(sockFake(enviadas), dados, msg);
+    const textos = enviadas.map((e) => e.text || '').join('\n');
+    assert.doesNotMatch(textos, /Não confirmei isso na fonte/,
+      'assunto estava no audio citado: nada de recusa de fonte');
+    assert.match(textos, /dividir a carga mental/);
+    assert.ok(prompts.join('\n').includes('carga mental'),
+      'transcricao do citado entrou como contexto');
+  } finally { restaurar(); }
+});
+
+test('recusa de fonte sai intacta com 🙄, sem emoji de busca do pos-ajuste', async () => {
+  const restaurar = mockFetchAudioEChat('', 'nao devia gerar');
+  try {
+    const enviadas = [];
+    const dados = dadosBase({ texto: 'quem ganhou o jogo de ontem do time azul?' });
+    const msg = { key: { remoteJid: dados.chatId, id: 'm3', fromMe: false },
+      message: { conversation: dados.texto } };
+    await orquestrador.orquestrar(sockFake(enviadas), dados, msg);
+    const textos = enviadas.map((e) => e.text || '').join('\n');
+    assert.match(textos, /Não confirmei isso na fonte agora, então não vou inventar\. 🙄/);
+    assert.doesNotMatch(textos, /🔎|🔍/);
+  } finally { restaurar(); }
+});

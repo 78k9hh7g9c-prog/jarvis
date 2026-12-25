@@ -236,7 +236,8 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
   if (!dados.comandoVoz && temPossivelComandoVozPara(dados) && audioMod && letraMod) {
     const alvoVoz = pegarMsgAudioAlvo(msgOriginal);
     const ouvidaVoz = alvoVoz
-      ? await baixarETranscreverAudio(sock, alvoVoz, audioMod.LIMITE_SEGUNDOS_VOZ)
+      ? await baixarETranscreverAudio(sock, alvoVoz,
+          dados.ehGrupo ? audioMod.LIMITE_SEGUNDOS_VOZ : audioMod.LIMITE_SEGUNDOS_AUDIO)
       : { erro: 'sem alvo' };
     if (ouvidaVoz.erro || !ouvidaVoz.texto) {
       if (!dados.ehGrupo) {
@@ -349,6 +350,31 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     if (await tratarPortasRegras(ctx)) return;
     dados = ctx.dados;
 
+    // Citada de audio entra LIDA, igual foto citada: "poderia falar
+    // sobre?", "explica isso" citando um audio transcreve o citado e
+    // ele vira o assunto/contexto. Sem isso o pedido caia factual sem
+    // assunto e recusava por fonte. Pedidos proprios do audio
+    // (transcrever/resumir/traduzir/identificar/letra) seguem nos
+    // fluxos deles, sem transcrever duas vezes. Grupo so chega aqui
+    // chamado (porta unica acima), PV sempre.
+    if (dados.temAudioCitado && !String(dados.textoCitado || '').trim() &&
+        audioMod && letraMod &&
+        !audioMod.analisarPedidoAudio(dados.texto, true) &&
+        !(identificarMod && identificarMod.ehPedidoIdentificar(dados.texto)) &&
+        !(letraMod.analisarPedidoLetra && letraMod.analisarPedidoLetra(dados.texto))) {
+      const alvoCitado = pegarMsgAudioAlvo(msgOriginal);
+      const ouvidaCitada = alvoCitado
+        ? await baixarETranscreverAudio(sock, alvoCitado, audioMod.LIMITE_SEGUNDOS_AUDIO)
+        : { erro: ERRO_OUVIR_AUDIO };
+      if (ouvidaCitada.erro || !ouvidaCitada.texto) {
+        await responder(sock, dados, ouvidaCitada.erro || ERRO_OUVIR_AUDIO, msgOriginal);
+        await concluirAmpulheta();
+        return;
+      }
+      dados.textoCitado = '[audio citado, transcrito] ' + ouvidaCitada.texto;
+      dados.audioCitadoTranscrito = true;
+    }
+
     // Contrato unico decidido ANTES de qualquer modulo: intencao
     // explicita atual vence contexto ativo (financeiro/obra/assunto).
     const assuntoAtivoContrato = cacheAssunto.pegar(chave) ||
@@ -365,6 +391,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       janela: janelaContrato,
       fioPV: dados.fioPV,
       encaminhada: Boolean(dados.encaminhada),
+      audioCitadoTranscrito: Boolean(dados.audioCitadoTranscrito),
       ehGrupo: Boolean(dados.ehGrupo)
     });
     dados.contrato = contratoAtual;
