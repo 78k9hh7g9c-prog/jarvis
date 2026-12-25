@@ -263,7 +263,11 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       temAudio: false,
       audioPtt: false,
       foiChamado: true,
-      comandoVoz: true
+      comandoVoz: true,
+      // Regra da Lu: perguntou por audio, responde com audio
+      // (Antonio). Arquivo/musica/letra longa saem pelos fluxos
+      // proprios antes; voz fora do ar cai em texto no finalizar.
+      responderEmAudio: true
     }, msgOriginal);
   }
 

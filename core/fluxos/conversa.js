@@ -456,6 +456,11 @@ async function finalizarResposta(ctx) {
     // "Manda em audio: <pergunta>": resposta curta sai falada; voz
     // fora do ar cai em texto honesto dentro do proprio falar.
     if (dados.responderEmAudio && falarTextoCurto && textoResposta.length <= 4500) {
+      // Link precisa ser lido/clicado: conteudo em texto e o
+      // audio acompanha. Sem link, so a resposta falada.
+      if (/https?:\/\//.test(textoResposta)) {
+        await responder(sock, dados, textoResposta, msgOriginal);
+      }
       await falarTextoCurto(sock, dados, textoResposta, msgOriginal);
       if (pendente) apagarPendente(pendentes, chave);
       await concluirAmpulheta();

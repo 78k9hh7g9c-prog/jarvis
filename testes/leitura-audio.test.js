@@ -434,3 +434,9 @@ test('correcao apaga a versao errada da sequencia', async () => {
   assert.ok(!lido.includes('MARCADOR-DOIS'));
   assert.match(m.enviados.map((e) => e.texto || '').join('\n'), /capítulo 1/);
 });
+
+test('perguntou por audio, responde com audio (regra da Lu)', () => {
+  const fs = require('fs');
+  const orq = fs.readFileSync(require('path').join(__dirname, '..', 'core', 'orquestrador.js'), 'utf8');
+  assert.match(orq, /comandoVoz: true,\s*\n(?:.*\n)*?\s*responderEmAudio: true/);
+});
