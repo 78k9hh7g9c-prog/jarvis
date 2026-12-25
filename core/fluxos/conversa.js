@@ -371,6 +371,10 @@ async function finalizarResposta(ctx) {
     if (travas && travas.limparFinal) {
       textoResposta = travas.limparFinal(textoResposta);
     }
+    // Passo a passo de conta para no resultado (trava do contrato).
+    if (contratoMod.apararPassoAPasso) {
+      textoResposta = contratoMod.apararPassoAPasso(textoResposta, contratoAtual);
+    }
     // Formula complicada (integral, Bhaskara, matriz, limite...):
     // WhatsApp nao renderiza LaTeX, entao ela sai desenhada em imagem
     // e o texto fica so com a explicacao. Calculadora deterministica
@@ -407,8 +411,12 @@ async function finalizarResposta(ctx) {
             formulaImagem.registrarUltimaFormula(dados.chatId, formulas[0]);
           }
         }
-      } catch (_) {
+      } catch (e) {
+        console.log('[formula] render falhou:', (e && e.message) || e);
         imagensFormula = [];
+      }
+      if (contratoAtual.conta && !imagensFormula.length) {
+        console.log('[formula] conta conferida sem imagem (render vazio)');
       }
     }
     // Mensagem pronta (recusa de fonte inclusa) sai intacta: pos-ajuste
@@ -517,7 +525,10 @@ async function finalizarResposta(ctx) {
         await sock.sendMessage(dados.chatId,
           { image: imagem.png, mimetype: 'image/png' },
           msgOriginal ? { quoted: msgOriginal } : undefined);
-      } catch (_) {}
+        console.log('[formula] imagem enviada');
+      } catch (e) {
+        console.log('[formula] envio da imagem falhou:', (e && e.message) || e);
+      }
     }
     if (resultado && resultado.respostaPendente) {
       definirPendente(pendentes, chave, resultado.respostaPendente); // Guarda continuacao caso resposta tenha sido dividida

@@ -162,7 +162,7 @@ test('prints 18:32: placeholder orfao some e LaTeX cru limpa sem comer espaco', 
   assert.match(limpo, /Derivada de x\^3 \+ 2x passo/);
   assert.match(limpo, /diferenciados: x\^3 e 2x/);
   assert.match(limpo, /Para x\^3:/);
-  assert.match(limpo, /2·1 x\^\(1-1\)=2/);
+  assert.match(limpo, /2·1 x¹⁻¹=2/);
   assert.match(limpo, /\(1\)\/\(2\) × x/);
 
   const { resolverLinguagem } = require('../linguagens');
@@ -194,4 +194,69 @@ test('print 18:32: passo a passo com aspas manda texto + imagem deterministica',
   assert.ok(enviadas.some((e) => e.text && e.text.includes('-22')), JSON.stringify(enviadas));
   assert.ok(enviadas.some((e) => e.image && e.mimetype === 'image/png'),
     'imagem da matriz acompanha');
+});
+
+test('print 18:44: passo a passo curto, sem extrapolar, com imagem', async () => {
+  const contrato = require('../core/contrato');
+  const curto = contrato.classificarContrato('"derivada de x^3+2x passo a passo"');
+  assert.strictEqual(curto.orcamento.maxTokens, 350, 'passo a passo sozinho e curto');
+  const detalhado = contrato.classificarContrato('derivada de x^3+2x passo a passo bem detalhado');
+  assert.strictEqual(detalhado.orcamento.maxTokens, 700, 'detalhado explicito libera maior');
+
+  const { converterLatexParaWhatsapp } = require('../linguagens/latex');
+  const limpo = converterLatexParaWhatsapp(
+    'Derivada de$f(x)=x^{3}+2x$ passo a passo:\n\n' +
+    'Aplica a regra da potência:.\n\n' +
+    'tipo$ax^{n}+bx$ diminui em$1$ e chegar a$0$.\n\n' +
+    String.raw`f''(x)=\frac{d}{dx}\bigl(3x^{2}+2\bigr)=6x.`);
+  assert.match(limpo, /Derivada de f\(x\)=x³\+2x passo/);
+  assert.match(limpo, /potência:\n/);
+  assert.ok(!limpo.includes(':.'), limpo);
+  assert.match(limpo, /tipo axⁿ\+bx diminui em 1 e chegar a 0/);
+  assert.match(limpo, /d\/dx\(3x²\+2\)=6x/);
+  assert.ok(!/bigl|bigr|\\/.test(limpo), limpo);
+
+  // Integracao: modelo devolve o textao do print; sai curto + imagem.
+  process.env.GROQ_API_KEY = 'teste-ficticia';
+  const fetchOriginal = global.fetch;
+  const textao = 'Derivada de$f(x)=x^{3}+2x$ passo a passo:\n\n' +
+    '1. Identifica cada termo.\n2. Aplica a regra da potência:.\n\n' +
+    'Resultado: f\'(x)=3x^(2)+2.\n\n' +
+    'Além disso, a segunda derivada é f\'\'(x)=6x e a terceira derivada é 6. ' +
+    'Isso vale pra qualquer polinômio do tipo$ax^{n}+bx$.\n\nQuer que eu continue?';
+  global.fetch = async () => ({
+    ok: true, status: 200, headers: { get: () => null },
+    json: async () => ({ choices: [{ message: { content: textao }, finish_reason: 'stop' }] })
+  });
+  try {
+    const orquestrador = require('../core/orquestrador');
+    const enviadas = [];
+    const sock = {
+      user: { id: '5511999990000@s.whatsapp.net' },
+      sendMessage: async (jid, conteudo) => { enviadas.push(conteudo); return {}; },
+      groupMetadata: async () => ({ participants: [] })
+    };
+    const texto = '"derivada de x^3+2x passo a passo"';
+    const dados = {
+      chatId: '5511999990003@s.whatsapp.net',
+      remetente: '5511999990003@s.whatsapp.net',
+      nomeRemetente: 'Pessoa', pessoas: [], mencionados: [],
+      texto, textoCitado: '', ehGrupo: false, foiChamado: true,
+      messageId: 'm-derivada-' + Math.random()
+    };
+    const msg = { key: { remoteJid: dados.chatId, id: 'm3', fromMe: false },
+      message: { conversation: texto } };
+    await orquestrador.orquestrar(sock, dados, msg);
+    const textoEnviado = enviadas.filter((e) => e.text).map((e) => e.text).join('\n');
+    assert.match(textoEnviado, /Resultado/);
+    assert.ok(!/segunda derivada|terceira derivada|quer que eu continue/i.test(textoEnviado),
+      textoEnviado);
+    assert.ok(!/bigl|bigr|:\./.test(textoEnviado), textoEnviado);
+    assert.ok(textoEnviado.length < 900, 'curto: ' + textoEnviado.length);
+    assert.ok(enviadas.some((e) => e.image && e.mimetype === 'image/png'),
+      'imagem deterministica acompanha o passo a passo');
+  } finally {
+    global.fetch = fetchOriginal;
+    delete process.env.GROQ_API_KEY;
+  }
 });

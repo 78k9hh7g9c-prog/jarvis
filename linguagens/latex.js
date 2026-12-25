@@ -104,19 +104,28 @@ function converterTrechoLatex(trecho) {
   t = t.replace(/\\\(([\s\S]+?)\\\)/g, '$1');
   // Inline $...$ tambem e LaTeX: sai o cifrao, fica a formula legivel
   // (antes vazava "$x^3$" e o pos-ajuste comia o espaco ao redor).
-  t = t.replace(/\$([^$\n]+)\$/g, '$1');
+  t = t.replace(/\$([^$\n]+)\$/g, (m, corpo, offset, inteiro) => {
+    // Modelo cola a formula na palavra ("de$f(x)$", "em$1$"): restaura
+    // o espaco das pontas quando vizinho e letra/numero.
+    const antes = offset > 0 ? inteiro[offset - 1] : '';
+    const depois = inteiro[offset + m.length] || '';
+    return (/[A-Za-zÀ-ÿ0-9]/.test(antes) ? ' ' : '') + corpo +
+      (/[A-Za-zÀ-ÿ]/.test(depois) ? ' ' : '');
+  });
 
   // Espacamentos do LaTeX viram espaco de verdade, sem comer o vizinho.
   t = t.replace(/\\[,;:!]/g, ' ');
   t = t.replace(/\\(?:quad|qquad|enspace|thinspace|medspace|thickspace)(?![a-zA-Z])/g, ' ');
   t = t.replace(/~/g, ' ');
-  t = t.replace(/\\(?:left|right)(?![a-zA-Z])/g, '');
+  t = t.replace(/\\(?:left|right|bigl|bigr|bigm|Bigl|Bigr|Bigm|biggl|biggr|biggm|Biggl|Biggr|Biggm|big|Big|bigg|Bigg)(?![a-zA-Z])/g, '');
   t = t.replace(/\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^{}]+)\}/g, '$1');
   // Matriz/cases que sobrou no texto: linhas legiveis, sem begin/end cru.
   t = t.replace(/\\begin\{(?:pmatrix|bmatrix|vmatrix|matrix|cases|aligned)\}([\s\S]*?)\\end\{(?:pmatrix|bmatrix|vmatrix|matrix|cases|aligned)\}/g,
     (trecho, corpo) => '[' + corpo.split(/\\\\/).map((linha) =>
       linha.split('&').map((c) => c.trim()).filter(Boolean).join(' ')).filter(Boolean).join('; ') + ']');
 
+  // \frac{d}{dx} legivel sem parenteses redundantes: d/dx.
+  t = t.replace(/\\(?:frac|dfrac|tfrac)\{([a-zA-Z])\}\{(d[a-zA-Z])\}/g, '$1/$2');
   for (let i = 0; i < 3; i++) {
     t = t.replace(/\\(?:frac|dfrac|tfrac)\{([^{}]+)\}\{([^{}]+)\}/g, '($1)/($2)');
   }
@@ -125,7 +134,11 @@ function converterTrechoLatex(trecho) {
   t = t.replace(/\\bar\{([^{}]+)\}/g, '$1\u0304');
   t = t.replace(/\\bar\s+([a-zA-Z0-9])/g, '$1\u0304');
 
-  t = t.replace(/\^\{([^{}]+)\}/g, '^($1)');
+  const SUPER = { '0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹','n':'ⁿ','x':'ˣ','-':'⁻','+':'⁺' };
+  const expoente = (e) => /^[0-9nx+\-]+$/.test(e) && e.length <= 3
+    ? [...e].map((c) => SUPER[c]).join('') : '^(' + e + ')';
+  t = t.replace(/\^\(([0-9nx+\-]+)\)/g, (m, e) => expoente(e));
+  t = t.replace(/\^\{([^{}]+)\}/g, (m, e) => expoente(e.trim()));
   t = t.replace(/_\{([^{}]+)\}/g, '_$1');
 
   for (const [regex, simbolo] of MAPA_COMANDOS) {
@@ -134,6 +147,7 @@ function converterTrechoLatex(trecho) {
 
   // Remove contrabarras de comandos LaTeX restantes sem mexer em quebras de linha
   t = t.replace(/\\([a-zA-Z]+)/g, '$1');
+  t = t.replace(/:\./g, ':').replace(/\.:/g, ':');
   t = t.replace(/[ \t]{2,}/g, ' ');
   t = t.replace(/\n{3,}/g, '\n\n');
 

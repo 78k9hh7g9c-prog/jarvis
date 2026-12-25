@@ -52,7 +52,8 @@ const {
 const ORCAMENTOS = {
   generico: { maxTokens: 0, contextoChars: 0 },
   matematica: { maxTokens: 0, contextoChars: 0 },
-  'matematica-modelo': { maxTokens: 700, contextoChars: 600 },
+  'matematica-modelo': { maxTokens: 350, contextoChars: 600 },
+  'matematica-detalhado': { maxTokens: 700, contextoChars: 900 },
   leve: { maxTokens: 550, contextoChars: 600 },
   'leve-detalhado': { maxTokens: 900, contextoChars: 900 },
   conceito: { maxTokens: 550, contextoChars: 800 },
@@ -68,9 +69,12 @@ const ORCAMENTOS = {
   modulo: { maxTokens: 0, contextoChars: 0 }
 };
 
-function orcamentoPara(tipo, detalhado, matematicaDeterministica) {
+function orcamentoPara(tipo, detalhado, matematicaDeterministica, detalhadoExtra) {
   if (tipo === 'matematica') {
-    return matematicaDeterministica ? ORCAMENTOS.matematica : ORCAMENTOS['matematica-modelo'];
+    // Passo a passo sozinho e CURTO (passos + resultado); orcamento
+    // grande so com detalhado explicito alem do passo a passo.
+    return matematicaDeterministica ? ORCAMENTOS.matematica
+      : detalhadoExtra ? ORCAMENTOS['matematica-detalhado'] : ORCAMENTOS['matematica-modelo'];
   }
   const chave = detalhado && ORCAMENTOS[tipo + '-detalhado'] ? tipo + '-detalhado' : tipo;
   return ORCAMENTOS[chave] || ORCAMENTOS.leve;
@@ -135,7 +139,7 @@ function fioRecomendacao(janela) {
 
 function montarContrato(tipo, extras = {}) {
   const detalhado = Boolean(extras.detalhado);
-  const orcamento = orcamentoPara(tipo, detalhado, extras.matematicaDeterministica);
+  const orcamento = orcamentoPara(tipo, detalhado, extras.matematicaDeterministica, extras.detalhadoExtra);
   return {
     tipo,
     // Compatibilidade com a camada de pistas/memoria (com/sem base).
@@ -148,6 +152,7 @@ function montarContrato(tipo, extras = {}) {
     continuacao: Boolean(extras.continuacao),
     incerto: Boolean(extras.incerto),
     detalhado,
+    detalhadoExtra: Boolean(extras.detalhadoExtra),
     exigeFonte: tipo === 'factual' || (tipo === 'modulo' && ['financeiro', 'obra'].includes(extras.modulo)),
     matematicaDeterministica: Boolean(extras.matematicaDeterministica),
     conta: extras.conta || null,
@@ -188,6 +193,9 @@ function classificarContratoInterno(texto, opcoes = {}) {
   const bruto = String(texto || '').trim();
   const t = semVocativo(bruto);
   const detalhado = ehDetalhado(bruto, opcoes);
+  // Detalhado ALEM do passo a passo ("detalhado/completo/aprofunda/
+  // explica bem/fala mais"): so esse libera textao na conta.
+  const detalhadoExtra = /\b(detalha|detalhad\w*|aprofund\w*|completo|completa|tudo sobre|bem explicado|explica bem)\b|\b(fala|fale|conta|conte) mais\b/.test(normalizarFrase(bruto));
   // Janela das 10 e lida sempre (RAM) pra contextualizar/classificar;
   // ela so decide em continuacao ambigua, nunca sequestra explicito.
   const janela = Array.isArray(opcoes.janela) ? opcoes.janela : [];
@@ -203,7 +211,7 @@ function classificarContratoInterno(texto, opcoes = {}) {
     // Pediu passo a passo/detalhado: modelo explica, mas o resultado
     // conferido da calculadora vai junto na instrucao (nao inventa numero).
     return montarContrato('matematica', {
-      explicito: true, detalhado, matematicaDeterministica: !detalhado,
+      explicito: true, detalhado, detalhadoExtra, matematicaDeterministica: !detalhado,
       conta: calculo, formato: 'matematica', motivo: 'calculo-' + calculo.tipoCalculo
     });
   }
@@ -222,7 +230,7 @@ function classificarContratoInterno(texto, opcoes = {}) {
   }
   // 3) Matematica com passo a passo (integral, bhaskara, equacao).
   if (RE_MATEMATICA_MODELO.test(t) || RE_MATEMATICA_MODELO.test(bruto)) {
-    return montarContrato('matematica', { explicito: true, detalhado, formato: 'latex', motivo: 'matematica-modelo' });
+    return montarContrato('matematica', { explicito: true, detalhado, detalhadoExtra, formato: 'latex', motivo: 'matematica-modelo' });
   }
   // 4) Modulo com dono proprio, nomeado na mensagem atual.
   for (const [modulo, re] of RE_MODULO) {
@@ -347,6 +355,28 @@ function classificarContratoInterno(texto, opcoes = {}) {
   return montarContrato('leve', { explicito: false, incerto: true, detalhado, motivo: pistaBase.motivo });
 }
 
+// Trava deterministica do passo a passo de conta (print 18:44):
+// texto para no paragrafo do Resultado; extrapolacao (derivada
+// seguinte, generalizacao, oferta de continuar) nao sai, salvo
+// detalhado explicito alem do passo a passo.
+function apararPassoAPasso(texto, contrato) {
+  const bruto = String(texto || '');
+  if (!contrato || contrato.tipo !== 'matematica' || contrato.detalhadoExtra ||
+      contrato.matematicaDeterministica) return bruto;
+  const paragrafos = bruto.split(/\n\s*\n/);
+  const idxResultado = paragrafos.findIndex((p) => /\bresultado\b\s*:/i.test(p));
+  let mantidos = idxResultado >= 0 ? paragrafos.slice(0, idxResultado + 1) : paragrafos;
+  mantidos = mantidos.filter((p, i) => i === idxResultado ||
+    !/\b(segunda|terceira|quarta) derivada\b|quer que eu continue|boa pr[aá]tica/i.test(p));
+  let saida = mantidos.join('\n\n').trim();
+  // Teto duro sem cortar o resultado: apara paragrafos do meio.
+  while (saida.length > 1400 && mantidos.length > 2) {
+    mantidos.splice(mantidos.length - 2, 1);
+    saida = mantidos.join('\n\n').trim();
+  }
+  return saida;
+}
+
 // Instrucao curta por contrato (prompt enxuto: so o que o tipo pede).
 function instrucaoContrato(contrato) {
   switch (contrato.tipo) {
@@ -358,7 +388,9 @@ function instrucaoContrato(contrato) {
         ', sem afirmar fato atual (preco, data recente, elenco, noticia) de cabeca; se a pergunta pedir fato atual, diga que nao confirmou.' +
         (contrato.formato === 'codigo' ? ' Exemplo curto em bloco ``` se ajudar.' : '');
     case 'matematica':
-      return '\n[Matematica]: mostre a conta passo a passo; formula complicada vai sozinha em bloco $$...$$ (vira imagem desenhada), o resto em notacao legivel no WhatsApp sem LaTeX cru, resultado claro no fim. Voce mesmo manda a imagem da formula: nunca sugira Canva, Photoshop ou app de texto-para-imagem.' +
+      return '\n[Matematica]: mostre a conta passo a passo CURTO: no maximo 4 passos curtos e o resultado, e PARE no resultado. Sem derivada seguinte, sem generalizacao longa, sem "quer que eu continue?"' +
+        (contrato.detalhadoExtra ? ' (pediram detalhado: pode aprofundar, sem enrolar).' : ' (so aprofunde se pedirem detalhado).') +
+        ' Formula complicada vai sozinha em bloco $$...$$ (vira imagem desenhada), o resto em notacao legivel no WhatsApp sem LaTeX cru, resultado claro no fim. Voce mesmo manda a imagem da formula: nunca sugira Canva, Photoshop ou app de texto-para-imagem.' +
         (contrato.conta ? ' Resultado ja conferido pela calculadora dele: ' +
           respostaMatematica(contrato.conta) + ' Explique o caminho ate ele sem trocar nenhum numero.' : '');
     case 'leve':
@@ -389,6 +421,7 @@ module.exports = {
   RESPOSTA_MEMORIA_VAZIA,
   classificarContrato,
   instrucaoContrato,
+  apararPassoAPasso,
   extrairContaPura,
   avaliarExpressao,
   respostaConta,
