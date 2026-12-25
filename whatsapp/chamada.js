@@ -24,13 +24,12 @@
 // fluxo de pensamento critico que ja existe), marcacao @ com
 // pergunta/pedido, resposta/citacao a fala dele e PV.
 
-const { tirarAcento } = require('../core/texto');
+const { normalizarFrase } = require('../core/texto');
 
 const NOME = 'jarv[a-z]*';
 
-function limpar(texto) {
-  return tirarAcento(String(texto || '')).toLowerCase().replace(/\s+/g, ' ').trim();
-}
+// Limpeza da chamada = normalizarFrase (pontuacao fica, espacos colapsam).
+const limpar = normalizarFrase;
 
 function temNome(t) {
   return new RegExp('\\b' + NOME + '\\b').test(t);

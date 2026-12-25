@@ -1,6 +1,8 @@
 // core/fluxos/factual.js
 // Factual: consulta enriquecida, base refinada e fonte oficial do assunto.
 
+const { normalizarSemCorte } = require('../texto');
+
 function criarFluxoFactual(deps) {
   const { busca, refinadorMod, errosMod, cacheAssunto, pistas, assuntosMod, linguagensMod } = deps;
   return { extrairTextoRecenteCurta, enriquecerConsultaComContexto, resolverContextoLinguagemComCitado, normalizarResultadosBusca, prepararBaseFactual, baseOficialPara };
@@ -31,10 +33,7 @@ function enriquecerConsultaComContexto(textoAtual, dados, historicoCurto) {
     || /\b(e por que|por que|porque|e o que|e como|e onde|e quando|qual o motivo|disso|isso|ele|ela|eles|elas|esse|essa)\b/i.test(atual); // Identifica pergunta curta ou referencial
   if (!pareceSeguimento) return atual; // Mantem consulta direta quando ja e autossuficiente
 
-  const palavrasApoio = apoio
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
+  const palavrasApoio = normalizarSemCorte(apoio)
     .split(/[^a-z0-9]+/)
     .filter((p) => p.length >= 4 && !['para', 'como', 'qual', 'quais', 'onde', 'quando', 'porque', 'sobre', 'esse', 'essa', 'isso', 'este', 'esta', 'foi', 'era', 'sao', 'tem', 'mais', 'muito'].includes(p)); // Filtra termos relevantes do contexto anterior
 
@@ -117,7 +116,7 @@ async function prepararBaseFactual(textoConsulta, chaveCache, opcoesBusca = {}) 
   if (chaveCache) {
     const guardado = cacheAssunto.pegar(chaveCache);
     if (guardado && guardado.base && guardado.base.blocoRefinado &&
-        pistas.normalizar(guardado.assunto) === pistas.normalizar(consulta)) {
+        pistas.normalizarFrase(guardado.assunto) === pistas.normalizarFrase(consulta)) {
       return guardado.base;
     }
   }
@@ -172,7 +171,6 @@ async function prepararBaseFactual(textoConsulta, chaveCache, opcoesBusca = {}) 
   }
   return estado; // Devolve bloco refinado e travas para o orquestrador
 }
-
 
 // Base da fonte principal do assunto (pastas assuntos/): consulta a
 // pasta certa e devolve material + instrucao de precisao. Sem base

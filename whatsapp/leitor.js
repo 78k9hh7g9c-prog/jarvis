@@ -4,7 +4,7 @@
 const pessoasUtil = require('./pessoas'); // Nome de exibicao e mencoes sem LID cru
 const pvMod = require('../core/conversa/pv'); // Pedido direto de continuar no PV
 const chamadaMod = require('./chamada'); // Chamado de verdade x so citado (terceira pessoa)
-const { normalizarTexto, citadaEhPerguntaOuPedido, desembruhar, pegarContexto, ehEncaminhada, extrairTextoDeConteudo, extrairTextoCitado } = require('./citada'); // Citada/encaminhada/contexto/desembrulhar
+const { normalizarSemCorte, citadaEhPerguntaOuPedido, desembruhar, pegarContexto, ehEncaminhada, extrairTextoDeConteudo, extrairTextoCitado } = require('./citada'); // Citada/encaminhada/contexto/desembrulhar
 
 let INICIO = Date.now(); // Marca o instante de inicializacao para ignorar mensagens antigas
 
@@ -15,7 +15,7 @@ function definirInicio(tempo) {
 
 // Verifica se uma palavra limpa comeca com o prefixo "jarv"
 function palavraComecaComJarv(palavra) {
-  const p = normalizarTexto(palavra)
+  const p = normalizarSemCorte(palavra)
     .replace(/^[^a-z0-9]+/, '')
     .replace(/[^a-z0-9]+$/, ''); // Remove pontuacao nas extremidades
   return p.startsWith('jarv'); // Checa prefixo do nome do bot
@@ -29,7 +29,7 @@ function chamouJarv(texto) {
 
 // Identifica se o texto e apenas uma reacao curta apos remover mencoes a "jarv"
 function ehReacaoCurta(texto) {
-  const semJarv = normalizarTexto(texto)
+  const semJarv = normalizarSemCorte(texto)
     .replace(/[^a-z0-9 ]/g, ' ')
     .split(/\s+/)
     .filter(Boolean)
@@ -59,7 +59,7 @@ function primeirosDigitos(numero) {
 
 // Infere o tamanho desejado da resposta a partir do texto e da duracao do audio
 function detectarTamanho(texto, temAudio, duracaoAudio) {
-  const t = normalizarTexto(texto); // Normaliza texto para busca de comandos
+  const t = normalizarSemCorte(texto); // Normaliza texto para busca de comandos
   if (
     t.includes('resumido') ||
     t.includes('bem resumido') ||
@@ -248,7 +248,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   // O fallback de digitos (item 2, quieto) segue como estava, menos
   // em encaminhada, onde ja nao chamava.
   const chamadaRaiz = !!(chamadaMod.temVocativo(texto) || mencaoReal ||
-    (respondeuBot && chamadaMod.pedidoNaCitacao(normalizarTexto(texto))));
+    (respondeuBot && chamadaMod.pedidoNaCitacao(normalizarSemCorte(texto))));
   const fallbackDigitos = !!(!encaminhada && foiMarcado && !mencaoReal && !foiChamadoPorNome &&
     nivelChamada !== 'nao-e-pra-ele');
   let chamadoClassificado;
@@ -310,7 +310,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   // dele: entra no fluxo, nao vira so reacao. So nome/@ e saudacao
   // curta continuam 🫶.
   const respostaCurtaDirigida = ehReacaoCurtaFlag &&
-    /^(jarv\w*[,! ]*)?(sim|nao)[.!]?$/.test(normalizarTexto(texto).trim()) &&
+    /^(jarv\w*[,! ]*)?(sim|nao)[.!]?$/.test(normalizarSemCorte(texto).trim()) &&
     (chamadaRaiz || !ehGrupo);
   if (ehReacaoCurtaFlag && foiDirecionado && !citadaEhPedido && !respostaCurtaDirigida) {
     return {
@@ -340,7 +340,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   const duracaoAudio = (m.audioMessage && (m.audioMessage.seconds || m.audioMessage.duration)) || 0; // Duracao do audio em segundos
   const temLink = /https?:\/\/[^\s]+/i.test(texto); // Indica URL no texto
   const temLinkCitado = /https?:\/\/[^\s]+/i.test(textoCitado); // Indica URL no texto citado
-  const textoBaixo = normalizarTexto(texto); // Texto normalizado para flags de controle
+  const textoBaixo = normalizarSemCorte(texto); // Texto normalizado para flags de controle
   const tamanhoDesejado = detectarTamanho(texto, temAudio, duracaoAudio); // Tamanho estimado da resposta
 
   const querContinuar =

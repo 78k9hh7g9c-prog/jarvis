@@ -1,6 +1,8 @@
 // core/texto.js
-// Texto compartilhado: normalizar, palavras-chave, opiniao e contradicao.
-// Uma versao so para memoria, travas e refinador nao divergirem.
+// Texto compartilhado: familia normalizar, palavras-chave, opiniao e
+// contradicao. A familia mora SO aqui, com variante nomeada por
+// comportamento (item 2 das duplicacoes): quem limpa como fica
+// explicito no nome importado, sem definicao local escondida.
 
 function tirarAcento(t) {
   return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -14,9 +16,33 @@ function normalizar(texto) {
     .trim();
 }
 
-// Minusculas e sem acento, preservando pontuacao (uso do refinador).
+// Minusculas e sem acento, preservando pontuacao e espacos internos;
+// so corta as pontas (refinador, letra, audio, busca de midia).
 function normalizarTexto(texto) {
   return tirarAcento(String(texto || '')).toLowerCase().trim();
+}
+
+// Como normalizarTexto, mas colapsa espacos internos (pistas, chamada):
+// a frase inteira comparavel sem perder a pontuacao.
+function normalizarFrase(texto) {
+  return tirarAcento(String(texto || '')).toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+// So acento e caixa: sem trim e sem colapso, pontas e espacos ficam
+// (tecnologia, conscienciologia, obra, emoji, citada). Quem usa decide
+// o corte depois; nao "corrigir" aqui sem decisao da dona.
+function normalizarSemCorte(texto) {
+  return tirarAcento(String(texto || '')).toLowerCase();
+}
+
+// Hifen e underscore viram espaco, espacos colapsados, pontuacao fica
+// (boas-vindas: "bem-vinda", "bem_vinda" e "bem vinda" sao o mesmo pedido).
+function normalizarSeparadores(texto) {
+  return tirarAcento(String(texto || ''))
+    .toLowerCase()
+    .replace(/[-_]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 const PALAVRAS_COMUNS = new Set([
@@ -100,6 +126,9 @@ module.exports = {
   tirarAcento,
   normalizar,
   normalizarTexto,
+  normalizarFrase,
+  normalizarSemCorte,
+  normalizarSeparadores,
   palavrasChave,
   contarPalavrasComuns,
   SINAIS_OPINIAO,

@@ -9,6 +9,7 @@ const os = require('os'); // Modulo nativo para acessar o diretorio temporario d
 const { buscarMidia, extrairIdYouTube } = require('../apis/midia/index'); // Consulta a API de midia e extrai ID do YouTube
 const { registrarErro } = require('./erros'); // Registra erros no console sem salvar em disco
 const { validarUrlPublica } = require('./url-segura'); // Bloqueia SSRF (rede interna/localhost)
+const { normalizarSemCorte } = require('../core/texto');
 
 const TIMEOUT_MINIMO_ARQUIVO_MS = 120000; // Minimo de 2 min para baixar o arquivo (1080p estourou 30s)
 
@@ -81,7 +82,7 @@ function ehPedidoDownload(texto, textoCitado) {
 function ehPedidoMusicaPorNome(texto) {
   const bruto = String(texto || '');
   if (acharLink(bruto)) return false; // Com link, fluxo de link de sempre
-  const t = bruto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const t = normalizarSemCorte(bruto);
   if (/\b(baixa|baixar|baixe|baixem)\b/.test(t) && /\b(musica|mp3|audio|som)\b/.test(t)) return true;
   if (/\b(manda|mandar|pega|pegar)\b/.test(t) && /\b(mp3|audio)\b/.test(t)) return true;
   if (/\b(manda|mandar|pega|pegar)\s+(essa|dessa|isso)\s+musica\b/.test(t)) return true; // print: "manda essa musica"

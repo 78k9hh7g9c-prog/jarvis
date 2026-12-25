@@ -9,6 +9,7 @@
 
 const midia = require('../apis/midia/index'); // Blindagem de host/URL da RapidAPI
 const { registrarErro } = require('./erros');
+const { normalizarTexto } = require('../core/texto');
 
 const HOST_SHAZAM_PADRAO = 'shazam.p.rapidapi.com';
 const URL_SHAZAM_PADRAO = 'https://' + HOST_SHAZAM_PADRAO + '/songs/v2/detect';
@@ -16,17 +17,11 @@ const TAXA_SHAZAM = 44100;
 const DURACAO_TRECHO_SEG = 5; // 5s mono 16-bit = 441 KB, abaixo do teto de 500 KB
 const TAMANHO_MAX_AUDIO = 20 * 1024 * 1024;
 
-function normalizar(texto) {
-  return String(texto || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().trim();
-}
-
 // Pedido de identificar a musica do audio citado/legenda. Conversa
 // comum ("que musica voce recomenda?") nao dispara: precisa apontar
 // pra ESTA musica (essa/esta/dessa/tocando) ou pedir identificacao.
 function ehPedidoIdentificar(texto) {
-  const t = normalizar(texto).replace(/\bjarv\w*\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const t = normalizarTexto(texto).replace(/\bjarv\w*\b/g, ' ').replace(/\s+/g, ' ').trim();
   if (!t) return false;
   if (/\bletra\b/.test(t) && !/\bque musica\b/.test(t)) return false; // Letra e outro fluxo
   const padroes = [
@@ -53,7 +48,7 @@ function detectarFormato(buffer, mimetype, nomeArquivo) {
   if (b.length >= 3 && b.toString('ascii', 0, 3) === 'ID3') return 'mp3';
   if (b.length >= 2 && b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return 'mp3'; // Sync de frame MPEG
   if (b.length >= 8 && b.toString('ascii', 4, 8) === 'ftyp') return 'm4a';
-  const dica = normalizar((mimetype || '') + ' ' + (nomeArquivo || ''));
+  const dica = normalizarTexto((mimetype || '') + ' ' + (nomeArquivo || ''));
   if (/ogg|opus/.test(dica)) return 'ogg';
   if (/wav/.test(dica)) return 'wav';
   if (/mp3|mpeg/.test(dica)) return 'mp3';

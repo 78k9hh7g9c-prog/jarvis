@@ -4,7 +4,7 @@
 // sem eval e sem calculadora externa. core/contrato.js reexporta tudo daqui,
 // entao quem importava do contrato nao percebe a mudanca.
 
-const { normalizar } = require('./pistas');
+const { normalizarFrase } = require('./texto');
 
 // --- Matematica deterministica (conta pura, zero token) ---
 
@@ -94,7 +94,7 @@ function extrairContaPura(texto) {
     .replace(/^["“”']|["“”']$/g, '')
     .replace(/^\s*(jarv\w*|jarvis|jarves)[,:]?\s+/i, '')
     .replace(/\?+\s*$/, '').trim();
-  const norm = normalizar(t);
+  const norm = normalizarFrase(t);
   // Percentual: "20% de 150" / "quanto e 20 por cento de 150"
   let m = norm.match(/^(?:quanto e\s+|calcula\s+|calcule\s+)?(\d+(?:[.,]\d+)?)\s*(?:%|por cento)\s+de\s+(\d+(?:[.,]\d+)?)$/);
   if (m) {
@@ -113,7 +113,6 @@ function extrairContaPura(texto) {
     .replace(/\*/g, '×').replace(/\//g, '÷');
   return { expressao, resultado };
 }
-
 
 // ---------- Motor matematico local deterministico (sem eval) ----------
 // Aritmetica, fracoes, equacao linear/quadratica simples, integral

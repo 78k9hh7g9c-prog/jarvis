@@ -5,21 +5,11 @@ const fs = require('fs'); // Módulo nativo para ler arquivos de áudio do disco
 const pessoasUtil = require('./pessoas'); // Mencao de verdade e rede contra LID cru
 const pvMod = require('../core/conversa/pv');
 const segmentos = require('../linguagens/segmentos'); // Mensagens prontas de PV (com deboche)
+const { normalizar } = require('../core/texto'); // Canonica: sem pontuacao
 
 const TEMPO_PENDENTE = 5 * 60 * 60 * 1000; // Validade de 5 horas para respostas pendentes de continuação
 const LIMITE_MSG = 3500; // Limite máximo de caracteres por mensagem enviada
 const LIMITE_PRIMEIRO_GRUPO = 1000; // Limite inicial em grupo quando o usuário não pediu resposta longa
-
-// Remove acentos, pontuação extra e espaços duplicados para comparar comandos de texto
-function normalizar(texto) {
-  return String(texto || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9 ]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim(); // Normaliza e limpa o texto
-}
 
 // Verifica se o usuário pediu para encerrar uma continuação pendente
 function devePararContinuacao(texto) {

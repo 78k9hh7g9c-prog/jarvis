@@ -5,6 +5,8 @@
 // trouxe base. Busca geral em paralelo (Tavily/DDG/Wikipedia juntas,
 // teto ~3s por fonte), consolidada por quem chama.
 
+const { normalizarTexto } = require('../../core/texto');
+
 const PRECISAO = {
   conferir: [
     'nome/data/numero exatos como aparecem nos trechos',
@@ -18,8 +20,7 @@ const PRECISAO = {
 
 // Consulta com perfil enciclopedico/conceitual: complementa na Wikipedia.
 function pareceConsultaEnciclopedica(consulta) {
-  const t = String(consulta || '').normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const t = normalizarTexto(consulta);
   if (!t) return false;
   const gatilhos = [
     'quem e', 'quem foi', 'o que e', 'o que sao', 'historia de',

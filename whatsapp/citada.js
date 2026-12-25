@@ -4,13 +4,7 @@
 // etiqueta de encaminhada e texto da citada. Extraido verbatim do
 // leitor (item 7, etapa 4); lerMensagem continua inteira la.
 
-// Remove acentos e converte texto para minusculas para comparacoes internas
-function normalizarTexto(t) {
-  return String(t || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase(); // Padroniza sem acentos e em caixa baixa
-}
+const { normalizarSemCorte } = require('../core/texto');
 
 // A mensagem citada e uma pergunta/pedido? Nome dele + citada assim
 // significa "responde isso ai": o pedido esta na citada, nao e so
@@ -19,7 +13,7 @@ function citadaEhPerguntaOuPedido(textoCitado) {
   const bruto = String(textoCitado || '').trim();
   if (!bruto) return false;
   if (bruto.includes('?')) return true;
-  const t = normalizarTexto(bruto).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const t = normalizarSemCorte(bruto).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
   if (/^(quanto|quantos|quantas|qual|quais|quem|onde|quando|como|por que|porque|o que|que|cade|sera|pode|consegue|sabe|quer|vai|tem|foi)\b/.test(t)) return true;
   return /^(baixa|baixar|manda|mandar|explica|explicar|faz|fazer|cria|criar|resume|resumir|traduz|traduzir|procura|procurar|busca|buscar|olha|olhar|ajuda|ajudar|responde|responder|conta|contar|mostra|mostrar|gera|gerar|escreve|escrever|calcula|calcular|pesquisa|pesquisar|toca|envia|enviar|descreve|analisa|confere|verifica)\b/.test(t);
 }
@@ -157,7 +151,7 @@ function extrairTextoCitado(m) {
 }
 
 module.exports = {
-  normalizarTexto,
+  normalizarSemCorte,
   citadaEhPerguntaOuPedido,
   pegarContextoDeObjeto,
   colocarContextoSeFaltar,

@@ -27,13 +27,11 @@ const DOMINIOS_OFICIAIS = ['conscienciologia.org.br', 'iipc.org'];
 
 const RE_ASSUNTO = /\b(conscienciologia|projeciologia|conscin|consciex|consciencial|iipc|projecao consciente|experiencia fora do corpo|parapsiquismo|holossoma|psicossoma|mentalsoma|bioenergia|tenepes|cosmoetica)\b/;
 
-function normalizar(t) {
-  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-}
+const { normalizarSemCorte } = require('../../core/texto');
 
 function detectar(texto, contexto = {}) {
   const junto = [texto, contexto.citada || '', contexto.assunto || ''].join('\n');
-  if (!RE_ASSUNTO.test(normalizar(junto))) return null;
+  if (!RE_ASSUNTO.test(normalizarSemCorte(junto))) return null;
   const consulta = String(texto || contexto.assunto || 'conscienciologia')
     .trim().slice(0, 160);
   return {

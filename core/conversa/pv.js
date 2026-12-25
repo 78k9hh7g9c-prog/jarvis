@@ -21,7 +21,8 @@ const MENSAGENS = {
   querContinuar: 'Quer que eu continue?' + DEBOCHE
 };
 
-function normalizar(texto) {
+// Canonica sem o nome dele: pedido de PV nao depende do vocativo.
+function semNomeDoBot(texto) {
   return textoUtil.normalizar(texto)
     .replace(/\bjarv\w*\b/g, ' ')
     .replace(/\s+/g, ' ')
@@ -30,7 +31,7 @@ function normalizar(texto) {
 
 // Pedido direto: "manda no PV", "continua no privado", "me chama no PV".
 function pedidoDiretoPV(texto) {
-  const t = normalizar(texto);
+  const t = semNomeDoBot(texto);
   if (!t) return false;
   return /\b(manda|mandar|mande|continua|continuar|continue|chama|chamar|chame|fala|falar|segue|seguir|responde|responder|vem|vai)\b[^.]{0,25}\b(no|pro|pra o|para o|para|pra)\s+(meu\s+|seu\s+)?(pv|privado)\b/.test(t) ||
     /\bme\s+(chama|manda)\s+(no|pro|pra)\s+(meu\s+)?(pv|privado)\b/.test(t) ||
@@ -46,7 +47,7 @@ const ACEITES = new Set([
 // Aceite curto de oferta de PV. So vale quando ha oferta pendente para
 // aquela pessoa naquele chat (quem confere e o orquestrador).
 function aceitePV(texto) {
-  const t = normalizar(texto);
+  const t = semNomeDoBot(texto);
   if (!t) return false;
   if (pedidoDiretoPV(texto)) return true;
   return ACEITES.has(t);
@@ -58,7 +59,7 @@ const RECUSAS = new Set([
 ]);
 
 function recusaPV(texto) {
-  const t = normalizar(texto);
+  const t = semNomeDoBot(texto);
   if (!t) return false;
   if (continuaAqui(texto)) return true;
   return RECUSAS.has(t);
@@ -66,7 +67,7 @@ function recusaPV(texto) {
 
 // Recusou o PV mas quer a continuacao no grupo mesmo.
 function continuaAqui(texto) {
-  const t = normalizar(texto);
+  const t = semNomeDoBot(texto);
   return /\b(continua|continuar|segue|seguir|manda|mandar)\b[^.]{0,15}\b(aqui|no grupo|nesse grupo)\b/.test(t) ||
     t === 'aqui' || t === 'aqui mesmo';
 }
@@ -75,7 +76,7 @@ function continuaAqui(texto) {
 // que no privado?". Nao e pedido direto nem resumo de estudo: e conversa
 // sobre a continuacao, respondida pelo orquestrador com o registro do envio.
 function perguntaSobrePV(texto) {
-  const t = normalizar(texto);
+  const t = semNomeDoBot(texto);
   if (!t) return false;
   return /\b(o que|que|qual)\b[^.?!]{0,30}\b(mandou|enviou|falou|escreveu)\b[^.?!]{0,20}\b(pv|privado)\b/.test(t) ||
     /\b(mandou|enviou)\b[^.?!]{0,15}\b(o que|que)\b[^.?!]{0,20}\b(pv|privado)\b/.test(t) ||

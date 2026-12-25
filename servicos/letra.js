@@ -8,14 +8,9 @@ const fs = require('fs');
 const downloads = require('./downloads');
 const { registrarErro } = require('./erros');
 const { chamarGroqChat, chamarGroqTranscricao } = require('../core/llm'); // Cliente Groq unico (fila dinamica por folga)
+const { normalizarTexto } = require('../core/texto');
 
 const TAMANHO_MAX_AUDIO = 25 * 1024 * 1024; // Limite de upload da transcricao
-
-function normalizar(texto) {
-  return String(texto || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().trim();
-}
 
 // Pedido de letra: "manda a letra de X", "letra da musica X",
 // "qual a letra de X", "traduz a letra de X", "transcreve X pra
@@ -23,7 +18,7 @@ function normalizar(texto) {
 function analisarPedidoLetra(texto) {
   const bruto = String(texto || '');
   if (/https?:\/\//i.test(bruto)) return null; // Com link, fluxo de link de sempre
-  const t = normalizar(bruto).replace(/\bjarv\w*\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const t = normalizarTexto(bruto).replace(/\bjarv\w*\b/g, ' ').replace(/\s+/g, ' ').trim();
   if (!t) return null;
   const querTraducao = /\b(traduz|traduzir|traduzida|traduzido|traducao)\b/.test(t) ||
     /\b(pra|para|em)\s+portugues\b/.test(t);
@@ -48,7 +43,7 @@ function ehPedidoLetra(texto) {
 // Nome buscavel: tira as palavras do pedido e deixa o resto pra
 // limpeza de sempre (busca.limparNome).
 function extrairNomeLetra(texto, limparNome) {
-  let t = normalizar(texto).replace(/\bjarv\w*\b/g, ' ');
+  let t = normalizarTexto(texto).replace(/\bjarv\w*\b/g, ' ');
   t = t
     .replace(/\b(pra|para|em)\s+portugues\b/g, ' ')
     .replace(/\b(letra|traduz|traduzir|traduzida|traduzido|traducao|transcreve|transcrever|transcricao)\b/g, ' ')
@@ -67,9 +62,9 @@ function timeoutGroqMs() {
 // Idioma provavel pelo texto transcrito (Whisper tambem devolve o dele).
 // So serve pra decidir oferecer traducao / avisar que ja e portugues.
 function detectarPortugues(texto, idiomaWhisper) {
-  const idioma = normalizar(idiomaWhisper);
+  const idioma = normalizarTexto(idiomaWhisper);
   if (idioma) return idioma.startsWith('portugu') || idioma === 'pt';
-  const palavras = normalizar(texto).split(/[^a-z]+/).filter(Boolean);
+  const palavras = normalizarTexto(texto).split(/[^a-z]+/).filter(Boolean);
   if (palavras.length < 8) return null; // Curto demais pra cravar
   const pt = new Set(['de', 'que', 'e', 'o', 'a', 'eu', 'voce', 'nao', 'meu', 'minha', 'amor', 'pra', 'com', 'se', 'do', 'da', 'em', 'um', 'uma', 'os', 'as', 'te', 'me', 'foi', 'ser']);
   const en = new Set(['the', 'and', 'you', 'i', 'to', 'of', 'my', 'me', 'love', 'in', 'is', 'it', 'your', 'we', 'all', 'with', 'for', 'on', 'that', 'this', 'be', 'are', 'was', 'heart']);

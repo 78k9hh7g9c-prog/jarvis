@@ -9,6 +9,7 @@
 // temas, sem citar cada titulo nem lista titulo a titulo.
 
 const { extrairLink } = require('./busca-midia');
+const { normalizar: normalizarChave } = require('../core/texto'); // Chave de titulo = canonica
 const { buscarParaProvar } = require('../assuntos/busca-factual');
 const { lerLink, htmlParaTexto, mensagemFalhaLeitura, interpretarConteudo, LIMITE_BYTES } = require('./leitura-link');
 
@@ -29,11 +30,6 @@ function amostrarTexto(texto, limite = LIMITE_TEXTO_ESTUDO) {
     '[... trecho final ...]',
     t.slice(-parte)
   ].join('\n');
-}
-
-function normalizarChave(s) {
-  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
 function limparTitulo(linha) {

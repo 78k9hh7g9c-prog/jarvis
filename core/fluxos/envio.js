@@ -3,6 +3,7 @@
 
 const fs = require('fs'); // Leitura de arquivos temporarios de midia antes do envio
 const segmentos = require('../../linguagens/segmentos'); // Codigo/LaTeX protegidos
+const { normalizarSemCorte } = require('../texto');
 
 const EMOJI_RESERVA = [
   [/sinopse|serie|filme|temporada|episodio|elenco|anime/, '🎬', '🍿'],
@@ -26,8 +27,7 @@ function criarFluxoEnvio(deps) {
 function aplicarEmojiReserva(texto, pergunta) {
   const limpo = String(texto || '').trim();
   if (!limpo) return limpo;
-  const tema = (String(pergunta || '') + ' ' + segmentos.textoForaProtegidos(limpo))
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const tema = normalizarSemCorte(String(pergunta || '') + ' ' + segmentos.textoForaProtegidos(limpo));
   const regra = EMOJI_RESERVA.find(([re]) => re.test(tema));
   const abertura = regra ? regra[1] : '💡';
   const fechamento = regra ? regra[2] : '✨';

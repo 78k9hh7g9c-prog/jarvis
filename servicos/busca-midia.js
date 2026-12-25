@@ -6,15 +6,7 @@
 
 const midia = require('../apis/midia/index'); // Busca no YouTube (so descobre o videoId; MP3 e da API MP3)
 
-// Remove acentos de uma string via decomposicao Unicode
-function tirarAcento(t) {
-  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''); // Remove diacriticos
-}
-
-// Normaliza string para comparacoes simples sem acento e em minusculas
-function normalizarTexto(t) {
-  return tirarAcento(String(t || '')).toLowerCase().trim(); // Padroniza caixa e acentos
-}
+const { normalizarTexto } = require('../core/texto'); // Familia normalizar mora em core/texto.js
 
 // Extrai URL http/https e remove pontuacao ou aspas grudadas ao final
 function extrairLink(texto) {

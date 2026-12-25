@@ -11,6 +11,8 @@
 // e filmes no TMDB somente se TMDB_API_KEY existir no env. Sem match
 // exato em nenhuma, devolve null — nunca completa elenco/trama da cabeca.
 
+const { normalizar } = require('../../core/texto');
+
 const TIMEOUT_MS = 15000;
 
 function limparHtml(texto) {
@@ -52,11 +54,9 @@ function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], an
   };
 }
 
+// Titulo de obra: canonica + "&" vira "e" + artigo inicial fora.
 function normalizarTitulo(texto) {
-  return String(texto || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().replace(/&/g, ' e ')
-    .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
+  return normalizar(String(texto || '').replace(/&/g, ' e '))
     .replace(/^(the|a|an|o|os|as|um|uma)\s+/, '');
 }
 

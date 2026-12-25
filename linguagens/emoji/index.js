@@ -9,6 +9,7 @@ const RE_EMOJI_INICIO = new RegExp(`^${RE_UM_EMOJI}`, 'u');
 const RE_EMOJI_FIM = new RegExp(`${RE_UM_EMOJI}$`, 'u');
 
 const segmentos = require('../segmentos');
+const { normalizarSemCorte } = require('../../core/texto');
 
 function semBlocosCodigo(texto) {
   return segmentos.textoForaProtegidos(texto);
@@ -72,20 +73,13 @@ const SENTIDOS_POR_DOMINIO = {
   geral: null,
 };
 
-function normalizarTexto(trecho) {
-  return String(trecho || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-}
-
 // Tema serio nunca vira humor pelo formato: meme/post sobre guerra,
 // morte ou sofrimento nao abre nem fecha com emoji de risada.
 const RE_TEMA_SERIO = /guerra|bombardeio|morte|mortos|sofrimento|crise humanitaria|refugiados|genocidio|massacre|fome|destruicao/;
 const EMOJIS_RISADA = new Set(['😆', '🤣', '😂', '😹', '🤭', '😄', '😁']);
 
 function temaSerio(texto, pergunta) {
-  return RE_TEMA_SERIO.test(normalizarTexto([pergunta, texto].filter(Boolean).join('\n')));
+  return RE_TEMA_SERIO.test(normalizarSemCorte([pergunta, texto].filter(Boolean).join('\n')));
 }
 
 function categoriaDoTema(texto, dominio, pergunta) {
@@ -93,7 +87,7 @@ function categoriaDoTema(texto, dominio, pergunta) {
   // de codigo nao vira emoji de matematica.
   const doDominioFixo = SENTIDOS_POR_DOMINIO[String(dominio || '').split('+')[0]];
   if (doDominioFixo) return CATEGORIAS.find((c) => c.nome === doDominioFixo);
-  const tema = normalizarTexto([pergunta, texto].filter(Boolean).join('\n'));
+  const tema = normalizarSemCorte([pergunta, texto].filter(Boolean).join('\n'));
   const serio = RE_TEMA_SERIO.test(tema);
   let melhor = null;
   CATEGORIAS.forEach((categoria, ordem) => {
@@ -101,7 +95,7 @@ function categoriaDoTema(texto, dominio, pergunta) {
     const achados = tema.match(new RegExp(categoria.re.source, 'g'));
     if (!achados) return;
     // Pergunta pesa mais: e ela que diz o assunto da conversa.
-    const naPergunta = normalizarTexto(pergunta).match(new RegExp(categoria.re.source, 'g'));
+    const naPergunta = normalizarSemCorte(pergunta).match(new RegExp(categoria.re.source, 'g'));
     const pontos = achados.length + (naPergunta ? naPergunta.length * 3 : 0);
     if (!melhor || pontos > melhor.pontos || (pontos === melhor.pontos && ordem < melhor.ordem)) {
       melhor = { ...categoria, pontos, ordem };

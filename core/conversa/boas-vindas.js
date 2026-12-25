@@ -9,7 +9,7 @@
 // emoji sem ela pedir. O unico trecho substituido no envio e
 // "@pessoa", que vira a mencao real de quem foi marcado.
 
-const { tirarAcento } = require('../texto');
+const { normalizarSeparadores } = require('../texto');
 
 const CARTINHA = [
   '💌 *Seja bem-vindo(a), @pessoa!*',
@@ -31,14 +31,6 @@ function montarCartinha(mencoesTexto) {
   const mencao = String(mencoesTexto || '').trim();
   if (!mencao) return '';
   return CARTINHA.replace('@pessoa', mencao);
-}
-
-function normalizar(texto) {
-  return tirarAcento(String(texto || ''))
-    .toLowerCase()
-    .replace(/[-_]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 // Chamou ele? Nome jarv* em qualquer posicao, marcacao @ real nele ou
@@ -70,7 +62,7 @@ const RE_SUBSTANTIVO = /\bboas vindas\b/;
 
 // E um pedido manual de boas-vindas dirigido a ele?
 function ehPedidoBoasVindas(texto, dados) {
-  const t = normalizar(texto);
+  const t = normalizarSeparadores(texto);
   if (!t) return false;
   if (!chamouEle(t, dados)) return false;
   // Negacao colada no pedido: "nao da bem-vinda pra ele, jarv".

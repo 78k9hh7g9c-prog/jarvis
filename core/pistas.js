@@ -11,13 +11,10 @@
 // adicionou (nome/data/numero fora de pergunta+citada+base), com
 // normalizacao de datas, abreviacoes e traducoes conhecidas.
 
-function normalizar(t) {
-  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().replace(/\s+/g, ' ').trim();
-}
+const { normalizarFrase } = require('./texto'); // Familia normalizar mora em core/texto.js
 
 function semVocativo(texto) {
-  return normalizar(texto)
+  return normalizarFrase(texto)
     .replace(/^@?\b(jarv\w*|jarvis|jarves)\b[,:!\s]*/g, '')
     .replace(/\b(jarv\w*|jarvis|jarves)\b/g, ' ')
     .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -51,7 +48,7 @@ const FACTUAL = [
 ];
 
 function ehDetalhado(texto) {
-  return /\b(explica|explicar|detalha|detalhad|aprofund|completo|completa|tudo sobre|passo a passo)\b/.test(normalizar(texto));
+  return /\b(explica|explicar|detalha|detalhad|aprofund|completo|completa|tudo sobre|passo a passo)\b/.test(normalizarFrase(texto));
 }
 
 // assuntoAtivo: { assunto } guardado por chat+remetente quando a ultima
@@ -60,7 +57,7 @@ function classificarPista(texto, opcoes = {}) {
   const bruto = String(texto || '').trim();
   const t = semVocativo(bruto);
   const detalhado = ehDetalhado(bruto);
-  const citadaNorm = normalizar(opcoes.textoCitado || '');
+  const citadaNorm = normalizarFrase(opcoes.textoCitado || '');
   if (citadaNorm && t.split(/\s+/).filter(Boolean).length <= 4 &&
       FACTUAL.some((re) => re.test(citadaNorm))) {
     return { pista: 'factual', incerto: false, detalhado, motivo: 'citada-factual' };
@@ -160,7 +157,7 @@ function normalizarNumero(n) {
 
 // Datas em qualquer formato viram AAAA-MM-DD (ou AAAA-MM / AAAA).
 function extrairDatas(texto) {
-  const t = normalizar(texto);
+  const t = normalizarFrase(texto);
   const datas = new Set();
   let m;
   const re1 = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g;
@@ -196,7 +193,7 @@ function extrairNomesProprios(texto) {
     const palavras = frase.replace(/[*_~`]/g, '').split(/\s+/).filter(Boolean);
     let sequencia = [];
     const fechar = () => {
-      if (sequencia.length) nomes.add(normalizar(sequencia.join(' ')));
+      if (sequencia.length) nomes.add(normalizarFrase(sequencia.join(' ')));
       sequencia = [];
     };
     palavras.forEach((palavra, i) => {
@@ -214,7 +211,7 @@ function extrairNomesProprios(texto) {
 
 function corpusPermitido(partes) {
   const texto = partes.filter(Boolean).join('\n');
-  const norm = ' ' + normalizar(texto).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ') + ' ';
+  const norm = ' ' + normalizarFrase(texto).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ') + ' ';
   return { texto, norm, datas: extrairDatas(texto), numeros: extrairNumeros(texto) };
 }
 
@@ -313,7 +310,7 @@ module.exports = {
   respostaGenerica,
   portaSaidaFactual,
   criarCacheAssunto,
-  normalizar,
+  normalizarFrase,
   semVocativo,
   extrairNomesProprios,
   extrairDatas,

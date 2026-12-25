@@ -3,15 +3,10 @@
 // conversa mandam no titulo, e elenco/trama/datas so saem com base da
 // busca factual. Sem base, nao confirma — nunca inventa obra.
 
-function normalizar(texto) {
-  return String(texto || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-}
+const { normalizarSemCorte } = require('../../core/texto');
 
 function limparPedido(texto) {
-  return normalizar(texto)
+  return normalizarSemCorte(texto)
     .replace(/\bjarv\w*\b/g, ' ')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')

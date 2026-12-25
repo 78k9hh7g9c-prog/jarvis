@@ -134,11 +134,7 @@ function pendenteDownloadExpirou(pendDl) {
 
 // Interpreta escolha de formato ('musica' ou 'video') a partir de texto curto do usuario
 function interpretarEscolhaFormato(texto) {
-  const limpo = String(texto || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim(); // Normaliza texto sem acento e em minusculas
+  const limpo = textoUtil.normalizarTexto(texto); // Sem acento, minusculas, trim
   if (!limpo) return ''; // Vazio nao define formato
   if (/\b(musica|mp3|audio|som)\b/.test(limpo) || /\bso\s+(o\s+)?(audio|som|musica)\b/.test(limpo)) {
     return 'musica'; // Formato audio/musica

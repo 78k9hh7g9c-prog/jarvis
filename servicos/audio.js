@@ -7,15 +7,10 @@
 const LIMITE_BYTES_AUDIO = 25 * 1024 * 1024; // Teto de upload da transcricao
 const LIMITE_SEGUNDOS_AUDIO = 15 * 60; // Transcrever/resumir/traduzir
 const LIMITE_SEGUNDOS_VOZ = 60; // Comando/pergunta por voz e curto
-
-function normalizar(texto) {
-  return String(texto || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().trim();
-}
+const { normalizarTexto } = require('../core/texto');
 
 function semChamada(texto) {
-  return normalizar(texto)
+  return normalizarTexto(texto)
     .replace(/\bjarv\w*\b/g, ' ')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')

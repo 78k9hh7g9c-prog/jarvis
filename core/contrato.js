@@ -35,7 +35,8 @@
 const pistas = require('./pistas');
 const assuntos = require('../assuntos'); // Pastas de assuntos: fonte oficial/precisao por tema
 
-const { normalizar, semVocativo } = pistas;
+const { semVocativo } = pistas;
+const { normalizarFrase } = require('./texto');
 const {
   extrairContaPura, avaliarExpressao, respostaConta,
   extrairCalculoDeterministico, respostaMatematica,
@@ -76,7 +77,7 @@ function orcamentoPara(tipo, detalhado, matematicaDeterministica) {
 
 function ehDetalhado(texto) {
   return /\b(detalha|detalhad\w*|aprofund\w*|completo|completa|tudo sobre|passo a passo|bem explicado|explica bem)\b/
-    .test(normalizar(texto));
+    .test(normalizarFrase(texto));
 }
 
 // --- Sinais de intencao explicita ---

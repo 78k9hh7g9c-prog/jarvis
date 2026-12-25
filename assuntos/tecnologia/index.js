@@ -7,6 +7,7 @@
 // personalidade, env, memoria): isso nao e fonte nem sai na resposta.
 
 const https = require('https');
+const { normalizarSemCorte } = require('../../core/texto');
 
 // Precisao do assunto: o que conferir na fonte e o que nao afirmar
 // sem base. Nome de pacote/funcao/versao/comando errado e o erro
@@ -47,10 +48,6 @@ const RE_PACOTE_NPM = /(?:npm\s+(?:i|install)|yarn\s+add|pnpm\s+add)\s+(@[\w.-]+
 const RE_ESCOPO = /@[\w.-]+\/[\w.-]+/;
 const RE_PIP = /pip\s+install\s+([\w.-]+)/i;
 
-function normalizar(t) {
-  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-}
-
 // Termo central do assunto: fio/citada manda ("Baileys"), senao o
 // pacote citado, senao o que vem depois de "sobre/de" no pedido.
 function extrairTermo(texto, contexto, pacote) {
@@ -66,7 +63,7 @@ function extrairTermo(texto, contexto, pacote) {
 // nao for tecnico (conceito generico segue sem fonte, como antes).
 function detectar(texto, contexto = {}) {
   const junto = [texto, contexto.citada || '', contexto.assunto || ''].join('\n');
-  const norm = normalizar(junto);
+  const norm = normalizarSemCorte(junto);
   const pacoteNpm = (junto.match(RE_PACOTE_NPM) || [])[1] ||
     (junto.match(RE_ESCOPO) || [])[0] || '';
   const pacotePypi = (junto.match(RE_PIP) || [])[1] || '';
@@ -120,12 +117,12 @@ async function buscarNpm(info, get) {
     encodeURIComponent(alvo);
   const json = await get(url);
   const objetos = (json && Array.isArray(json.objects)) ? json.objects : [];
-  const termoNorm = normalizar(info.termo || alvo.replace(/^@[^/]+\//, ''));
+  const termoNorm = normalizarSemCorte(info.termo || alvo.replace(/^@[^/]+\//, ''));
   return objetos
     .map((o) => o && o.package)
     .filter((p) => p && p.name &&
-      (normalizar(p.name).includes(termoNorm) ||
-        normalizar(p.description || '').includes(termoNorm)))
+      (normalizarSemCorte(p.name).includes(termoNorm) ||
+        normalizarSemCorte(p.description || '').includes(termoNorm)))
     .slice(0, 3)
     .map((p) => itemOficial(
       'npm: ' + p.name,
@@ -156,11 +153,11 @@ async function buscarGithub(info, get) {
   const json = await get('https://api.github.com/search/repositories?per_page=5&sort=stars&q=' +
     encodeURIComponent(termo));
   const itens = (json && Array.isArray(json.items)) ? json.items : [];
-  const termoNorm = normalizar(termo);
+  const termoNorm = normalizarSemCorte(termo);
   return itens
     .filter((r) => r && r.full_name &&
-      (normalizar(r.full_name).includes(termoNorm) ||
-        normalizar(r.description || '').includes(termoNorm)))
+      (normalizarSemCorte(r.full_name).includes(termoNorm) ||
+        normalizarSemCorte(r.description || '').includes(termoNorm)))
     .slice(0, 2)
     .map((r) => itemOficial(
       'GitHub: ' + r.full_name,
