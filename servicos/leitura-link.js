@@ -79,6 +79,26 @@ function bytesPdfParaTexto(bytes) {
   return Buffer.from(bytes).toString('latin1');
 }
 
+
+// WinAnsi (CP1252): 0x80-0x9F nao e controle, e pontuacao/simbolo.
+// Fonte simples sem ToUnicode/Differences decodifica por aqui, nao
+// latin1 cru (aspas curvas viravam controle = simbolo no resumo).
+const WINANSI_80_9F = {
+  0x80: '\u20AC', 0x82: '\u201A', 0x83: '\u0192', 0x84: '\u201E',
+  0x85: '\u2026', 0x86: '\u2020', 0x87: '\u2021', 0x88: '\u02C6',
+  0x89: '\u2030', 0x8A: '\u0160', 0x8B: '\u2039', 0x8C: '\u0152',
+  0x8E: '\u017D', 0x91: '\u2018', 0x92: '\u2019', 0x93: '\u201C',
+  0x94: '\u201D', 0x95: '\u2022', 0x96: '\u2013', 0x97: '\u2014',
+  0x98: '\u02DC', 0x99: '\u2122', 0x9A: '\u0161', 0x9B: '\u203A',
+  0x9C: '\u0153', 0x9E: '\u017E', 0x9F: '\u0178'
+};
+function bytesWinAnsiParaTexto(bytes) {
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return bytesPdfParaTexto(bytes);
+  let saida = '';
+  for (const b of bytes) saida += WINANSI_80_9F[b] || String.fromCharCode(b);
+  return saida;
+}
+
 function stringLiteralParaBytes(conteudoLatin1) {
   const decodificada = decodificarStringPdf(conteudoLatin1);
   const bytes = [];
@@ -94,53 +114,336 @@ function hexParaBytes(hex) {
   return bytes;
 }
 
-// ToUnicode CMaps: <codigo> <unicode> em beginbfchar/beginbfrange.
-function extrairCMaps(textoPdfLatin1, streamsDecodificados) {
-  const mapas = [];
-  const fontes = [textoPdfLatin1, ...streamsDecodificados];
-  for (const fonte of fontes) {
-    if (!fonte.includes('beginbf')) continue;
-    const mapa = new Map();
-    for (const m of fonte.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
-      const codigo = parseInt(m[1], 16);
-      const destino = bytesPdfParaTexto(hexParaBytes(m[2]));
-      if (destino) mapa.set(codigo, destino);
+// --- Legibilidade: fonte codificada sem mapa vira simbolo; simbolo
+// nao e texto e nao pode ir pro resumo gastar token/inventar. ---
+function pontuarLegibilidade(texto) {
+  const t = String(texto || '');
+  let letras = 0, digitos = 0, espacos = 0, pontuacao = 0, simbolos = 0;
+  for (const ch of t) {
+    const c = ch.codePointAt(0);
+    if (/[A-Za-zÀ-ÖØ-öø-ÿĀ-ſ]/.test(ch)) letras++;
+    else if (c >= 0x30 && c <= 0x39) digitos++;
+    else if (/\s/.test(ch)) espacos++;
+    else if ('.,;:!?()[]{}"\'«»-–—/\\%@#&*+=<>|~^`$€£¥°§ªº_'.includes(ch)) pontuacao++;
+    else simbolos++; // controle, PUA, FFFD, bloco de simbolos
+  }
+  const total = letras + digitos + espacos + pontuacao + simbolos;
+  if (!total) return { score: 0, letras, simbolos, total };
+  const razaoChars = (letras + digitos + espacos + pontuacao * 0.6) / total;
+  const palavras = t.split(/[^A-Za-zÀ-ÖØ-öø-ÿĀ-ſ]+/).filter((w) => w.length >= 3);
+  let score = razaoChars;
+  if (palavras.length >= 3) {
+    const comVogal = palavras.filter((w) => /[aeiouàáâãèéêìíîòóôõùúûäëïöüAEIOUÀÁÂÃÈÉÊÌÍÎÒÓÔÕÙÚÛÄËÏÖÜ]/.test(w)).length;
+    score = razaoChars * 0.7 + (comVogal / palavras.length) * 0.3;
+  }
+  return { score, letras, simbolos, total };
+}
+
+function linhaLegivel(linha) {
+  const l = String(linha || '').trim();
+  if (!l) return false;
+  const p = pontuarLegibilidade(l);
+  if (l.length < 8) return p.simbolos <= p.letras + 1;
+  return p.score >= 0.52 && p.simbolos <= Math.max(2, p.total * 0.3);
+}
+
+// Descarta linha ilegivel (simbolo de fonte codificada), mantem a
+// legivel. Contagens sao de caracteres das linhas, sem conteudo.
+function filtrarLinhasLegiveis(texto) {
+  const mantidas = [];
+  let legiveis = 0, ilegiveis = 0;
+  for (const linha of String(texto || '').split('\n')) {
+    const l = linha.trim();
+    if (!l) continue;
+    if (linhaLegivel(l)) { mantidas.push(linha); legiveis += l.length; }
+    else ilegiveis += l.length;
+  }
+  return { texto: mantidas.join('\n'), legiveis, ilegiveis };
+}
+
+// Nome de glifo (/Differences) -> Unicode. Cobre uniXXXX/uXXXX,
+// ligaturas, pontuacao e letra+diacritico (aacute, ccedilla...).
+const GLIFOS = {
+  space: ' ', exclam: '!', quotedbl: '"', numbersign: '#', dollar: '$',
+  percent: '%', ampersand: '&', quotesingle: "'", parenleft: '(',
+  parenright: ')', asterisk: '*', plus: '+', comma: ',', hyphen: '-',
+  period: '.', slash: '/', colon: ':', semicolon: ';', less: '<',
+  equal: '=', greater: '>', question: '?', at: '@', bracketleft: '[',
+  backslash: '\\', bracketright: ']', asciicircum: '^', underscore: '_',
+  grave: '`', braceleft: '{', bar: '|', braceright: '}', asciitilde: '~',
+  bullet: '•', ellipsis: '…', endash: '–', emdash: '—', quoteleft: '‘',
+  quoteright: '’', quotedblleft: '“', quotedblright: '”', guilsinglleft: '‹',
+  guilsinglright: '›', guillemotleft: '«', guillemotright: '»',
+  Euro: '€', sterling: '£', yen: '¥', cent: '¢', currency: '¤',
+  copyright: '©', registered: '®', trademark: '™', degree: '°',
+  plusminus: '±', multiply: '×', divide: '÷', fraction: '⁄',
+  dagger: '†', daggerdbl: '‡', perthousand: '‰', minute: '′', second: '″',
+  fi: 'fi', fl: 'fl', ff: 'ff', ffi: 'ffi', ffl: 'ffl',
+  ae: 'æ', AE: 'Æ', oe: 'œ', OE: 'Œ', oslash: 'ø', Oslash: 'Ø',
+  eth: 'ð', Eth: 'Ð', thorn: 'þ', Thorn: 'Þ', germandbls: 'ß',
+  lslash: 'ł', Lslash: 'Ł', dcroat: 'đ', Dcroat: 'Đ', dotlessi: 'ı',
+  zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5',
+  six: '6', seven: '7', eight: '8', nine: '9',
+  masculine: 'º', ordfeminine: 'ª', section: '§', paragraph: '¶',
+  exclamdown: '¡', questiondown: '¿', brokenbar: '¦', dieresis: '¨',
+  macron: '¯', acute: '´', cedilla: '¸', tilde: '˜', circumflex: 'ˆ',
+  ring: '˚', breve: '˘', caron: 'ˇ', ogonek: '˛', dotaccent: '˙',
+  hungarumlaut: '˝', Delta: 'Δ', Omega: 'Ω', pi: 'π', mu: 'µ',
+  alpha: 'α', beta: 'β', gamma: 'γ', lambda: 'λ', sigma: 'σ'
+};
+const COMBINANTES = {
+  acute: '\u0301', grave: '\u0300', circumflex: '\u0302', tilde: '\u0303', dieresis: '\u0308',
+  cedilla: '\u0327', ring: '\u030A', macron: '\u0304', breve: '\u0306', caron: '\u030C',
+  ogonek: '\u0328', dotaccent: '\u0307', hungarumlaut: '\u030B', slash: '\u0338'
+};
+function nomeGlifoParaUnicode(nome) {
+  const n = String(nome || '').replace(/_/g, '');
+  if (!n) return '';
+  if (GLIFOS[n] !== undefined) return GLIFOS[n];
+  if (n.length === 1) return n;
+  const uni = n.match(/^uni((?:[0-9A-Fa-f]{4})+)$/);
+  if (uni) {
+    let saida = '';
+    for (let i = 0; i < uni[1].length; i += 4) saida += String.fromCharCode(parseInt(uni[1].slice(i, i + 4), 16));
+    return saida;
+  }
+  const u = n.match(/^u([0-9A-Fa-f]{4,6})$/);
+  if (u) return String.fromCodePoint(parseInt(u[1], 16));
+  const m = n.match(/^([A-Za-z])(acute|grave|circumflex|tilde|dieresis|cedilla|ring|macron|breve|caron|ogonek|dotaccent|hungarumlaut|slash)$/);
+  if (m) return (m[1] + COMBINANTES[m[2]]).normalize('NFC');
+  return '';
+}
+
+// Destino de CMap: hex de 2+ bytes e UTF-16BE (ligatura <00660069>
+// = "fi"); 1 byte e o proprio caractere.
+function destinoCMap(hex) {
+  const bytes = hexParaBytes(hex);
+  if (bytes.length === 1) return String.fromCharCode(bytes[0]);
+  if (bytes.length % 2 === 0) {
+    let saida = '';
+    for (let i = 0; i < bytes.length; i += 2) saida += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]);
+    return saida;
+  }
+  return Buffer.from(bytes).toString('latin1');
+}
+
+// Um ToUnicode CMap: bfchar, bfrange sequencial e bfrange em array,
+// com tamanho(s) de codigo do codespace. Antes, tudo ia pra mapas
+// globais e qualquer mapa era aplicado a qualquer fonte: com varias
+// fontes subset, o mapa errado casava e virava simbolo.
+function extrairCMap(textoStream) {
+  const fonte = String(textoStream || '');
+  if (!fonte.includes('beginbf')) return null;
+  const mapa = new Map();
+  const tamanhos = new Set();
+  for (const sec of fonte.matchAll(/begincodespacerange([\s\S]*?)endcodespacerange/g)) {
+    for (const m of sec[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
+      tamanhos.add(Math.max(1, m[1].length / 2));
     }
-    for (const m of fonte.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
+  }
+  for (const sec of fonte.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
+    for (const m of sec[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
+      tamanhos.add(Math.max(1, m[1].length / 2));
+      const destino = destinoCMap(m[2]);
+      if (destino) mapa.set(parseInt(m[1], 16), destino);
+    }
+  }
+  for (const sec of fonte.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
+    for (const m of sec[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(\[[\s\S]*?\]|<[0-9A-Fa-f]+>)/g)) {
+      tamanhos.add(Math.max(1, m[1].length / 2));
       const ini = parseInt(m[1], 16);
       const fim = parseInt(m[2], 16);
-      const base = parseInt(m[3], 16);
-      if (fim - ini >= 0 && fim - ini < 2000) {
-        for (let c = ini; c <= fim; c++) mapa.set(c, String.fromCharCode(base + (c - ini)));
+      if (fim < ini || fim - ini > 10000) continue;
+      if (m[3].startsWith('[')) {
+        const destinos = [...m[3].matchAll(/<([0-9A-Fa-f]+)>/g)];
+        destinos.forEach((d, i) => {
+          if (ini + i <= fim) mapa.set(ini + i, destinoCMap(d[1]));
+        });
+      } else {
+        const baseHex = m[3].slice(1, -1);
+        const base = parseInt(baseHex, 16);
+        const largura = baseHex.length;
+        for (let c = ini; c <= fim; c++) {
+          mapa.set(c, destinoCMap((base + (c - ini)).toString(16).padStart(largura, '0')));
+        }
       }
     }
-    if (mapa.size) mapas.push(mapa);
   }
-  return mapas;
+  if (!mapa.size) return null;
+  return { mapa, tamanhos: [...tamanhos].sort((a, b) => b - a) };
 }
 
-function aplicarCMap(bytes, mapas) {
-  if (!mapas.length) return bytesPdfParaTexto(bytes);
-  // Codigo de 2 bytes (fontes CID) ou 1 byte, conforme o mapa casar.
-  for (const mapa of mapas) {
-    let saida = '';
-    let casou = 0;
-    for (let i = 0; i < bytes.length;) {
-      const dois = i + 1 < bytes.length ? (bytes[i] << 8) | bytes[i + 1] : null;
-      if (dois !== null && mapa.has(dois)) { saida += mapa.get(dois); i += 2; casou++; }
-      else if (mapa.has(bytes[i])) { saida += mapa.get(bytes[i]); i += 1; casou++; }
-      else { saida += bytesPdfParaTexto([bytes[i]]); i += 1; }
+// Objetos do PDF: numero -> { dicionario, stream decodificado }.
+// Stream comprimido (FlateDecode) via zlib; cru segue como esta.
+function extrairObjetosPdf(bruto) {
+  const objetos = new Map();
+  const re = /(\d+)\s+\d+\s+obj\b([\s\S]*?)endobj/g;
+  let m;
+  while ((m = re.exec(bruto))) {
+    const corpo = m[2];
+    const idxStream = corpo.search(/\bstream\r?\n/);
+    let dicionario = corpo;
+    let stream = null;
+    if (idxStream >= 0) {
+      dicionario = corpo.slice(0, idxStream);
+      const resto = corpo.slice(idxStream).replace(/^\s*stream\r?\n/, '');
+      const fimStream = resto.lastIndexOf('endstream');
+      const dados = Buffer.from((fimStream >= 0 ? resto.slice(0, fimStream) : resto).replace(/\r?\n$/, ''), 'latin1');
+      let decodificado = null;
+      try { decodificado = zlib.inflateSync(dados); } catch { /* nao e Flate */ }
+      if (!decodificado) {
+        try { decodificado = zlib.inflateRawSync(dados); } catch { /* segue cru */ }
+      }
+      stream = (decodificado || dados).toString('latin1');
     }
-    if (casou >= Math.max(1, bytes.length / 4)) return saida;
+    objetos.set(Number(m[1]), { dicionario, stream });
   }
-  return bytesPdfParaTexto(bytes);
+  return objetos;
 }
 
-function textoDoStreamConteudo(conteudo, mapas) {
+function extrairDiferencas(textoDicionario) {
+  const m = String(textoDicionario || '').match(/\/Differences\s*\[([\s\S]*?)\]/);
+  if (!m) return null;
+  const mapa = new Map();
+  let codigo = null;
+  for (const tok of m[1].matchAll(/(\d+)|\/([^\s\/\[\]<>]+)/g)) {
+    if (tok[1] !== undefined) codigo = Number(tok[1]);
+    else if (codigo !== null) {
+      const unicode = nomeGlifoParaUnicode(tok[2]);
+      if (unicode) mapa.set(codigo, unicode);
+      codigo++;
+    }
+  }
+  return mapa.size ? mapa : null;
+}
+
+// Decodificador por fonte: ToUnicode da propria fonte, senao
+// /Differences, senao WinAnsi (simples) ou pares CID (Type0).
+// Nome do recurso (/F1) -> fontes candidatas (pagina pode reusar o
+// mesmo nome pra outra fonte; desempate e por legibilidade).
+function decodificadoresDeFontes(bruto, objetos) {
+  const porObjeto = new Map();
+  const decodificadorDoObjeto = (num, profundidade = 0) => {
+    if (porObjeto.has(num)) return porObjeto.get(num);
+    const obj = objetos.get(num);
+    if (!obj || profundidade > 3) return null;
+    const dic = obj.dicionario;
+    const dec = {
+      mapa: null, tamanhos: [1], diferencas: null,
+      tipo0: /\/Subtype\s*\/(Type0|CIDFontType0|CIDFontType2)\b/.test(dic) ||
+        /\/Encoding\s*\/Identity-[HV]\b/.test(dic)
+    };
+    porObjeto.set(num, dec);
+    const refToUnicode = dic.match(/\/ToUnicode\s+(\d+)\s+\d+\s+R/);
+    if (refToUnicode) {
+      const alvo = objetos.get(Number(refToUnicode[1]));
+      const cmap = alvo && alvo.stream ? extrairCMap(alvo.stream) : null;
+      if (cmap) { dec.mapa = cmap.mapa; dec.tamanhos = cmap.tamanhos; }
+    }
+    if (!dec.mapa) {
+      const refDescendente = dic.match(/\/DescendantFonts\s*\[\s*(\d+)\s+\d+\s+R/);
+      if (refDescendente) {
+        const filho = decodificadorDoObjeto(Number(refDescendente[1]), profundidade + 1);
+        if (filho && filho.mapa) { dec.mapa = filho.mapa; dec.tamanhos = filho.tamanhos; }
+        if (filho && filho.tipo0) dec.tipo0 = true;
+      }
+    }
+    dec.diferencas = extrairDiferencas(dic);
+    if (!dec.diferencas) {
+      const refEncoding = dic.match(/\/Encoding\s+(\d+)\s+\d+\s+R/);
+      const alvo = refEncoding ? objetos.get(Number(refEncoding[1])) : null;
+      if (alvo) dec.diferencas = extrairDiferencas(alvo.dicionario);
+    }
+    return dec;
+  };
+
+  const todos = [];
+  for (const [num, obj] of objetos) {
+    if (/\/BaseFont\b|\/Subtype\s*\/(Type0|Type1|MMType1|TrueType|CIDFontType0|CIDFontType2)\b/.test(obj.dicionario)) {
+      const dec = decodificadorDoObjeto(num);
+      if (dec && !todos.includes(dec)) todos.push(dec);
+    }
+  }
+  const porNome = new Map();
+  for (const bloco of bruto.matchAll(/\/Font\s*<<([\s\S]*?)>>/g)) {
+    for (const m of bloco[1].matchAll(/\/([A-Za-z0-9_+\-.]+)\s+(\d+)\s+\d+\s+R/g)) {
+      const dec = decodificadorDoObjeto(Number(m[2]));
+      if (!dec) continue;
+      if (!porNome.has(m[1])) porNome.set(m[1], []);
+      if (!porNome.get(m[1]).includes(dec)) porNome.get(m[1]).push(dec);
+      if (!todos.includes(dec)) todos.push(dec);
+    }
+  }
+  return { porNome, todos };
+}
+
+function decodificarComFonte(bytes, dec) {
+  if (!dec) return bytesWinAnsiParaTexto(bytes);
+  if (dec.mapa) {
+    let saida = '';
+    for (let i = 0; i < bytes.length;) {
+      let casou = false;
+      for (const tamanho of dec.tamanhos) {
+        if (i + tamanho > bytes.length) continue;
+        let codigo = 0;
+        for (let j = 0; j < tamanho; j++) codigo = (codigo << 8) | bytes[i + j];
+        if (dec.mapa.has(codigo)) { saida += dec.mapa.get(codigo); i += tamanho; casou = true; break; }
+      }
+      if (!casou) { saida += '\uFFFD'; i += dec.tamanhos[0] === 2 && i + 1 < bytes.length ? 2 : 1; }
+    }
+    return saida;
+  }
+  if (dec.diferencas) {
+    let saida = '';
+    for (const b of bytes) saida += dec.diferencas.get(b) || bytesWinAnsiParaTexto([b]);
+    return saida;
+  }
+  if (dec.tipo0) {
+    // CID sem ToUnicode: par com byte alto zero ainda e o caractere;
+    // o resto nao tem como saber -> simbolo, que a legibilidade corta.
+    let saida = '';
+    for (let i = 0; i + 1 < bytes.length; i += 2) {
+      saida += bytes[i] === 0 ? bytesWinAnsiParaTexto([bytes[i + 1]]) : '\uFFFD';
+    }
+    if (bytes.length % 2) saida += '\uFFFD';
+    return saida;
+  }
+  return bytesWinAnsiParaTexto(bytes);
+}
+
+// Bytes -> texto pela fonte ativa; sem fonte conhecida, o decodifi-
+// cador que produzir texto legivel vence (empate fica no WinAnsi).
+// Fonte conhecida mas ilegivel e outra muito melhor: recurso reusado
+// entre paginas, vale a legivel.
+function decodificarBytesPdf(bytes, candidatas, todos) {
+  const avaliar = (lista) => {
+    let melhor = null;
+    for (const dec of lista) {
+      const texto = decodificarComFonte(bytes, dec);
+      const score = pontuarLegibilidade(texto).score;
+      if (!melhor || score > melhor.score + 0.02) melhor = { texto, score };
+    }
+    return melhor;
+  };
+  if (candidatas && candidatas.length) {
+    const melhor = avaliar(candidatas);
+    if (melhor.score >= 0.35 || !todos.length) return melhor.texto;
+    const alternativa = avaliar([null, ...todos]);
+    return alternativa.score > melhor.score + 0.25 ? alternativa.texto : melhor.texto;
+  }
+  return avaliar([null, ...todos]).texto;
+}
+
+function textoDoStreamConteudo(conteudo, fontes) {
   if (!/\b(BT|Tj|TJ)\b/.test(conteudo)) return '';
+  const porNome = (fontes && fontes.porNome) || new Map();
+  const todos = (fontes && fontes.todos) || [];
+  let fonteAtual = null; // nome do recurso ativo via /F1 12 Tf
+  const decodificar = (bytes) => decodificarBytesPdf(
+    bytes, fonteAtual ? porNome.get(fonteAtual) : null, todos);
   let saida = '';
-  // Tokeniza strings literais/hex e operadores, na ordem.
-  const re = /\((?:\\.|[^\\()])*\)|<([0-9A-Fa-f\s]+)>|\b(Tj|TJ|'|"|Td|TD|ET)\b|(T\*)|(-?\d+(?:\.\d+)?)/g;
+  // Tokeniza fonte ativa, strings literais/hex e operadores, na ordem.
+  const re = /\/([A-Za-z0-9_+\-.]+)\s+-?[\d.]+\s+Tf|\((?:\\.|[^\\()])*\)|<([0-9A-Fa-f\s]+)>|\b(Tj|TJ|'|"|Td|TD|ET)\b|(T\*)|(-?\d+(?:\.\d+)?)/g;
   let ultimoBytes = null;
   let dentroArray = false;
   let partesArray = [];
@@ -160,10 +463,11 @@ function textoDoStreamConteudo(conteudo, mapas) {
     re.lastIndex = 0;
     while ((m = re.exec(trecho))) {
       const tok = m[0];
-      if (tok.startsWith('(')) empurrar(stringLiteralParaBytes(tok.slice(1, -1)));
-      else if (tok.startsWith('<')) empurrar(hexParaBytes(m[1]));
+      if (m[1]) fonteAtual = m[1];
+      else if (tok.startsWith('(')) empurrar(stringLiteralParaBytes(tok.slice(1, -1)));
+      else if (tok.startsWith('<')) empurrar(hexParaBytes(m[2]));
       else if (tok === 'Tj' || tok === "'" || tok === '"') {
-        if (ultimoBytes) saida += aplicarCMap(ultimoBytes, mapas);
+        if (ultimoBytes) saida += decodificar(ultimoBytes);
         if (tok !== 'Tj') saida += '\n';
         ultimoBytes = null;
       } else if (tok === 'Td' || tok === 'TD' || tok === 'T*' || tok === 'ET') {
@@ -186,7 +490,7 @@ function textoDoStreamConteudo(conteudo, mapas) {
     }
     dentroArray = false;
     for (const parte of partesArray) {
-      saida += parte.espaco ? ' ' : aplicarCMap(parte.bytes, mapas);
+      saida += parte.espaco ? ' ' : decodificar(parte.bytes);
     }
     cursor = arr.fim;
   }
@@ -194,38 +498,72 @@ function textoDoStreamConteudo(conteudo, mapas) {
   return saida;
 }
 
-function extrairTextoPdf(buffer, limite = LIMITE_TEXTO_PDF) {
+// Extracao com metricas de legibilidade (sem conteudo no log):
+// paginas, chars legiveis/ilegiveis e modo. Linha de simbolo de
+// fonte codificada e descartada; so texto legivel segue pro resumo.
+function extrairPdfDetalhado(buffer, limite = LIMITE_TEXTO_PDF) {
+  const vazio = { texto: '', paginas: 0, charsLegiveis: 0, charsIlegiveis: 0, modo: 'sem-texto' };
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
-  if (buf.slice(0, 5).toString('latin1') !== '%PDF-') return '';
+  if (buf.slice(0, 5).toString('latin1') !== '%PDF-') return vazio;
   const bruto = buf.toString('latin1');
+  const objetos = extrairObjetosPdf(bruto);
+  const fontes = decodificadoresDeFontes(bruto, objetos);
   const streams = [];
-  const reStream = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
-  let m;
-  while ((m = reStream.exec(bruto))) {
-    const dados = Buffer.from(m[1], 'latin1');
-    let decodificado = null;
-    try { decodificado = zlib.inflateSync(dados); } catch { /* nao e Flate */ }
-    if (!decodificado) {
-      try { decodificado = zlib.inflateRawSync(dados); } catch { /* segue cru */ }
+  for (const obj of objetos.values()) if (obj.stream) streams.push(obj.stream);
+  if (!streams.length) {
+    // PDF sem objetos legiveis: streams crus pelo caminho antigo.
+    const reStream = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+    let m;
+    while ((m = reStream.exec(bruto))) {
+      const dados = Buffer.from(m[1], 'latin1');
+      let decodificado = null;
+      try { decodificado = zlib.inflateSync(dados); } catch { /* nao e Flate */ }
+      if (!decodificado) {
+        try { decodificado = zlib.inflateRawSync(dados); } catch { /* segue cru */ }
+      }
+      streams.push((decodificado || dados).toString('latin1'));
     }
-    streams.push((decodificado || dados).toString('latin1'));
   }
-  const mapas = extrairCMaps(bruto, streams);
   const partes = [];
+  let charsLegiveis = 0, charsIlegiveis = 0, streamsTexto = 0;
   for (const stream of streams) {
-    const texto = textoDoStreamConteudo(stream, mapas);
-    if (texto.trim()) partes.push(texto);
+    const texto = textoDoStreamConteudo(stream, fontes);
+    if (!texto.trim()) continue;
+    streamsTexto++;
+    const filtrado = filtrarLinhasLegiveis(texto);
+    charsLegiveis += filtrado.legiveis;
+    charsIlegiveis += filtrado.ilegiveis;
+    if (filtrado.texto.trim()) partes.push(filtrado.texto);
   }
-  // PDF sem stream comprimido: operadores podem estar no corpo cru.
-  if (!partes.length) {
-    const texto = textoDoStreamConteudo(bruto, mapas);
-    if (texto.trim()) partes.push(texto);
+  if (!streamsTexto) {
+    // PDF sem stream comprimido: operadores podem estar no corpo cru.
+    const texto = textoDoStreamConteudo(bruto, fontes);
+    if (texto.trim()) {
+      streamsTexto = 1;
+      const filtrado = filtrarLinhasLegiveis(texto);
+      charsLegiveis += filtrado.legiveis;
+      charsIlegiveis += filtrado.ilegiveis;
+      if (filtrado.texto.trim()) partes.push(filtrado.texto);
+    }
   }
-  return partes.join('\n')
+  const paginasContadas = (bruto.match(/\/Type\s*\/Page(?![a-zA-Z])/g) || []).length;
+  const texto = partes.join('\n')
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s*\n+/g, '\n')
     .trim()
     .slice(0, limite);
+  const modo = !charsLegiveis && !charsIlegiveis ? 'sem-texto'
+    : charsIlegiveis === 0 ? 'legivel'
+    : charsLegiveis >= 180 ? 'parcial' : 'ilegivel';
+  return {
+    texto,
+    paginas: paginasContadas || streamsTexto,
+    charsLegiveis, charsIlegiveis, modo
+  };
+}
+
+function extrairTextoPdf(buffer, limite = LIMITE_TEXTO_PDF) {
+  return extrairPdfDetalhado(buffer, limite).texto;
 }
 
 // Outline (marcadores) do PDF: /Title dos itens de sumario. O /Title
@@ -243,6 +581,7 @@ function extrairOutlinePdf(buffer) {
       .replace(/\s+/g, ' ').trim();
     const chave = titulo.toLowerCase();
     if (titulo.length < 3 || titulo.length > 160 || vistos.has(chave)) continue;
+    if (!linhaLegivel(titulo)) continue;
     vistos.add(chave);
     titulos.push(titulo);
     if (titulos.length >= 120) break;
@@ -362,9 +701,23 @@ function interpretarConteudo(corpo, contentType, urlFinal) {
   const ehPdf = buf.slice(0, 5).toString('latin1') === '%PDF-' ||
     ct.includes('application/pdf') || /\.pdf(\?|#|$)/i.test(String(urlFinal || ''));
   if (ehPdf) {
-    const texto = extrairTextoPdf(buf);
-    if (texto.length < 180) return { ok: false, texto: '', tipo: 'pdf', motivo: 'pdf_sem_texto' };
-    return { ok: true, texto, tipo: 'pdf', motivo: 'ok', outline: extrairOutlinePdf(buf) };
+    const detalhe = extrairPdfDetalhado(buf);
+    const outline = extrairOutlinePdf(buf);
+    const metricas = {
+      paginas: detalhe.paginas, charsLegiveis: detalhe.charsLegiveis,
+      charsIlegiveis: detalhe.charsIlegiveis, modo: detalhe.modo
+    };
+    console.log('[RESUMO] origem=extracao-pdf modo=' + detalhe.modo +
+      ' paginas=' + detalhe.paginas + ' titulos=' + outline.length +
+      ' charsLegiveis=' + detalhe.charsLegiveis +
+      ' charsIlegiveis=' + detalhe.charsIlegiveis);
+    if (detalhe.texto.length < 180) {
+      // Tinha operador de texto, mas saiu simbolo: fonte codificada
+      // sem mapa legivel. Diferente de escaneado (sem texto nenhum).
+      const motivo = detalhe.charsIlegiveis > 180 ? 'pdf_fonte_codificada' : 'pdf_sem_texto';
+      return { ok: false, texto: '', tipo: 'pdf', motivo, metricas };
+    }
+    return { ok: true, texto: detalhe.texto, tipo: 'pdf', motivo: 'ok', outline, metricas };
   }
   if (/^(image|video|audio|application\/(zip|octet-stream|x-))/.test(ct)) {
     return { ok: false, texto: '', tipo: 'binario', motivo: 'tipo_nao_textual' };
@@ -447,6 +800,7 @@ async function lerLink(link, opcoes = {}) {
 // Mensagem honesta por motivo, sem inventar conteudo.
 function mensagemFalhaLeitura(motivo) {
   const mensagens = {
+    pdf_fonte_codificada: 'Esse PDF veio com a fonte codificada e o texto saiu ilegivel pra mim, entao nao consigo resumir sem inventar. Se tiver outra versao dele (ou o texto), manda aqui. 🙄',
     pdf_sem_texto: 'Esse PDF nao tem texto extraivel (parece escaneado, so imagem), entao nao consigo resumir sem inventar. Se tiver o texto, cola aqui. 🙄',
     arquivo_grande_demais: 'Esse arquivo e grande demais pra eu ler de uma vez. Manda um trecho ou um link menor. 🙄',
     conteudo_bloqueado: 'Esse link esta bloqueado pra mim (login, paywall ou protecao do site), entao nao consigo ler sem inventar. Cola o texto aqui que eu resumo. 🙄',
@@ -467,6 +821,8 @@ module.exports = {
   montarHeadersLeitura,
   htmlParaTexto,
   extrairTextoPdf,
+  extrairPdfDetalhado,
+  pontuarLegibilidade,
   extrairOutlinePdf,
   LIMITE_TEXTO_PDF,
   interpretarConteudo,

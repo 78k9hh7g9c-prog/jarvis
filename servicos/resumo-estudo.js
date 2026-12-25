@@ -224,6 +224,9 @@ async function gerarComTeto(resumirFn, textoBruto, opcoes = {}) {
       ' titulos=' + preparada.titulos + ' charsAmostra=' + preparada.base.length +
       ' charsPrompt=' + prompt.length +
       ' tokensEst=' + Math.ceil(prompt.length / 2.5) + ' charsOriginal=' + preparada.charsOriginal +
+      (opcoes.metricasPdf ? ' paginas=' + opcoes.metricasPdf.paginas +
+        ' charsLegiveis=' + opcoes.metricasPdf.charsLegiveis +
+        ' charsIlegiveis=' + opcoes.metricasPdf.charsIlegiveis : '') +
       ' tentativa=' + tentativa);
     try {
       const resumo = await resumirFn(prompt, {
@@ -274,6 +277,7 @@ async function lerEResumirEstudo(entrada, opcoes = {}) {
   let aviso = '';
   let ehPdf = false;
   let outline = [];
+  let metricasPdf = null;
 
   if (link) {
     const leitura = await ler(link, {
@@ -286,6 +290,7 @@ async function lerEResumirEstudo(entrada, opcoes = {}) {
       textoBase = leitura.texto;
       ehPdf = leitura.tipo === 'pdf';
       outline = leitura.outline || [];
+      metricasPdf = leitura.metricas || null;
       origem = 'link_' + (leitura.tipo || 'direto');
     } else {
       const trechosBusca = typeof opcoes.buscarParaProvar === 'function'
@@ -327,7 +332,7 @@ async function lerEResumirEstudo(entrada, opcoes = {}) {
     };
   }
   const { resumo, preparada } = await gerarComTeto(resumirFn, textoBase, {
-    ehPdf, outline, origem, origemRotulo: link || origem, link
+    ehPdf, outline, origem, origemRotulo: link || origem, link, metricasPdf
   });
   // Depois de resumir, o texto bruto nao fica retido no resultado.
   textoBase = '';
@@ -361,7 +366,7 @@ async function resumirBuffer(buffer, opcoes = {}) {
     };
   }
   const { resumo, preparada } = await gerarComTeto(opcoes.gerarResumo, leitura.texto, {
-    ehPdf, outline: leitura.outline, origem, origemRotulo: origem
+    ehPdf, outline: leitura.outline, origem, origemRotulo: origem, metricasPdf: leitura.metricas || null
   });
   leitura.texto = ''; // texto bruto apagado, so o resumo fica
   return {
