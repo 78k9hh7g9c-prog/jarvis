@@ -1,6 +1,7 @@
 // core/fluxos/conversa.js
 // Conversa principal e pipeline unico de saida (porta factual, invariantes, pos-ajuste/emoji).
 const { RECUSA_FONTE } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
+const formulaImagem = require('../../servicos/formula-imagem'); // Formula complicada desenhada em PNG
 
 function criarFluxoConversa(deps) {
   const { pistas, contratoMod, pegarMsgFotoCitada, fotoServico, obraMod, pegarUltimaObra, responderSinopseObra, montarContextoMemoria, assuntosMod, baseOficialPara, llm, busca, ehPedidoVerificarLink, prepararBaseFactual, ehPedidoResumoEstudo, memoriaSegura, curta, pegarMsgDocumentoCitada, pegarDocumentoRecente, resolverAlvoResumo, refinadorMod, resumoEstudoMod, baixarBufferDocumento, errosMod, logChamada, gerarComCompletude, enriquecerConsultaComContexto, financeiro, fatos, extrairCandidatoFato, montarEvidencia, temaSugeridoPara, sincronizarTemas, avisarDonaPV, temas, travas, identidade, invariantesMod, aplicarEmojiReserva, salvarTrocaCurta, registrarFioPV, extrairAssuntoPacote, pvMod, registrarOfertaPV, responder, definirPendente, apagarPendente, pendentes, falarTextoCurto } = deps;
@@ -370,6 +371,34 @@ async function finalizarResposta(ctx) {
     if (travas && travas.limparFinal) {
       textoResposta = travas.limparFinal(textoResposta);
     }
+    // Formula complicada (integral, Bhaskara, matriz, limite...):
+    // WhatsApp nao renderiza LaTeX, entao ela sai desenhada em imagem
+    // e o texto fica so com a explicacao. Calculadora deterministica
+    // entra pela formula do calculo conferido. Se renderizar falhar,
+    // nada muda: o texto legivel atual sai como sempre (sem LaTeX cru).
+    let imagensFormula = [];
+    if (!dados.responderEmAudio) {
+      try {
+        const extraido = formulaImagem.extrairFormulasComplexas(textoResposta);
+        let formulas = extraido.formulas;
+        if (!formulas.length && contratoAtual.conta) {
+          const doCalculo = formulaImagem.formulaDoCalculo(contratoAtual.conta);
+          if (doCalculo) formulas = [doCalculo];
+        }
+        if (formulas.length) {
+          const renderizadas = formulas.map((f) => formulaImagem.renderizarFormula(f));
+          imagensFormula = renderizadas.filter(Boolean);
+          // So tira a formula do texto se TODAS renderizaram; senao o
+          // pipeline converte o LaTeX pra legivel e a imagem acompanha.
+          if (extraido.formulas.length && imagensFormula.length === formulas.length &&
+              extraido.texto) {
+            textoResposta = extraido.texto;
+          }
+        }
+      } catch (_) {
+        imagensFormula = [];
+      }
+    }
     // Mensagem pronta (recusa de fonte inclusa) sai intacta: pos-ajuste
     // de emoji nao troca o 🙄 dela por emoji de categoria (🔎 busca).
     const prontaIntacta = textoResposta === identidade.respostaIdentidade() ||
@@ -469,6 +498,15 @@ async function finalizarResposta(ctx) {
       return false;
     }
     const resultado = await responder(sock, dados, textoResposta, msgOriginal); // Envia resposta ao WhatsApp
+    // Imagem da formula acompanha o texto (explicacao primeiro).
+    // Falha aqui nao derruba a resposta: o texto ja foi.
+    for (const imagem of imagensFormula) {
+      try {
+        await sock.sendMessage(dados.chatId,
+          { image: imagem.png, mimetype: 'image/png' },
+          msgOriginal ? { quoted: msgOriginal } : undefined);
+      } catch (_) {}
+    }
     if (resultado && resultado.respostaPendente) {
       definirPendente(pendentes, chave, resultado.respostaPendente); // Guarda continuacao caso resposta tenha sido dividida
       // Resposta longa em grupo sai com oferta de PV: registra a oferta com

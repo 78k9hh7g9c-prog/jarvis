@@ -3,8 +3,8 @@
 // preservando blocos de código (```) intactos.
 
 const INSTRUCAO_LATEX = [
-  'Não utilize sintaxe LaTeX crua com contrabarras (como \\frac, \\sqrt, \\mathbb, \\epsilon, \\delta, \\(...\\) ou \\[...\\]) fora de blocos de código no WhatsApp.',
-  'Use notação limpa e legível em texto/Unicode (ex.: ℝ, ε, δ, 1/4, (x² - 1)/(x - 1), x ≠ 1, ψ̄, γ^μ) e separe explicações de expressões com espaçamento adequado.'
+  'Fórmula complicada (integral, derivada, Bhaskara, fração composta, matriz, limite) vai sozinha em bloco $$...$$: ela é desenhada e enviada como imagem, porque o WhatsApp não renderiza LaTeX. Explique em texto fora do bloco e não repita a fórmula em texto.',
+  'Fora desse bloco, não utilize sintaxe LaTeX crua com contrabarras. Fórmula simples fica em notação limpa e legível em texto/Unicode (ex.: ℝ, ε, δ, 1/4, (x² - 1)/(x - 1), x ≠ 1, ψ̄, γ^μ), sem imagem.'
 ].join(' ');
 
 const MAPA_COMANDOS = [
