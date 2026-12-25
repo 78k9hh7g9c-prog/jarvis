@@ -235,9 +235,18 @@ async function baixarETranscreverAudio(sock, alvoAudio, limiteSegundos) {
   }
   try {
     const transcricao = await letraMod.transcreverAudio(buffer, alvoAudio.nomeArquivo);
-    return { texto: transcricao.texto, idioma: transcricao.idioma };
+    const textoOuvido = String((transcricao && transcricao.texto) || '').trim();
+    // Transcricao vazia/confusa (sem letra nenhuma): pede pra repetir,
+    // nunca vira pergunta factual sem assunto recusando por fonte.
+    if (!/\p{L}/u.test(textoOuvido)) {
+      return { erro: 'Não entendi esse áudio. Repete pra mim ou manda em texto que eu respondo. 🙄', motivo: 'transcricao-vazia' };
+    }
+    return { texto: textoOuvido, idioma: transcricao.idioma };
   } catch (e) {
     if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-audio-transcrever', e, { fatal: true });
+    if (/transcricao vazia/i.test(String((e && e.message) || ''))) {
+      return { erro: 'Não entendi esse áudio. Repete pra mim ou manda em texto que eu respondo. 🙄', motivo: 'transcricao-vazia' };
+    }
     return { erro: ERRO_OUVIR_AUDIO, motivo: 'transcricao' };
   } finally {
     buffer = null; // bruto nao fica guardado

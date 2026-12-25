@@ -110,6 +110,12 @@ const RE_REFERENCIAL = /\b(isso|disso|nisso|dele|dela|deles|delas|aquilo|daquilo
 const RE_CONTINUACAO_BASE = /\b(fala|fale|conta|conte) mais\b|\b(queria|quero|manda|me manda) (a )?continuacao\b|\bcontinua (isso|disso|dai|daqui|a explicacao|o assunto)\b|\bcontinuando (isso|disso|o assunto)\b|\bmais (disso|desse assunto|dessa explicacao)\b|\bdo que (eu )?gostei\b|\bera (um )?assunto (sobre|de)\b|\bo assunto era\b|\bera sobre\b/;
 const RE_ASSUNTO_NOMEADO = /\bera (um )?assunto (sobre|de)\s+\S|\bo assunto era\s+\S/;
 const RE_LEVE = /\b(o que (voce|vc|tu) acha|na sua opiniao|sua opiniao|voce prefere|me aconselha|conselho|o que (eu )?faco|devo|vale a pena eu|inventa|cria (uma? )?(historia|poema|piada|texto|frase|conto)|conta uma piada|me faz rir|estou (triste|cansad|feliz|ansios)|to (triste|cansad|feliz|ansios))\b/;
+// Recomendacao/ranking aberto ("melhores praias do Brasil", "me
+// indica um restaurante"): pergunta comum respondível, nao fato
+// duro. Pesquisa nas fontes gerais e responde com base atribuindo
+// o ranking as fontes; sem base, conversa leve por criterios, sem
+// inventar ranking como fato e sem recusa seca de fonte.
+const RE_RECOMENDACAO = /\b(melhores|mais bonit\w+|mais famos\w+|mais bem avaliados?)\b|\b(me )?(indica|recomenda|sugere|indique|recomende|sugira)\b|\bvale a pena (visitar|conhecer|ir|comer|ficar)\b|\bonde (ir|comer|ficar|passear|viajar)\b|\bqual (e|eh) (o|a) melhor\b/;
 
 function montarContrato(tipo, extras = {}) {
   const detalhado = Boolean(extras.detalhado);
@@ -122,6 +128,7 @@ function montarContrato(tipo, extras = {}) {
     formato: extras.formato || 'texto',
     modulo: extras.modulo || null,
     explicito: Boolean(extras.explicito),
+    recomendacao: Boolean(extras.recomendacao),
     continuacao: Boolean(extras.continuacao),
     incerto: Boolean(extras.incerto),
     detalhado,
@@ -271,6 +278,13 @@ function classificarContratoInterno(texto, opcoes = {}) {
       motivo: 'continuacao-contexto'
     });
   }
+  // 5d) Recomendacao/ranking aberto: factual com busca, mas marcado
+  // pra nunca virar recusa seca se a busca nao trouxer base.
+  if (RE_RECOMENDACAO.test(t) && !RE_ATUAL.test(t)) {
+    return montarContrato('factual', {
+      explicito: true, detalhado, recomendacao: true, motivo: 'recomendacao'
+    });
+  }
   // 6) Fato atual/verificavel nomeado: exige fonte.
   if (RE_ATUAL.test(t) || RE_FACTUAL_EXPLICITO.test(t)) {
     return montarContrato('factual', { explicito: true, detalhado, motivo: 'fato-atual' });
@@ -326,7 +340,9 @@ function instrucaoContrato(contrato) {
         'A citada antiga pode estar desatualizada: detalhe tecnico/termo exato so vale conferido na fonte oficial do assunto (material acima, se houver). ' +
         'Nao afirme fato atual novo (preco, data recente, noticia) de cabeca; se pedirem fato atual, diga que nao confirmou.';
     case 'factual':
-      return '\n[Factual]: responda somente com o material da busca; nome, data ou numero fora do material nao entra.';
+      return contrato.recomendacao
+        ? '\n[Recomendacao]: responda com o material da busca, atribuindo o ranking/escolha as fontes (ranking e opiniao de quem listou, nao fato absoluto); nome, lugar, data ou numero fora do material nao entra.'
+        : '\n[Factual]: responda somente com o material da busca; nome, data ou numero fora do material nao entra.';
     default:
       return '';
   }

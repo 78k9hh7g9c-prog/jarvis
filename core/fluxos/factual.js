@@ -29,7 +29,12 @@ function enriquecerConsultaComContexto(textoAtual, dados, historicoCurto) {
   if (!apoio) return atual; // Sem contexto previo para anexar
 
   const palavras = atual.split(/\s+/).filter(Boolean); // Conta palavras da mensagem atual
-  const pareceSeguimento = palavras.length <= 7
+  // Seguimento de verdade e referencial ou curtissimo ("e o elenco?",
+  // "quantas temporadas tem"). Pergunta autossuficiente ("quais sao as
+  // melhores praias do Brasil", 7 palavras) NAO ganha termos da
+  // conversa anterior: contexto alheio polui a consulta e a busca
+  // volta vazia, virando recusa de fonte sem motivo.
+  const pareceSeguimento = palavras.length <= 4
     || /\b(e por que|por que|porque|e o que|e como|e onde|e quando|qual o motivo|disso|isso|ele|ela|eles|elas|esse|essa)\b/i.test(atual); // Identifica pergunta curta ou referencial
   if (!pareceSeguimento) return atual; // Mantem consulta direta quando ja e autossuficiente
 

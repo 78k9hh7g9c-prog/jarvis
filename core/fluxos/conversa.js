@@ -271,8 +271,16 @@ async function tratarConversaPrincipal(ctx) {
         const consultaBusca = enriquecerConsultaComContexto(dados.texto, dados, historicoCurto);
         // Assunto com pasta: fonte principal oficial primeiro; sem
         // pasta ou sem base oficial, cascata factual geral (busca.js).
-        const baseFactual = await prepararBaseFactual(consultaBusca, chave,
+        let baseFactual = await prepararBaseFactual(consultaBusca, chave,
           { fontePreferida: contratoAtual.fonteOficial || null });
+        // Recomendacao sem base na consulta enriquecida: tenta a
+        // pergunta limpa antes de desistir (contexto nao rouba busca).
+        if (contratoAtual.recomendacao && consultaBusca !== dados.texto &&
+            (!baseFactual.blocoRefinado || baseFactual.semBase)) {
+          const limpa = await prepararBaseFactual(dados.texto, null,
+            { fontePreferida: contratoAtual.fonteOficial || null });
+          if (limpa.blocoRefinado && !limpa.semBase) baseFactual = limpa;
+        }
         const temBase = Boolean(baseFactual.blocoRefinado) && !baseFactual.semBase;
         dados.comBase = temBase; dados.semBase = !temBase;
         contextoInvariantes = {
@@ -314,6 +322,19 @@ async function tratarConversaPrincipal(ctx) {
 
         if (perguntaDisputa) {
           textoResposta = perguntaDisputa;
+        } else if (!temBase && !consultaFinanceira && contratoAtual.recomendacao) {
+          // Recomendacao/ranking sem base: pergunta comum respondível
+          // nunca vira recusa seca de fonte. Conversa leve por
+          // criterios, sem inventar ranking nem nome de lugar como
+          // fato; pergunta o estilo/regiao pra indicar direito.
+          dados.semBase = true; dados.comBase = false;
+          contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
+          textoResposta = await gerarComCompletude(
+            dados.texto +
+            '\n[Recomendacao sem base]: a busca nao confirmou um ranking agora, entao NAO cite nome de lugar/produto/pessoa como se fosse o melhor e nao invente lista. ' +
+            'Diga em uma frase que nao confirmou o ranking nas fontes, ajude pelos criterios que importam pra escolher e pergunte o estilo/regiao que a pessoa prefere. Curto e direto.' +
+            instrucaoLinguagem,
+            dados, contratoAtual);
         } else if (!temBase && !consultaFinanceira) {
           // Factual sem base (ou estourou ~8s buscando): recusa honesta
           // em vez de completar de cabeca.
