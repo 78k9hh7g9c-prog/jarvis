@@ -28,7 +28,7 @@ const CARTINHA_ESPERADA = `💌 *Seja bem-vindo(a), @pessoa!*
 
 Que bom te ver por aqui. Este é o nosso grupo de SD — um canto pra trocar ideia, aprender de boas, nada de competição de QI. 🙏✨
 
-Pela comunidade, temos vários outros grupos, cada um com seu tema. Dá uma olhada, escolhe os que forem do teu agrado, entra, lança um tema e bom papo! ❤️
+Pela comunidade, temos vários outros grupos, cada um com seu tema. Dá uma olhada, escolhe os que forem do seu interesse, entra, lança um tema e bom papo! ❤️
 
 Se quiser, pode se apresentar. 🌹😎
 E se precisar de mim, é só chamar: “Jarves, ...” que eu apareço. 😁
