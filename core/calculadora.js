@@ -5,6 +5,7 @@
 // entao quem importava do contrato nao percebe a mudanca.
 
 const { normalizarFrase, NOME_BOT_COM_DIGITOS } = require('./texto'); // Nome do bot mora em core/texto.js
+const avancada = require('./calculadora-avancada'); // Segunda camada: mathjs (derivada/matriz/estatistica) + numericos
 
 // --- Matematica deterministica (conta pura, zero token) ---
 
@@ -234,9 +235,13 @@ const FORMULAS_CONHECIDAS = [
     texto: 'E = mc²: a energia (E) é a massa (m) vezes a velocidade da luz (c) ao quadrado. É a equivalência massa-energia de Einstein: massa pode virar energia e vice-versa, e como c² é enorme, pouca massa rende muita energia.' }
 ];
 function extrairCalculoDeterministico(texto) {
+  // Primeira camada (codigo nosso) primeiro; biblioteca so onde ela
+  // nao alcanca (derivada, matriz, limite, sistema, estatistica...).
   const conta = extrairContaPura(texto);
   if (conta) return { tipoCalculo: 'conta', ...conta };
-  return extrairIntegral(texto) || extrairEquacao(texto) || extrairSimplificacao(texto);
+  return extrairIntegral(texto) || avancada.extrairCalculoAvancadoPalavraChave(texto) ||
+    extrairEquacao(texto) || extrairSimplificacao(texto) ||
+    avancada.extrairCalculoAvancado(texto);
 }
 function respostaMatematica(calculo) {
   if (!calculo) return '';
@@ -250,6 +255,8 @@ function respostaMatematica(calculo) {
     const rs = calculo.raizes.map((r) => 'x = ' + fmtNum(r)).join(' ou ');
     return '🧮 ' + calculo.equacao + ' → ' + rs + '.';
   }
+  const avancadaTexto = avancada.respostaAvancada(calculo);
+  if (avancadaTexto) return avancadaTexto;
   if (calculo.tipoCalculo === 'simplificacao') {
     return '🧮 Simplificando: ' + calculo.resultadoTexto +
       (calculo.condicao ? ' (vale quando ' + calculo.condicao + ')' : '') + '.';

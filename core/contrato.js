@@ -84,7 +84,7 @@ const ehDetalhado = pistas.ehDetalhado;
 
 // --- Sinais de intencao explicita ---
 
-const RE_MATEMATICA_MODELO = /\b(integral|derivada|bhaskara|equacao|inequacao|logaritmo|fatoracao|simplifica|matriz|probabilidade|geometria|trigonometria|seno|cosseno|tangente|limite|teorema|demonstra|algebra|calculo)\b|[∫∑√]|\bx\s*[²³^]\s*[-+−]|\bresolve\b[^.?!]*=/;
+const RE_MATEMATICA_MODELO = /\b(integral|derivada|bhaskara|equacao|inequacao|logaritmo|fatoracao|simplifica|matriz|determinante|sistema linear|media|mediana|desvio padrao|variancia|probabilidade|geometria|trigonometria|seno|cosseno|tangente|limite|teorema|demonstra|algebra|calculo)\b|[∫∑√]|\bx\s*[²³^]\s*[-+−]|\bresolve\b[^.?!]*=/;
 const RE_CODIGO_PEDIDO = /\b(faz|faca|cria|crie|escreve|escreva|monta|implementa|gera|corrige|corrija|conserta|debug|refatora)\b[^.?!]{0,60}\b(funcao|function|codigo|script|programa|classe|metodo|algoritmo|query|sql|regex|componente|api|endpoint)\b|\b(corrige|conserta|o que (ta|esta) errado|erro (de|nesse|neste|no))\b[^.?!]{0,40}\b(codigo|script|funcao)\b|```/;
 const RE_CODIGO_TRECHO = /\b(const|let|var|function|return|console\.log|require\(|module\.exports|def\s+\w+\s*\(|class\s+\w+|import\s+\w+\s+from)\b|=>|===|!==/;
 const RE_CONCEITO_CODIGO = /\b(promise|async|await|closure|callback|hoisting|escopo|variavel|array|objeto|loop|recursao|pilha|fila|arvore|grafo|hash|cache|api|http|json|banco de dados|servidor|framework|biblioteca)\b/;
@@ -200,8 +200,10 @@ function classificarContratoInterno(texto, opcoes = {}) {
   // fracao/simplificacao e aritmetica saem conferidas do codigo.
   const calculo = extrairCalculoDeterministico(bruto);
   if (calculo) {
+    // Pediu passo a passo/detalhado: modelo explica, mas o resultado
+    // conferido da calculadora vai junto na instrucao (nao inventa numero).
     return montarContrato('matematica', {
-      explicito: true, detalhado: false, matematicaDeterministica: true,
+      explicito: true, detalhado, matematicaDeterministica: !detalhado,
       conta: calculo, formato: 'matematica', motivo: 'calculo-' + calculo.tipoCalculo
     });
   }
@@ -356,7 +358,9 @@ function instrucaoContrato(contrato) {
         ', sem afirmar fato atual (preco, data recente, elenco, noticia) de cabeca; se a pergunta pedir fato atual, diga que nao confirmou.' +
         (contrato.formato === 'codigo' ? ' Exemplo curto em bloco ``` se ajudar.' : '');
     case 'matematica':
-      return '\n[Matematica]: mostre a conta passo a passo em notacao legivel no WhatsApp (sem LaTeX cru com contrabarras), resultado claro no fim.';
+      return '\n[Matematica]: mostre a conta passo a passo em notacao legivel no WhatsApp (sem LaTeX cru com contrabarras), resultado claro no fim.' +
+        (contrato.conta ? ' Resultado ja conferido pela calculadora dele: ' +
+          respostaMatematica(contrato.conta) + ' Explique o caminho ate ele sem trocar nenhum numero.' : '');
     case 'leve':
       return '\n[Conversa leve]: responda curto e direto, sem afirmar fato novo verificavel (nome, data, numero, preco) de cabeca.';
     case 'memoria':
