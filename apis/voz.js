@@ -7,6 +7,9 @@
 // Antonio (masculina). JARVES_VOZ_LIVRO/JARVES_VOZ_RESPOSTA no .env
 // trocam sem codigo; JARVES_VOZ vale como apelido da de resposta.
 
+const fs = require('fs');
+const os = require('os');
+
 const VOZ_LIVRO = 'pt-BR-FranciscaNeural';
 const VOZ_RESPOSTA = 'pt-BR-AntonioNeural';
 const VOZ_PADRAO = VOZ_RESPOSTA;
@@ -22,6 +25,16 @@ function vozResposta() {
 }
 function vozConfigurada() { return vozResposta(); }
 
+// A hospedagem aponta TMPDIR pra pasta que nao existe
+// (/app/.hyze/tmp): o Baileys grava temporario nela ao montar o
+// PTT (waveform/duracao) e estoura ENOENT. Criar recursivo antes
+// de sintetizar/enviar audio, igual a foto ja fazia.
+function garantirPastaTemporaria() {
+  const pasta = os.tmpdir();
+  fs.mkdirSync(pasta, { recursive: true });
+  return pasta;
+}
+
 // SSML: texto do usuario/livro nunca vira markup.
 function escaparXml(texto) {
   return String(texto || '')
@@ -34,6 +47,7 @@ function escaparXml(texto) {
 async function sintetizar(texto, opcoes = {}) {
   const falavel = String(texto || '').trim();
   if (!falavel) throw new Error('voz sem texto');
+  garantirPastaTemporaria();
   const criar = opcoes.criarCliente || (() => {
     const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
     return { cliente: new MsEdgeTTS({
@@ -60,4 +74,4 @@ async function sintetizar(texto, opcoes = {}) {
   }
 }
 
-module.exports = { sintetizar, vozConfigurada, vozLivro, vozResposta, escaparXml, VOZ_PADRAO, VOZ_LIVRO, VOZ_RESPOSTA };
+module.exports = { sintetizar, vozConfigurada, vozLivro, vozResposta, escaparXml, garantirPastaTemporaria, VOZ_PADRAO, VOZ_LIVRO, VOZ_RESPOSTA };

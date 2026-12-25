@@ -23,6 +23,21 @@ test('duas vozes: livro Francisca, resposta Antonio', () => {
   assert.strictEqual(vozApi.escaparXml('<b>&"x"</b>'), '&lt;b&gt;&amp;&quot;x&quot;&lt;/b&gt;');
 });
 
+test('pasta temporaria inexistente e criada (ENOENT da hospedagem)', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-voz-'));
+  const tmpInexistente = path.join(base, 'nao', 'existe', 'tmp');
+  const tmpOriginal = process.env.TMPDIR;
+  process.env.TMPDIR = tmpInexistente;
+  try {
+    assert.strictEqual(fs.existsSync(tmpInexistente), false);
+    assert.strictEqual(vozApi.garantirPastaTemporaria(), tmpInexistente);
+    assert.strictEqual(fs.existsSync(tmpInexistente), true);
+  } finally {
+    if (tmpOriginal === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = tmpOriginal;
+  }
+});
+
 test('limpeza pra fala tira emoji, markdown e link', () => {
   const limpo = leituraAudio.limparParaFala(
     '# Titulo 📚\n\n**Negrito** e *italico* com [link](https://exemplo.com) 😅\n\n- item um');

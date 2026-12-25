@@ -150,6 +150,9 @@ async function enviarTextoUnico(sock, destino, texto, msgOriginal, dados) {
 
 // Envia um áudio PTT (nota de voz) a partir de caminho de arquivo, Buffer ou URL
 async function enviarAudioUnico(sock, destino, audio, msgOriginal) {
+  // Baileys grava temporario no TMPDIR ao montar o PTT; na
+  // hospedagem a pasta nao existe e estoura ENOENT.
+  require('../apis/voz').garantirPastaTemporaria();
   let conteudo; // Payload de áudio para o Baileys
   if (typeof audio === 'string' && fs.existsSync(audio)) {
     const buffer = fs.readFileSync(audio); // Lê arquivo de áudio do disco

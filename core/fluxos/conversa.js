@@ -274,9 +274,11 @@ async function tratarConversaPrincipal(ctx) {
         // pasta ou sem base oficial, cascata factual geral (busca.js).
         let baseFactual = await prepararBaseFactual(consultaBusca, chave,
           { fontePreferida: contratoAtual.fonteOficial || null });
-        // Recomendacao sem base na consulta enriquecida: tenta a
-        // pergunta limpa antes de desistir (contexto nao rouba busca).
-        if (contratoAtual.recomendacao && consultaBusca !== dados.texto &&
+        // Factual sem base na consulta enriquecida: tenta a
+        // pergunta limpa antes de desistir (contexto nao rouba
+        // busca; print 17:31: janela com PDF/recusa poluiu a
+        // consulta de "maior estado do Brasil" e recusou seco).
+        if (consultaBusca !== dados.texto &&
             (!baseFactual.blocoRefinado || baseFactual.semBase)) {
           const limpa = await prepararBaseFactual(dados.texto, null,
             { fontePreferida: contratoAtual.fonteOficial || null });
