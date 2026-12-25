@@ -358,7 +358,7 @@ function instrucaoContrato(contrato) {
         ', sem afirmar fato atual (preco, data recente, elenco, noticia) de cabeca; se a pergunta pedir fato atual, diga que nao confirmou.' +
         (contrato.formato === 'codigo' ? ' Exemplo curto em bloco ``` se ajudar.' : '');
     case 'matematica':
-      return '\n[Matematica]: mostre a conta passo a passo; formula complicada vai sozinha em bloco $$...$$ (vira imagem desenhada), o resto em notacao legivel no WhatsApp sem LaTeX cru, resultado claro no fim.' +
+      return '\n[Matematica]: mostre a conta passo a passo; formula complicada vai sozinha em bloco $$...$$ (vira imagem desenhada), o resto em notacao legivel no WhatsApp sem LaTeX cru, resultado claro no fim. Voce mesmo manda a imagem da formula: nunca sugira Canva, Photoshop ou app de texto-para-imagem.' +
         (contrato.conta ? ' Resultado ja conferido pela calculadora dele: ' +
           respostaMatematica(contrato.conta) + ' Explique o caminho ate ele sem trocar nenhum numero.' : '');
     case 'leve':

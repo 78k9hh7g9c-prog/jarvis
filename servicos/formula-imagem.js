@@ -63,11 +63,18 @@ function extrairFormulasComplexas(texto) {
     return { tipo: 'texto', conteudo: '' };
   });
   if (!formulas.length) return { texto: original, formulas: [] };
-  const limpo = segmentos.remontar(partes)
+  let limpo = segmentos.remontar(partes)
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/ *\n{3,}/g, '\n\n')
     .replace(/:\s*\n\s*\n/g, ':\n\n')
+    // Placeholder orfao do bloco extraido: linha so com "?" ou ":"
+    // some (print: "a matriz que voce quer e\n\n?\n\nSe for isso").
+    .replace(/\n[ \t]*[?:][ \t]*(?=\n|$)/g, '\n')
+    .replace(/ *\n{3,}/g, '\n\n')
     .trim();
+  // Frase que apontava pra formula removida fecha apontando pra imagem.
+  limpo = limpo.replace(/(?<![\p{L}])(é|eh)\s*\n\s*\n(?=[A-ZÀ-Ú])/gu, '$1 a da imagem.\n\n');
+  if (/(?<![\p{L}])(é|eh)$|:$/.test(limpo)) limpo += ' a da imagem.';
   return { texto: limpo, formulas };
 }
 
@@ -348,11 +355,50 @@ function formulaDoCalculo(calculo) {
   }
 }
 
+// Ultima formula desenhada por chat (RAM): "manda em formato de
+// foto" citando a resposta dele reenvia ESTA, sem modelo e sem
+// sugerir app externo. Citada com conta parseavel tambem resolve
+// direto, mesmo depois de restart.
+const ultimaPorChat = new Map();
+function registrarUltimaFormula(chatId, latex) {
+  if (!chatId || !latex) return;
+  ultimaPorChat.set(chatId, latex);
+  if (ultimaPorChat.size > 200) ultimaPorChat.delete(ultimaPorChat.keys().next().value);
+}
+function pegarUltimaFormula(chatId) {
+  return ultimaPorChat.get(chatId) || '';
+}
+
+// Formula a partir do texto citado: bloco $$...$$ dele, conta
+// deterministica no texto, ou "derivada de X ... Resultado: Y".
+function formulaDaCitada(textoCitado) {
+  const citada = String(textoCitado || '');
+  if (!citada.trim()) return '';
+  const extraido = extrairFormulasComplexas(citada);
+  if (extraido.formulas.length) return extraido.formulas[0];
+  try {
+    const { extrairCalculoDeterministico } = require('../core/calculadora');
+    const calculo = extrairCalculoDeterministico(citada);
+    const doCalculo = calculo && formulaDoCalculo(calculo);
+    if (doCalculo) return doCalculo;
+  } catch (_) {}
+  const derivada = citada.match(/derivada\s+de\s+(.+?)(?:\s*[—-]\s*passo|\n|\s+Resultado\b)/i);
+  const resultado = citada.match(/Resultado:\s*(?:a derivada de\s+.+?\s+é\s*)?([^.\n]+)/i);
+  if (derivada && resultado) {
+    return 'f(x) = ' + expressaoParaLatex(derivada[1].trim()) +
+      ' \\;\\Rightarrow\\; f\'(x) = ' + expressaoParaLatex(resultado[1].trim());
+  }
+  return '';
+}
+
 module.exports = {
   ehFormulaComplexa,
   extrairFormulasComplexas,
   renderizarFormula,
   formulaDoCalculo,
   expressaoParaLatex,
+  registrarUltimaFormula,
+  pegarUltimaFormula,
+  formulaDaCitada,
   MAX_FORMULAS
 };

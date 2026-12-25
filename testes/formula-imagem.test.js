@@ -140,3 +140,58 @@ test('ponta a ponta: integral no PV manda texto + imagem; conta simples so texto
   assert.ok(simples.some((e) => e.text && e.text.includes('408')));
   assert.ok(!simples.some((e) => e.image), 'conta simples sem imagem');
 });
+
+test('prints 18:32: placeholder orfao some e LaTeX cru limpa sem comer espaco', () => {
+  const extraido = formula.extrairFormulasComplexas(
+    'Luares, a matriz que você quer é\n\n$$\\begin{pmatrix}1&21\\\\3&41\\end{pmatrix}$$\n\n?\n\nSe for isso, resultado -22.');
+  assert.strictEqual(extraido.formulas.length, 1);
+  assert.ok(!/^\?$/m.test(extraido.texto), extraido.texto);
+  assert.ok(!/\n\s*\n\s*\n/.test(extraido.texto), extraido.texto);
+  assert.match(extraido.texto, /é a da imagem\./);
+
+  const { converterLatexParaWhatsapp } = require('../linguagens/latex');
+  const limpo = converterLatexParaWhatsapp(
+    'Derivada de $x^3 + 2x$ passo a passo:\n\n' +
+    '1. Identifica os termos diferenciados: $x^3$ e $2x$.\n' +
+    '- Para $x^3$: $3\\,x^(3-1) = 3x^2$.\n' +
+    '- Para $2x$: então $2\\cdot1\\,x^(1-1)=2$ e $\\frac{1}{2} \\times x$.\n\n' +
+    'Se precisar da imagem, copie esse bloco e cole num gerador de imagens de texto (Canva, Photoshop).');
+  assert.ok(!limpo.includes('\\'), limpo);
+  assert.ok(!limpo.includes('$'), limpo);
+  assert.ok(!/canva|photoshop/i.test(limpo), limpo);
+  assert.match(limpo, /Derivada de x\^3 \+ 2x passo/);
+  assert.match(limpo, /diferenciados: x\^3 e 2x/);
+  assert.match(limpo, /Para x\^3:/);
+  assert.match(limpo, /2·1 x\^\(1-1\)=2/);
+  assert.match(limpo, /\(1\)\/\(2\) × x/);
+
+  const { resolverLinguagem } = require('../linguagens');
+  const ajustado = resolverLinguagem('derivada de x^3+2x passo a passo', '')
+    .posAjuste('Derivada de $x^3 + 2x$ passo: termos $x^3$ e $2x$.');
+  assert.match(ajustado, /de x\^3 \+ 2x passo/);
+  assert.match(ajustado, /termos x\^3 e 2x/);
+});
+
+test('print 18:32: passo a passo com aspas manda texto + imagem deterministica', async () => {
+  const orquestrador = require('../core/orquestrador');
+  const enviadas = [];
+  const sock = {
+    user: { id: '5511999990000@s.whatsapp.net' },
+    sendMessage: async (jid, conteudo) => { enviadas.push(conteudo); return {}; },
+    groupMetadata: async () => ({ participants: [] })
+  };
+  const texto = '"determinante da matriz [[1,21,[3,41]"';
+  const dados = {
+    chatId: '5511999990002@s.whatsapp.net',
+    remetente: '5511999990002@s.whatsapp.net',
+    nomeRemetente: 'Pessoa', pessoas: [], mencionados: [],
+    texto, textoCitado: '', ehGrupo: false, foiChamado: true,
+    messageId: 'm-matriz-' + Math.random()
+  };
+  const msg = { key: { remoteJid: dados.chatId, id: 'm2', fromMe: false },
+    message: { conversation: texto } };
+  await orquestrador.orquestrar(sock, dados, msg);
+  assert.ok(enviadas.some((e) => e.text && e.text.includes('-22')), JSON.stringify(enviadas));
+  assert.ok(enviadas.some((e) => e.image && e.mimetype === 'image/png'),
+    'imagem da matriz acompanha');
+});

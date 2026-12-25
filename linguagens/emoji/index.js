@@ -111,7 +111,10 @@ function removerEmojisForaCodigo(texto) {
     .replace(RE_EMOJI, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/ ([.,;:!?])/g, '$1')
-    .replace(/^[ \t]+/gm, ''))
+    // So indentacao depois de quebra de linha DENTRO do trecho;
+    // espaco no comeco do trecho e o respiro depois de um segmento
+    // protegido ("de $x^3$ e" nao vira "dex^3e").
+    .replace(/\n[ \t]+/g, '\n'))
     .replace(/\n{3,}/g, '\n\n');
 }
 

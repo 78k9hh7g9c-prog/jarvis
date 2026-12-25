@@ -234,7 +234,15 @@ const FORMULAS_CONHECIDAS = [
   { re: /\b(e\s*=\s*mc|formula de einstein|fórmula de einstein|equivalencia massa|massa-energia)/i,
     texto: 'E = mc²: a energia (E) é a massa (m) vezes a velocidade da luz (c) ao quadrado. É a equivalência massa-energia de Einstein: massa pode virar energia e vice-versa, e como c² é enorme, pouca massa rende muita energia.' }
 ];
-function extrairCalculoDeterministico(texto) {
+function extrairCalculoDeterministico(textoBruto) {
+  // Aspas em volta do pedido inteiro nao sao parte da conta
+  // (print: "\"derivada de x^3+2x passo a passo\"" caia no modelo).
+  let texto = String(textoBruto || '').trim();
+  for (let i = 0; i < 3; i++) {
+    const semAspas = texto.replace(/^["'“”‘’«»]+\s*/, '').replace(/\s*["'“”‘’«»]+$/, '').trim();
+    if (semAspas === texto) break;
+    texto = semAspas;
+  }
   // Primeira camada (codigo nosso) primeiro; biblioteca so onde ela
   // nao alcanca (derivada, matriz, limite, sistema, estatistica...).
   const conta = extrairContaPura(texto);

@@ -5,6 +5,16 @@
 // mora o gatilho, a trava de abuso leve e o envio da foto.
 
 const imagemApi = require('../../apis/imagem');
+const formulaImagem = require('../../servicos/formula-imagem'); // Formula desenhada (LaTeX), nao IA generativa
+
+// "Manda em formato de foto", "manda a formula em foto", "isso em
+// imagem": quer a conta citada desenhada, nao imagem gerada nova.
+function ehPedidoFotoFormula(textoNorm) {
+  const t = String(textoNorm || '').trim();
+  if (!/\b(foto|imagem)\b/.test(t)) return false;
+  return /\b(formato de (foto|imagem)|em (foto|imagem)|como (foto|imagem)|foto da (formula|conta)|imagem da (formula|conta)|formula em (foto|imagem)|conta em (foto|imagem))\b/.test(t) ||
+    /^(manda|envia|quero|faz|gera)( me)? (isso|essa|esse|a formula|a conta)? ?(em|como)? ?(foto|imagem)\b/.test(t);
+}
 
 const COOLDOWN_MS = 15000; // Uma imagem por vez por chat + respiro curto
 
@@ -53,6 +63,30 @@ function criarFluxoImagem(deps) {
     const { sock, dados, msgOriginal, concluirAmpulheta } = ctx;
     if (dados.temFoto || dados.temDocumento || dados.temAudio) return false;
     const semNome = textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), '');
+
+    // Foto da formula citada/ultima conta: desenha o LaTeX aqui
+    // mesmo, zero modelo, nunca sugere Canva/app externo.
+    if (ehPedidoFotoFormula(semNome)) {
+      const latex = formulaImagem.formulaDaCitada(dados.textoCitado) ||
+        formulaImagem.pegarUltimaFormula(dados.chatId);
+      const imagem = latex ? formulaImagem.renderizarFormula(latex) : null;
+      if (imagem) {
+        await sock.sendMessage(dados.chatId,
+          { image: imagem.png, mimetype: 'image/png' },
+          msgOriginal ? { quoted: msgOriginal } : undefined);
+        salvarTrocaCurta(dados, '[formula em imagem]');
+        await concluirAmpulheta();
+        return true;
+      }
+      if (dados.textoCitado || /formula|conta/.test(semNome)) {
+        const aviso = 'Cita a conta que eu mando a fórmula desenhada em foto. 🙄';
+        salvarTrocaCurta(dados, aviso);
+        await responder(sock, dados, aviso, msgOriginal);
+        await concluirAmpulheta();
+        return true;
+      }
+    }
+
     const pedido = analisarPedidoImagem(semNome);
     if (!pedido) return false;
 
@@ -111,4 +145,4 @@ function criarFluxoImagem(deps) {
   return { tratarImagem };
 }
 
-module.exports = { criarFluxoImagem, analisarPedidoImagem, COOLDOWN_MS, SYSTEM_TRADUCAO };
+module.exports = { criarFluxoImagem, analisarPedidoImagem, ehPedidoFotoFormula, COOLDOWN_MS, SYSTEM_TRADUCAO };

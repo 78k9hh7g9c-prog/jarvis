@@ -76,3 +76,20 @@ test('detalhado: modelo explica com resultado conferido; normal e zero token', (
   assert.match(contrato.instrucaoContrato(detalhado), /3x²/);
   assert.match(contrato.instrucaoContrato(detalhado), /sem trocar nenhum numero/);
 });
+
+test('prints 18:32: aspas em volta e matriz com colchete faltando calculam no codigo', () => {
+  const derivada = contrato.classificarContrato('"derivada de x^3+2x passo a passo"');
+  assert.strictEqual(derivada.tipo, 'matematica');
+  assert.ok(derivada.conta, 'conta deterministica presente mesmo com aspas');
+  assert.strictEqual(derivada.conta.tipoCalculo, 'derivada');
+  assert.match(contrato.instrucaoContrato(derivada), /3x²/);
+  assert.match(contrato.instrucaoContrato(derivada), /nunca sugira Canva/);
+
+  const matriz = contrato.classificarContrato('"determinante da matriz [[1,21,[3,41]"');
+  assert.ok(matriz.conta, 'matriz tolerante presente');
+  assert.deepStrictEqual(matriz.conta.matriz, [[1, 21], [3, 41]]);
+  assert.strictEqual(matriz.conta.resultado, -22);
+  // Ambiguo nao inventa arranjo.
+  assert.strictEqual(contrato.classificarContrato('determinante da matriz [[1,2,3,4]]').conta, null);
+  assert.strictEqual(contrato.classificarContrato('determinante da matriz [[1,2,3]]').conta, null);
+});

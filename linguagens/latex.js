@@ -4,7 +4,8 @@
 
 const INSTRUCAO_LATEX = [
   'Fórmula complicada (integral, derivada, Bhaskara, fração composta, matriz, limite) vai sozinha em bloco $$...$$: ela é desenhada e enviada como imagem, porque o WhatsApp não renderiza LaTeX. Explique em texto fora do bloco e não repita a fórmula em texto.',
-  'Fora desse bloco, não utilize sintaxe LaTeX crua com contrabarras. Fórmula simples fica em notação limpa e legível em texto/Unicode (ex.: ℝ, ε, δ, 1/4, (x² - 1)/(x - 1), x ≠ 1, ψ̄, γ^μ), sem imagem.'
+  'Fora desse bloco, não utilize sintaxe LaTeX crua com contrabarras. Fórmula simples fica em notação limpa e legível em texto/Unicode (ex.: ℝ, ε, δ, 1/4, (x² - 1)/(x - 1), x ≠ 1, ψ̄, γ^μ), sem imagem.',
+  'Você mesmo manda a fórmula desenhada em imagem; nunca sugira copiar o texto pra Canva, Photoshop ou app de texto-para-imagem, nem peça pra pessoa gerar a imagem fora.'
 ].join(' ');
 
 const MAPA_COMANDOS = [
@@ -37,10 +38,10 @@ const MAPA_COMANDOS = [
   [/\\chi\b/g, 'χ'],
   [/\\psi\b/g, 'ψ'],
   [/\\omega\b/g, 'ω'],
-  [/\\cdot\b/g, '·'],
-  [/\\times\b/g, '×'],
-  [/\\div\b/g, '÷'],
-  [/\\pm\b/g, '±'],
+  [/\\cdot(?![a-zA-Z])/g, '·'],
+  [/\\times(?![a-zA-Z])/g, '×'],
+  [/\\div(?![a-zA-Z])/g, '÷'],
+  [/\\pm(?![a-zA-Z])/g, '±'],
   [/\\leq\b|\\le\b/g, '≤'],
   [/\\geq\b|\\ge\b/g, '≥'],
   [/\\neq\b|\\ne\b/g, '≠'],
@@ -101,8 +102,24 @@ function converterTrechoLatex(trecho) {
   t = t.replace(/\$\$([\s\S]+?)\$\$/g, '\n\n$1\n\n');
   t = t.replace(/\\\[([\s\S]+?)\\\]/g, '\n\n$1\n\n');
   t = t.replace(/\\\(([\s\S]+?)\\\)/g, '$1');
+  // Inline $...$ tambem e LaTeX: sai o cifrao, fica a formula legivel
+  // (antes vazava "$x^3$" e o pos-ajuste comia o espaco ao redor).
+  t = t.replace(/\$([^$\n]+)\$/g, '$1');
 
-  t = t.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '($1)/($2)');
+  // Espacamentos do LaTeX viram espaco de verdade, sem comer o vizinho.
+  t = t.replace(/\\[,;:!]/g, ' ');
+  t = t.replace(/\\(?:quad|qquad|enspace|thinspace|medspace|thickspace)(?![a-zA-Z])/g, ' ');
+  t = t.replace(/~/g, ' ');
+  t = t.replace(/\\(?:left|right)(?![a-zA-Z])/g, '');
+  t = t.replace(/\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^{}]+)\}/g, '$1');
+  // Matriz/cases que sobrou no texto: linhas legiveis, sem begin/end cru.
+  t = t.replace(/\\begin\{(?:pmatrix|bmatrix|vmatrix|matrix|cases|aligned)\}([\s\S]*?)\\end\{(?:pmatrix|bmatrix|vmatrix|matrix|cases|aligned)\}/g,
+    (trecho, corpo) => '[' + corpo.split(/\\\\/).map((linha) =>
+      linha.split('&').map((c) => c.trim()).filter(Boolean).join(' ')).filter(Boolean).join('; ') + ']');
+
+  for (let i = 0; i < 3; i++) {
+    t = t.replace(/\\(?:frac|dfrac|tfrac)\{([^{}]+)\}\{([^{}]+)\}/g, '($1)/($2)');
+  }
   t = t.replace(/\\frac([0-9a-zA-Z])([0-9a-zA-Z])/g, '$1/$2');
   t = t.replace(/\\sqrt\{([^{}]+)\}/g, '√($1)');
   t = t.replace(/\\bar\{([^{}]+)\}/g, '$1\u0304');
@@ -125,14 +142,27 @@ function converterTrechoLatex(trecho) {
 
 const segmentos = require('./segmentos');
 
+// Sugestao de gerar a imagem fora (Canva/Photoshop/app) nunca sai:
+// ele mesmo manda a formula desenhada. So corta o paragrafo que
+// manda copiar/colar pra fora, nao conversa sobre o app em si.
+function removerSugestaoAppExterno(texto) {
+  return String(texto || '').split(/\n\s*\n/).filter((paragrafo) =>
+    !(/canva|photoshop|texto-para-imagem|gerador de imagens? de texto/i.test(paragrafo) &&
+      /copi|cole|colar|gerar|gere|app/i.test(paragrafo))).join('\n\n');
+}
+
 function converterLatexParaWhatsapp(texto) {
   if (!texto) return '';
-  return segmentos.aplicarForaCodigo(texto, (trecho) => {
-    const convertido = converterTrechoLatex(trecho);
-    const antes = /^\s/.test(trecho) && convertido ? ' ' : '';
-    const depois = /\s$/.test(trecho) && convertido ? ' ' : '';
-    return antes + convertido + depois;
+  const convertido = segmentos.aplicarForaCodigo(texto, (trecho) => {
+    const limpo = converterTrechoLatex(trecho);
+    if (!limpo) return '';
+    // Preserva o respiro exato das pontas do trecho: "de $x^3$ e"
+    // nao pode virar "dex^3e" nem perder a quebra de paragrafo.
+    const antes = (trecho.match(/^\s+/) || [''])[0];
+    const depois = (trecho.match(/\s+$/) || [''])[0];
+    return antes + limpo + depois;
   }).trim();
+  return removerSugestaoAppExterno(convertido).trim();
 }
 
 module.exports = {
@@ -140,5 +170,6 @@ module.exports = {
   INSTRUCAO_LATEX,
   detectarLatex,
   converterLatexParaWhatsapp,
+  removerSugestaoAppExterno,
   posAjuste: converterLatexParaWhatsapp
 };

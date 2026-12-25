@@ -268,18 +268,55 @@ function parseMatriz(bruta) {
 function fmtMatriz(m) {
   return '[' + m.map((l) => '[' + l.map(fmt).join(', ') + ']').join(', ') + ']';
 }
+// Matriz digitada com colchete faltando/trocado ("[[1,21,[3,41]"):
+// se os numeros formam quadrado inequivoco e ha colchete de linha
+// suficiente, monta linha a linha na ordem digitada. Ambiguo
+// (quantidade nao quadrada, linha unica) devolve null e quem chama
+// pergunta, sem inventar arranjo.
+function parseMatrizTolerante(texto) {
+  const t = String(texto || '');
+  const inicio = t.indexOf('[[');
+  if (inicio < 0) return null;
+  const trecho = t.slice(inicio);
+  if (!/^[\[\]\d.,;|+\-/\s]+$/.test(trecho.replace(/["'“”‘’]\s*$/, ''))) return null;
+  // Virgula aqui separa numero da matriz, nao e decimal ("1,21" sao
+  // o 1 e o 21 da linha digitada, nao 1,21).
+  const nums = trecho.split(/[\[\],;\s]+/).filter(Boolean)
+    .map((n) => Number(n.replace(',', '.')));
+  if (nums.some((n) => !Number.isFinite(n))) return null;
+  const lado = Math.sqrt(nums.length);
+  if (!Number.isInteger(lado) || lado < 2 || lado > 6) return null;
+  const colchetes = (trecho.match(/\[/g) || []).length;
+  if (colchetes < lado + 1) return null; // "[[1,2,3,4]]" e linha unica, nao 2x2
+  const matriz = [];
+  for (let i = 0; i < lado; i++) matriz.push(nums.slice(i * lado, (i + 1) * lado));
+  return matriz;
+}
 function extrairMatriz(texto) {
   const t = String(texto);
   const norm = normalizarFrase(t);
-  const matrizes = t.match(/\[\[[\s\S]*?\]\]/g);
-  if (!matrizes) return null;
+  const matrizes = t.match(/\[\[[\s\S]*?\]\]/g) || [];
+  if (!matrizes.length) {
+    const m = parseMatrizTolerante(t);
+    if (!m) return null;
+    if (/determinante/.test(norm)) {
+      return { tipoCalculo: 'determinante', matriz: m, resultado: math.det(m) };
+    }
+    if (/inversa/.test(norm)) {
+      if (Math.abs(math.det(m)) < 1e-12) {
+        return { tipoCalculo: 'matriz-inversa', matriz: m, semInversa: true };
+      }
+      return { tipoCalculo: 'matriz-inversa', matriz: m, resultado: math.inv(m) };
+    }
+    return null;
+  }
   if (/determinante/.test(norm) && matrizes.length === 1) {
-    const m = parseMatriz(matrizes[0]);
+    const m = parseMatriz(matrizes[0]) || parseMatrizTolerante(t);
     if (!m || m.length !== m[0].length) return null;
     return { tipoCalculo: 'determinante', matriz: m, resultado: math.det(m) };
   }
   if (/inversa/.test(norm) && matrizes.length === 1) {
-    const m = parseMatriz(matrizes[0]);
+    const m = parseMatriz(matrizes[0]) || parseMatrizTolerante(t);
     if (!m || m.length !== m[0].length) return null;
     if (Math.abs(math.det(m)) < 1e-12) {
       return { tipoCalculo: 'matriz-inversa', matriz: m, semInversa: true };
@@ -408,7 +445,15 @@ function extrairEquacaoNumerica(texto) {
 // equacao simples da primeira camada, senao "derivada de x^2 em x = 3"
 // viraria a equacao x = 3.
 function limparPedido(texto) {
-  return String(texto || '')
+  // Aspas em volta do pedido inteiro ("derivada de x^3+2x...") sao
+  // enfeite de quem digitou/copiou, nao parte da conta.
+  let t = String(texto || '').trim();
+  for (let i = 0; i < 3; i++) {
+    const semAspas = t.replace(/^["'“”‘’«»]+\s*/, '').replace(/\s*["'“”‘’«»]+$/, '').trim();
+    if (semAspas === t) break;
+    t = semAspas;
+  }
+  return t
     .replace(/\b(passo a passo|detalhad\w*|explicando( bem)?|mostrando a conta|bem explicado)\b/gi, '')
     .replace(/\s+/g, ' ').trim();
 }

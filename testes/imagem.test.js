@@ -233,3 +233,33 @@ test('traducao do prompt enxuta: sem personalidade, bem abaixo de 200 tokens', a
   assert.strictEqual(corpo.messages[1].content, 'um gato de oculos');
   assert.strictEqual(corpo.max_tokens, 60);
 });
+
+test('print 18:32: "manda em formato de foto" citando manda a formula desenhada, sem app externo', async () => {
+  const { ehPedidoFotoFormula } = require('../core/fluxos/imagem');
+  assert.strictEqual(ehPedidoFotoFormula(norm('Manda em formato de foto')), true);
+  assert.strictEqual(ehPedidoFotoFormula(norm('manda uma foto de praia')), false);
+
+  const enviados = [];
+  const respostas = [];
+  const { tratarImagem } = criarFluxoImagem({
+    textoUtil,
+    responder: async (sock, dados, texto) => respostas.push(texto),
+    salvarTrocaCurta: () => {},
+    gerarImagem: async () => { throw new Error('nao era pra gerar imagem nova'); }
+  });
+  const sock = { sendMessage: async (destino, conteudo) => enviados.push(conteudo) };
+  const tratou = await tratarImagem({
+    sock,
+    dados: {
+      chatId: 'pv-formula', texto: 'Manda em formato de foto',
+      textoCitado: 'Derivada de x³+2x — passo a passo\nResultado: 3x²+2',
+      ehGrupo: false
+    },
+    msgOriginal: { key: { id: 'm3' } },
+    concluirAmpulheta: async () => {}
+  });
+  assert.strictEqual(tratou, true);
+  assert.strictEqual(enviados.length, 1);
+  assert.ok(enviados[0].image && enviados[0].mimetype === 'image/png');
+  assert.deepStrictEqual(respostas, []);
+});

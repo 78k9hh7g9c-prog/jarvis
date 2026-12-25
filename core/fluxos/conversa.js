@@ -380,11 +380,20 @@ async function finalizarResposta(ctx) {
     if (!dados.responderEmAudio) {
       try {
         const extraido = formulaImagem.extrairFormulasComplexas(textoResposta);
-        let formulas = extraido.formulas;
-        if (!formulas.length && contratoAtual.conta) {
-          const doCalculo = formulaImagem.formulaDoCalculo(contratoAtual.conta);
-          if (doCalculo) formulas = [doCalculo];
-        }
+        // Conta conferida SEMPRE desenha, inclusive passo a passo
+        // explicado pelo modelo: a imagem deterministica acompanha
+        // independente do texto dele trazer $$...$$ ou nao (print:
+        // derivada passo a passo saiu so texto, sem imagem).
+        const doCalculo = contratoAtual.conta
+          ? formulaImagem.formulaDoCalculo(contratoAtual.conta) : '';
+        const vistas = new Set();
+        let formulas = [doCalculo, ...extraido.formulas].filter((f) => {
+          if (!f) return false;
+          const chaveFormula = f.replace(/\s+/g, '');
+          if (vistas.has(chaveFormula)) return false;
+          vistas.add(chaveFormula);
+          return true;
+        }).slice(0, formulaImagem.MAX_FORMULAS);
         if (formulas.length) {
           const renderizadas = formulas.map((f) => formulaImagem.renderizarFormula(f));
           imagensFormula = renderizadas.filter(Boolean);
@@ -393,6 +402,9 @@ async function finalizarResposta(ctx) {
           if (extraido.formulas.length && imagensFormula.length === formulas.length &&
               extraido.texto) {
             textoResposta = extraido.texto;
+          }
+          if (imagensFormula.length && formulas.length) {
+            formulaImagem.registrarUltimaFormula(dados.chatId, formulas[0]);
           }
         }
       } catch (_) {
