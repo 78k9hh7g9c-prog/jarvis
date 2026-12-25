@@ -263,3 +263,92 @@ test('print 18:32: "manda em formato de foto" citando manda a formula desenhada,
   assert.ok(enviados[0].image && enviados[0].mimetype === 'image/png');
   assert.deepStrictEqual(respostas, []);
 });
+
+test('print 19:27: "refaz essa foto ele com chapeu" gera, nao descreve nem manda pra fora', async () => {
+  const { analisarPedidoRefazerFoto, removerSugestaoFerramentaExterna } =
+    require('../core/fluxos/imagem');
+  assert.deepStrictEqual(
+    analisarPedidoRefazerFoto(norm('Refaz essa foto ele com chapéu de Papai Noel')),
+    { mudanca: 'com chapeu de papai noel' });
+  assert.deepStrictEqual(
+    analisarPedidoRefazerFoto(norm('faz uma versão com fundo de praia')),
+    { mudanca: 'com fundo de praia' });
+  assert.ok(analisarPedidoRefazerFoto(norm('coloca um chapéu nele')));
+  for (const nao of ['o que tem nessa foto?', 'como refazer essa foto?',
+    'descreve essa foto', 'quem é esse na foto']) {
+    assert.strictEqual(analisarPedidoRefazerFoto(norm(nao)), null, nao);
+  }
+  // Trava: sugestao de ferramenta externa e falso "nao consigo" caem;
+  // conversa sobre a ferramenta fica.
+  const sujo = 'Como não consigo editar a imagem, gere uma nova.\n\n' +
+    'Use ferramentas como DALL·E, Stable Diffusion ou Midjourney; basta copiar o prompt.\n\n' +
+    'O Midjourney é um gerador de imagens conhecido.';
+  const limpo = removerSugestaoFerramentaExterna(sujo);
+  assert.doesNotMatch(limpo, /não consigo editar|Use ferramentas/);
+  assert.match(limpo, /Midjourney é um gerador/);
+
+  // Fluxo com foto na legenda: visao vira prompt, FLUX gera, foto nova.
+  const prompts = [];
+  const visoes = [];
+  const f = montarFluxo(
+    async (prompt) => { prompts.push(prompt); return { buffer: Buffer.from([2]), mimetype: 'image/jpeg' }; },
+    { descreverFotoPrompt: async (sock, msg, mudanca) => {
+        visoes.push(mudanca);
+        return 'cute chibi robot meditating, cream hoodie, wearing a red Santa hat';
+      } });
+  const sock = { sendMessage: async (d, c) => f.enviados.push(c) };
+  const { tratarImagem } = criarFluxoImagem({
+    textoUtil, responder: async () => {}, salvarTrocaCurta: () => {},
+    gerarImagem: async (prompt) => { prompts.push(prompt); return { buffer: Buffer.from([2]), mimetype: 'image/jpeg' }; },
+    descreverFotoPrompt: async (s, msg, mudanca) => {
+      visoes.push(mudanca);
+      return 'cute chibi robot meditating, cream hoodie, wearing a red Santa hat';
+    }
+  });
+  assert.strictEqual(await tratarImagem({
+    sock, msgOriginal: { key: { id: 'foto1' } }, concluirAmpulheta: async () => {},
+    dados: { chatId: 'pv-refaz', ehGrupo: false, temFoto: true,
+      texto: 'Refaz essa foto ele com chapéu de Papai Noel' }
+  }), true);
+  assert.deepStrictEqual(visoes, ['com chapeu de papai noel']);
+  assert.match(prompts[0], /Santa hat/);
+  assert.strictEqual(f.enviados.length, 1);
+  assert.match(f.enviados[0].caption, /Refiz parecido.*chapeu de papai noel/);
+
+  // Foto sem pedido de refazer e pergunta sobre foto: nao gera aqui
+  // (conversa descreve/responde).
+  for (const texto of ['', 'o que tem nessa foto?', 'descreve essa foto']) {
+    assert.strictEqual(await tratarImagem({
+      sock, msgOriginal: { key: { id: 'foto2' } }, concluirAmpulheta: async () => {},
+      dados: { chatId: 'pv-refaz2', ehGrupo: false, temFoto: true, texto }
+    }), false, texto);
+  }
+  assert.strictEqual(f.enviados.length, 1);
+});
+
+test('refaz foto citada gera; grupo sem chamar em silencio', async () => {
+  const enviados = [];
+  const { tratarImagem } = criarFluxoImagem({
+    textoUtil, responder: async () => {}, salvarTrocaCurta: () => {},
+    gerarImagem: async () => ({ buffer: Buffer.from([3]), mimetype: 'image/jpeg' }),
+    descreverFotoPrompt: async () => 'a robot with sunglasses',
+    pegarMsgFotoCitada: () => ({ key: { id: 'citada' }, message: { imageMessage: {} } })
+  });
+  const sock = { sendMessage: async (d, c) => enviados.push(c) };
+  assert.strictEqual(await tratarImagem({
+    sock, msgOriginal: { key: { id: 'm' } }, concluirAmpulheta: async () => {},
+    dados: { chatId: 'pv-citada', ehGrupo: false, temFotoCitada: true,
+      texto: 'Jarves, refaz essa foto com óculos de sol' }
+  }), true);
+  assert.strictEqual(enviados.length, 1);
+  assert.match(enviados[0].caption, /Refiz parecido/);
+
+  const { orquestrar } = require('../core/orquestrador');
+  const grupo = [];
+  await orquestrar(
+    { sendMessage: async (d, c) => grupo.push(c) },
+    { chatId: 'grupo@g.us', ehGrupo: true, foiChamado: false, temFoto: true,
+      texto: 'refaz essa foto com chapéu', remetente: 'x' },
+    { key: { remoteJid: 'grupo@g.us' } });
+  assert.strictEqual(grupo.length, 0);
+});

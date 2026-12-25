@@ -67,10 +67,10 @@ function montarPerguntaFoto(pergunta) {
     : 'Descreva esta foto de forma literal e direta, sem inventar detalhe.';
   // Pedido de JSON (musica da foto) ja manda ler exato e nao inventar;
   // acrescentar texto livre ali quebraria o formato da resposta.
-  return /JSON/.test(base) ? base : base + INSTRUCAO_ATRIBUICAO_FOTO + INSTRUCAO_NOMES_FOTO;
+  return /JSON|PROMPT-IMAGEM/.test(base) ? base : base + INSTRUCAO_ATRIBUICAO_FOTO + INSTRUCAO_NOMES_FOTO;
 }
 
-async function descreverFoto(caminho, pergunta) {
+async function descreverFoto(caminho, pergunta, opcoes = {}) {
   const base64 = fs.readFileSync(caminho).toString('base64');
   const textoPergunta = montarPerguntaFoto(pergunta);
   const modelo = process.env.GROQ_VISION_MODEL || process.env.VISION_MODEL || 'qwen/qwen3.8-27b';
@@ -93,7 +93,7 @@ async function descreverFoto(caminho, pergunta) {
           ]
         }
       ],
-      max_tokens: 500
+      max_tokens: opcoes.maxTokens || 500
     },
     mensagens: {
       semChave: 'Groq visão sem resposta',
@@ -110,11 +110,11 @@ async function descreverFoto(caminho, pergunta) {
   });
 }
 
-async function processarFoto(sock, msg, pergunta) {
+async function processarFoto(sock, msg, pergunta, opcoes = {}) {
   let caminho = '';
   try {
     caminho = await baixarFoto(sock, msg);
-    const descricao = await descreverFoto(caminho, pergunta);
+    const descricao = await descreverFoto(caminho, pergunta, opcoes);
     return descricao;
   } catch (e) {
     // Fatal: a resposta vai ser de falha, entao o [FIM] fecha como erro.

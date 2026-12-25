@@ -47,7 +47,7 @@ const { criarFluxoFinanceiro } = require('./fluxos/financeiro');
 const { criarFluxoConversa } = require('./fluxos/conversa');
 const { criarFluxoDownloads } = require('./fluxos/downloads');
 const { criarFluxoLeitura } = require('./fluxos/leitura');
-const { criarFluxoImagem, analisarPedidoImagem, SYSTEM_TRADUCAO } = require('./fluxos/imagem');
+const { criarFluxoImagem, analisarPedidoImagem, montarPerguntaVisaoRefazer, SYSTEM_TRADUCAO } = require('./fluxos/imagem');
 const cacheAssunto = pistas.criarCacheAssunto(); // Base factual por chat+remetente (horas) // Obra/fontes/contexto: foto citada + fala, TVMaze/AniList/TMDB, base factual
 
 const travas = tentarCarregar('./regras/travas'); // Limpeza e travas de permissao/formato
@@ -198,7 +198,11 @@ const { analisarPedidoLeitura, tratarLeitura, falarTextoCurto } = criarFluxoLeit
 });
 
 const { tratarImagem } = criarFluxoImagem({
-  textoUtil, responder, salvarTrocaCurta,
+  textoUtil, responder, salvarTrocaCurta, pegarMsgFotoCitada,
+  // Refazer foto: visao devolve prompt enxuto (120 tokens) ja
+  // com a mudanca; quem gera e o FLUX, nunca ferramenta externa.
+  descreverFotoPrompt: (sock, msg, mudanca) => fotoServico.processarFoto(
+    sock, msg, montarPerguntaVisaoRefazer(mudanca), { maxTokens: 120 }),
   // FLUX entende melhor em ingles: traducao curta com o modelo,
   // gasto pequeno; falha cai na descricao original.
   // System curto + descricao crua: sem personalidade/data/contexto.
