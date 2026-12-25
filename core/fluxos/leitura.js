@@ -97,13 +97,27 @@ function criarFluxoLeitura(deps) {
     if (pagina && /\b(le|ler|leia|vai|ir|volta|pula|abre|comeca|continua)\b/.test(t)) {
       return { acao: 'ler-pagina', pagina };
     }
-    // Resposta curta falada: "manda em audio", "responde falando",
-    // "le isso" (citado) ou "manda em audio: <pergunta>".
-    const curto = t.match(/^(manda|envia|responde|responder|fala|le|ler)( isso| essa| esse)?( em audio| falando| em voz alta| pra mim| para mim| ai)?\s*[:,-]?\s*(.*)$/);
-    if (/\b(manda|envia|responde|responder)( isso| essa| esse)?( em audio| falando| em voz alta)\b/.test(t) ||
-        /^le(r)? isso\b/.test(t)) {
-      const resto = curto ? String(curto[4] || '').trim() : '';
-      return { acao: 'audio-curto', pergunta: resto.length >= 8 ? resto : '' };
+    // Resposta curta falada: pedido de FORMATO, nao assunto.
+    // "manda em audio: <pergunta>", "me fala pra mim por audio
+    // qual e...", "<pergunta>? responde por audio", "le isso"
+    // (citado). Extrai a pergunta; ela segue pelo fluxo normal
+    // (factual com fonte quando for) e a resposta sai falada.
+    // Livro/capitulo/pagina e leitura, nao resposta curta.
+    if (!/\b(livro|capitulo|pagina|pdf|documento)\b/.test(t)) {
+      const formato = t.match(/\b(?:me\s+)?(?:manda|mandar|envia|enviar|responde|responder|fala|falar|diz|dizer)\b[^?.!]*?\b(?:por|em)\s+audio\b\s*[:,-]?\s*(.*)$/) ||
+        t.match(/\b(?:me\s+)?(?:responde|responder|fala|falar)\s+(?:falando|em voz alta)\b\s*[:,-]?\s*(.*)$/);
+      if (formato) {
+        let resto = String(formato[1] || '').trim()
+          .replace(/^(pra|para) (mim|gente)\s+/, '');
+        if (resto.length < 8) {
+          // Pergunta antes do pedido de formato.
+          const antes = t.slice(0, formato.index).trim()
+            .replace(/^(jarves|jarvis)[\s,]+/, '');
+          if (antes.length >= 8) resto = antes;
+        }
+        return { acao: 'audio-curto', pergunta: resto.length >= 8 ? resto : '' };
+      }
+      if (/^le(r)? isso\b/.test(t)) return { acao: 'audio-curto', pergunta: '' };
     }
     // ehLeitura: verbo de leitura + objeto claro. "Leia esse livro
     // pra mim/pra gente" entra aqui e comeca pelo capitulo um.

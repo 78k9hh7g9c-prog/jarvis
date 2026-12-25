@@ -125,6 +125,19 @@ test('detector: comandos claros entram, conversa nao', () => {
   assert.strictEqual(fluxo.analisarPedidoLeitura('pode parar').acao, 'parar');
   assert.strictEqual(fluxo.analisarPedidoLeitura('tenta de novo').acao, 'tentar-de-novo');
   assert.strictEqual(fluxo.analisarPedidoLeitura('manda em audio: qual a capital?').pergunta, 'qual a capital');
+  // Formato, nao assunto (print 2026-12-25 17:26): extrai a pergunta.
+  assert.strictEqual(fluxo.analisarPedidoLeitura(
+    'Me fala pra mim por áudio qual é o maior estado do Brasil').pergunta,
+    'qual e o maior estado do brasil');
+  assert.strictEqual(fluxo.analisarPedidoLeitura(
+    'responde em audio qual a capital do Brasil').pergunta, 'qual a capital do brasil');
+  assert.strictEqual(fluxo.analisarPedidoLeitura(
+    'qual o maior estado do Brasil? responde por audio').pergunta,
+    'qual o maior estado do brasil');
+  assert.strictEqual(fluxo.analisarPedidoLeitura(
+    'me responde falando qual a capital').pergunta, 'qual a capital');
+  assert.strictEqual(fluxo.analisarPedidoLeitura(
+    'leia o primeiro capitulo desse livro mandando em audio').acao, 'ler');
   assert.strictEqual(fluxo.analisarPedidoLeitura('esse livro e muito bom'), null);
   assert.strictEqual(fluxo.analisarPedidoLeitura('resume o capitulo um'), null);
 });
