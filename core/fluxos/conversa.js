@@ -90,7 +90,7 @@ async function tratarConversaPrincipal(ctx) {
           textoResposta = await llm.responder((dados.texto || 'Descreva essa foto') + instrucaoLinguagem, dados.textoCitado); // Fallback direto no LLM
         }
       } else if (ehPedidoVerificarLink(dados) && busca && typeof busca.verificarLink === 'function') {
-        const linkVerificar = busca.extrairLink(dados.texto + ' ' + (dados.textoCitado || ''));
+        const linkVerificar = busca.extrairLink(dados.texto, { textoCitado: dados.textoCitado });
         const leitura = await busca.verificarLink(linkVerificar);
         if (!leitura.ok) {
           // Aviso honesto ja diz tudo: sem semBase pra nao duplicar.

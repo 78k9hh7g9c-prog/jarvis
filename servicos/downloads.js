@@ -6,10 +6,14 @@
 const fs = require('fs'); // Modulo nativo para manipulacao de arquivos e pastas
 const path = require('path'); // Modulo nativo para montar caminhos de arquivos
 const os = require('os'); // Modulo nativo para acessar o diretorio temporario do sistema
-const { buscarMidia, extrairIdYouTube } = require('../apis/midia/index'); // Consulta a API de midia e extrai ID do YouTube
+const { buscarMidia } = require('../apis/midia/index'); // Consulta a API de midia
 const { registrarErro } = require('./erros'); // Registra erros no console sem salvar em disco
 const { validarUrlPublica } = require('./url-segura'); // Bloqueia SSRF (rede interna/localhost)
 const { normalizarSemCorte } = require('../core/texto');
+// Trio de decisao (link/musica/video/tipo) mora em busca-midia.js;
+// aqui so importa, com a opcao de gate explicita no extrairLink.
+const buscaMidia = require('./busca-midia');
+const { ehSoLink, temPedidoBaixar, ehMusica, ehVideo, decidirTipo } = buscaMidia;
 
 const TIMEOUT_MINIMO_ARQUIVO_MS = 120000; // Minimo de 2 min para baixar o arquivo (1080p estourou 30s)
 
@@ -39,38 +43,20 @@ function apagarPasta(pasta) {
   } catch (e) {} // Ignora falhas ao remover pasta temporaria
 }
 
-// Verifica se o texto contem pedido explicito para baixar midia
-function temPedidoBaixar(texto) {
-  const t = String(texto || '').toLowerCase(); // Normaliza o texto para minusculas
-  return (
-    /\b(baixa|baixar|baixe|baixem|download)\b/i.test(t) || // Detecta verbos/palavras de download
-    t.includes('faz o download') // Detecta expressao equivalente a baixar
-  );
-}
-
-// Extrai a primeira URL http/https removendo pontuacao final grudada
-function acharLink(s) {
-  const m = String(s || '').match(/https?:\/\/[^\s\)\]>"]+/i); // Busca URL no texto
-  if (!m) return ''; // Retorna vazio se nao encontrar URL
-  return m[0].replace(/[.,;!?\)\]"']+$/, ''); // Limpa pontuacao/aspas/parenteses no final da URL
-}
-
-// Decide qual link usar: URL isolada, link no pedido ou link no texto citado como apoio
+// Link do download: gate explicito — so-link vale, senao exige
+// "baixa" no texto atual; citado so apoia. Sem gate e o
+// extrairLink puro de busca-midia (resumo/verificar/fluxo ja gated).
 function extrairLink(texto, textoCitado) {
-  const limpo = String(texto || '').trim(); // Remove espacos nas pontas do texto principal
-  const soLink = /^https?:\/\/[^\s\)\]>"]+$/i.test(limpo); // Verifica se a mensagem inteira e apenas uma URL
-  if (soLink) return acharLink(limpo); // Se for so link, retorna ele direto
-  if (!temPedidoBaixar(limpo)) return ''; // Sem pedido de baixar, nao extrai link para download
-  return acharLink(limpo) || acharLink(textoCitado) || ''; // Prioriza link da mensagem atual, depois do citado
+  return buscaMidia.extrairLink(texto, { textoCitado, exigirPedidoBaixar: true });
 }
 
 // Indica se a mensagem deve ser tratada como solicitacao de download
 function ehPedidoDownload(texto, textoCitado) {
   const limpo = String(texto || '').trim(); // Normaliza espacos do texto principal
   if (!limpo && !textoCitado) return false; // Sem conteudo util, nao e pedido de download
-  if (/^https?:\/\/[^\s\)\]>"]+$/i.test(limpo)) return true; // Mensagem contendo apenas link e aceita como pedido
+  if (ehSoLink(limpo)) return true; // Mensagem contendo apenas link e aceita como pedido
   if (temPedidoBaixar(limpo)) {
-    if (acharLink(limpo) || acharLink(textoCitado)) return true; // Link no texto ou citacao
+    if (buscaMidia.extrairLink(limpo) || buscaMidia.extrairLink(textoCitado)) return true; // Link no texto ou citacao
   }
   if (ehPedidoMusicaPorNome(limpo)) return true; // Musica por nome, sem link
   return false; // Caso contrario, nao e pedido de download
@@ -81,42 +67,12 @@ function ehPedidoDownload(texto, textoCitado) {
 // ("que musica boa") nao dispara: exige verbo de baixar/mandar.
 function ehPedidoMusicaPorNome(texto) {
   const bruto = String(texto || '');
-  if (acharLink(bruto)) return false; // Com link, fluxo de link de sempre
+  if (buscaMidia.extrairLink(bruto)) return false; // Com link, fluxo de link de sempre
   const t = normalizarSemCorte(bruto);
   if (/\b(baixa|baixar|baixe|baixem)\b/.test(t) && /\b(musica|mp3|audio|som)\b/.test(t)) return true;
   if (/\b(manda|mandar|pega|pegar)\b/.test(t) && /\b(mp3|audio)\b/.test(t)) return true;
   if (/\b(manda|mandar|pega|pegar)\s+(essa|dessa|isso)\s+musica\b/.test(t)) return true; // print: "manda essa musica"
   return false;
-}
-
-// Identifica se o usuario pediu audio/musica
-function ehMusica(texto) {
-  const t = String(texto || '').toLowerCase(); // Converte para minusculas
-  return (
-    /\b(musica|música|mp3|audio|áudio)\b/i.test(t) || // Procura termos ligados a audio/musica
-    /\b(so o som|só o som|so a musica|só a música|so audio|só audio|so o audio|só o áudio)\b/i.test(t) // Procura pedidos explicitos apenas de som/audio
-  );
-}
-
-// Identifica se o usuario pediu video ou se o link e de formato curto/video
-function ehVideo(texto, link = '') {
-  const t = String(texto || '').toLowerCase(); // Converte o texto para minusculas
-  const temShortNaUrl = /youtube\.com\/shorts\//i.test(String(link || '')); // Checa se a URL e um YouTube Shorts
-  return (
-    /\b(video|vídeo|mp4|clipe|reel|reels|shorts)\b/i.test(t) || // Procura palavras-chave de video
-    temShortNaUrl // Considera video quando a URL e Shorts
-  );
-}
-
-// Define o tipo de midia desejado ('musica', 'video' ou 'ambiguo')
-function decidirTipo(texto, link) {
-  const musica = ehMusica(texto); // Verifica intencao de musica
-  const video = ehVideo(texto, link); // Verifica intencao de video
-  if (musica && !video) return 'musica'; // So musica -> retorna 'musica'
-  if (video && !musica) return 'video'; // So video -> retorna 'video'
-  if (musica && video) return 'ambiguo'; // Ambos pedidos juntos -> ambiguo
-  if (extrairIdYouTube(link)) return 'ambiguo'; // Link do YouTube sem tipo explicito -> pede escolha
-  return 'video'; // Padrao para outras midias sociais
 }
 
 // Detecta extensao do arquivo pela URL ou define padrao conforme o tipo de midia

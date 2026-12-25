@@ -124,7 +124,7 @@ async function tratarDownload(ctx) {
     try {
       if (!explicitoForaModulo && downloads && downloads.ehPedidoDownload && downloads.ehPedidoDownload(dados.texto, dados.textoCitado)) {
         const linkDireto = busca && typeof busca.extrairLink === 'function'
-          ? busca.extrairLink(dados.texto + ' ' + (dados.textoCitado || ''))
+          ? busca.extrairLink(dados.texto, { textoCitado: dados.textoCitado })
           : ''; // Checa link direto no pedido ou citado
 
         if (linkDireto) {

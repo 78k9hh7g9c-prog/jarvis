@@ -76,7 +76,10 @@ stub('../core/llm', {
     return 'Resposta normal.';
   }
 });
-(function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({ extrairLink: () => '', buscarFatos: async () => ({ trechos: [] }) });
+// busca-midia de verdade (trio de download mora la e downloads
+// importa); so a busca factual e stub, sem rede.
+stub('../servicos/busca-midia', require('../servicos/busca-midia'));
+stub('../assuntos/busca-factual', { buscarFatos: async () => ({ trechos: [] }) });
 stub('../memoria/curta', {
   buscarJanela: () => [], buscar: () => [],
   adicionarTroca: () => ({ ok: true }),

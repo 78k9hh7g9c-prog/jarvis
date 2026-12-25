@@ -3,17 +3,50 @@
 // videoId; quem gera o MP3 e a API MP3 do env), certeza/opcoes e
 // limpeza do termo pedido. Busca factual mora em
 // assuntos/busca-factual.js.
+// O trio de decisao de download (extrairLink, ehMusica/ehVideo,
+// decidirTipo) mora SO aqui (item 4 das duplicacoes): downloads.js
+// importa, com opcao explicita onde a diferenca e intencional.
 
 const midia = require('../apis/midia/index'); // Busca no YouTube (so descobre o videoId; MP3 e da API MP3)
 
 const { normalizarTexto } = require('../core/texto'); // Familia normalizar mora em core/texto.js
 const { ERRO_BUSCA_MUSICA } = require('../core/conversa/mensagens'); // Mensagens prontas num lugar so
 
-// Extrai URL http/https e remove pontuacao ou aspas grudadas ao final
-function extrairLink(texto) {
-  const m = String(texto || '').match(/https?:\/\/[^\s\)\]\}]+/i); // Procura primeira URL no texto
+// Primeira URL http/https do texto, sem pontuacao/aspas grudadas no
+// fim nem fechamento de parenteses/colchete/chave colado nela.
+function acharLink(s) {
+  const m = String(s || '').match(/https?:\/\/[^\s\)\]\}>"]+/i); // Procura primeira URL no texto
   if (!m) return ''; // Retorna vazio se nao houver link
   return m[0].replace(/[.,;!?\)\]"']+$/, ''); // Remove sinais finais grudados
+}
+
+// A mensagem inteira e so uma URL?
+function ehSoLink(texto) {
+  return /^https?:\/\/[^\s\)\]\}>"]+$/i.test(String(texto || '').trim());
+}
+
+// Pedido explicito de baixar ("baixa", "download", "faz o download").
+function temPedidoBaixar(texto) {
+  const t = String(texto || '').toLowerCase(); // Normaliza o texto para minusculas
+  return (
+    /\b(baixa|baixar|baixe|baixem|download)\b/i.test(t) || // Detecta verbos/palavras de download
+    t.includes('faz o download') // Detecta expressao equivalente a baixar
+  );
+}
+
+// Qual link usar. Padrao: primeiro link do texto, depois o do texto
+// citado (opcoes.textoCitado), sem exigir pedido nenhum — quem chama
+// ja decidiu que quer o link (resumo, verificar link, fluxo de
+// download ja gated). Com opcoes.exigirPedidoBaixar, e a porta do
+// download: mensagem so-link vale; senao, sem "baixa" no texto atual
+// nao extrai nada, nem do citado.
+function extrairLink(texto, opcoes = {}) {
+  const limpo = String(texto || '').trim(); // Remove espacos nas pontas do texto principal
+  if (opcoes.exigirPedidoBaixar) {
+    if (ehSoLink(limpo)) return acharLink(limpo); // So link e pedido por si
+    if (!temPedidoBaixar(limpo)) return ''; // Sem pedido de baixar, nao extrai link para download
+  }
+  return acharLink(limpo) || acharLink(opcoes.textoCitado) || ''; // Prioriza link da mensagem atual, depois do citado
 }
 
 // Limpa o termo de busca removendo links, simbolos soltos, comandos e limitando tamanho
@@ -50,29 +83,34 @@ function limparNome(texto) {
   return limpo; // Retorna termo limpo
 }
 
-// Indica se o texto menciona formato de musica, audio ou MP3
+// Pediu audio/musica? "som" solto conta ("baixa o som disso" e
+// audio, nao pergunta de formato); "so o som" ja cai no mesmo termo.
 function ehMusica(texto) {
-  const t = normalizarTexto(texto); // Normaliza entrada
+  const t = normalizarTexto(texto); // Minusculas sem acento: musica/audio casam com e sem acento
   return /\b(musica|mp3|audio|som)\b/.test(t); // Checa termos de audio com fronteira de palavra
 }
 
-// Indica se o texto menciona formato de video, MP4 ou clipe
-function ehVideo(texto) {
-  const t = normalizarTexto(texto); // Normaliza entrada
-  return /\b(video|mp4|clipe|reel|reels|shorts)\b/.test(t); // Checa termos de video com fronteira de palavra
+// Pediu video, ou o link ja e formato de video (Shorts e video,
+// nao pergunta de formato; "baixa a musica <shorts>" continua
+// ambiguo porque os dois sinais aparecem).
+function ehVideo(texto, link = '') {
+  const t = normalizarTexto(texto); // Minusculas sem acento: video casa com e sem acento
+  const temShortNaUrl = /youtube\.com\/shorts\//i.test(String(link || '')); // Checa se a URL e um YouTube Shorts
+  return /\b(video|mp4|clipe|reel|reels|shorts)\b/.test(t) || temShortNaUrl;
 }
 
-// Decide entre musica, video ou ambiguo priorizando o texto do usuario
-function decidirTipoPorTexto(texto, link) {
-  const m = ehMusica(texto); // Verifica indicio de musica
-  const v = ehVideo(texto); // Verifica indicio de video
-  if (m && !v) return 'musica'; // Pedido exclusivo de musica
-  if (v && !m) return 'video'; // Pedido exclusivo de video
-  if (m && v) return 'ambiguo'; // Pedido duplo
-  const l = String(link || '').toLowerCase(); // URL em minusculas
-  if (l.includes('youtube') || l.includes('youtu.be')) return 'ambiguo'; // Link do YouTube sem tipo definido
-  if (l.includes('tiktok') || l.includes('instagram')) return 'video'; // Padrao video para TikTok/Instagram
-  return 'video'; // Fallback padrao
+// Tipo desejado ('musica', 'video' ou 'ambiguo'): sinal explicito
+// manda; sem sinal, so link de video do YouTube de verdade (ID
+// valido) pergunta o formato — playlist/pagina com "youtube" no
+// caminho nao e video baixavel nos dois formatos. Resto e video.
+function decidirTipo(texto, link) {
+  const musica = ehMusica(texto); // Verifica intencao de musica
+  const video = ehVideo(texto, link); // Verifica intencao de video
+  if (musica && !video) return 'musica'; // So musica -> retorna 'musica'
+  if (video && !musica) return 'video'; // So video -> retorna 'video'
+  if (musica && video) return 'ambiguo'; // Ambos pedidos juntos -> ambiguo
+  if (midia.extrairIdYouTube(link)) return 'ambiguo'; // Link do YouTube sem tipo explicito -> pede escolha
+  return 'video'; // Padrao para outras midias sociais
 }
 
 // --- Musica por nome: pontuacao de certeza ---
@@ -244,7 +282,12 @@ function escolherOpcao(opcoes, resposta, ehRespostaMarcada) {
 module.exports = {
   limparNome,
   extrairLink,
-  decidirTipoPorTexto,
+  ehSoLink,
+  temPedidoBaixar,
+  ehMusica,
+  ehVideo,
+  decidirTipo,
+  decidirTipoPorTexto: decidirTipo, // Nome antigo do fluxo por nome; mesma funcao, sem copia
   pontuarResultados,
   decidirMusica,
   buscarMusica,
