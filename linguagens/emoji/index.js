@@ -61,7 +61,7 @@ const CATEGORIAS = [
   { nome: 'busca', abertura: '🔎', fechamento: '🧭', re: /busca|pesquisa|fonte|verificar|confirmar|evidencia/ },
   { nome: 'memoria', abertura: '🧠', fechamento: '💭', re: /memoria|lembranca|lembrar|esqueci/ },
   { nome: 'decisao', abertura: '🎯', fechamento: '🧭', re: /decisao|escolha|objetivo|meta|plano/ },
-  { nome: 'equilibrio', abertura: '⚖️', fechamento: '🕊️', re: /equilibrio|moderacao|limite|justica/ },
+  { nome: 'equilibrio', abertura: '⚖️', fechamento: '🕊️', re: /equilibrio|moderacao|limite|justica|guerra|bombardeio|morte|mortos|sofrimento|crise humanitaria|refugiados|genocidio|massacre|fome|destruicao/ },
   { nome: 'ideia', abertura: '💡', fechamento: '✨', re: /ideia|reflexao|percepcao|atencao|trajetoria|caminho|pratica|experiencia/ },
 ];
 
@@ -79,14 +79,25 @@ function normalizarTexto(trecho) {
     .toLowerCase();
 }
 
+// Tema serio nunca vira humor pelo formato: meme/post sobre guerra,
+// morte ou sofrimento nao abre nem fecha com emoji de risada.
+const RE_TEMA_SERIO = /guerra|bombardeio|morte|mortos|sofrimento|crise humanitaria|refugiados|genocidio|massacre|fome|destruicao/;
+const EMOJIS_RISADA = new Set(['😆', '🤣', '😂', '😹', '🤭', '😄', '😁']);
+
+function temaSerio(texto, pergunta) {
+  return RE_TEMA_SERIO.test(normalizarTexto([pergunta, texto].filter(Boolean).join('\n')));
+}
+
 function categoriaDoTema(texto, dominio, pergunta) {
   // Dominio explicito (programacao/matematica) manda no emoji: "funcao"
   // de codigo nao vira emoji de matematica.
   const doDominioFixo = SENTIDOS_POR_DOMINIO[String(dominio || '').split('+')[0]];
   if (doDominioFixo) return CATEGORIAS.find((c) => c.nome === doDominioFixo);
   const tema = normalizarTexto([pergunta, texto].filter(Boolean).join('\n'));
+  const serio = RE_TEMA_SERIO.test(tema);
   let melhor = null;
   CATEGORIAS.forEach((categoria, ordem) => {
+    if (serio && categoria.nome === 'humor') return; // formato nao vence assunto serio
     const achados = tema.match(new RegExp(categoria.re.source, 'g'));
     if (!achados) return;
     // Pergunta pesa mais: e ela que diz o assunto da conversa.
@@ -123,10 +134,16 @@ function ajustarEmojis(texto, dominio = 'geral', contexto = '') {
 
   const pergunta = typeof contexto === 'string' ? contexto : (contexto && contexto.pergunta) || '';
   const categoria = categoriaDoTema(limpo, dominio, pergunta);
-  const abertura = aberturaExistente || categoria.abertura;
+  // Risada que o modelo ja pos nas pontas nao fica em tema serio.
+  const serio = temaSerio(limpo, pergunta);
+  const abertura = (serio && EMOJIS_RISADA.has(aberturaExistente))
+    ? categoria.abertura
+    : (aberturaExistente || categoria.abertura);
   const deveFechar = quantosEmojisDevemTer(limpo) >= 2;
   // Fechamento combina com a abertura, mas nunca repete o mesmo emoji.
-  let fechamento = fechamentoExistente || categoria.fechamento;
+  let fechamento = (serio && EMOJIS_RISADA.has(fechamentoExistente))
+    ? categoria.fechamento
+    : (fechamentoExistente || categoria.fechamento);
   if (fechamento === abertura) fechamento = categoria.fechamento === abertura ? '✨' : categoria.fechamento;
 
   let saida = limpo.startsWith('```')

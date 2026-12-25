@@ -78,6 +78,7 @@ async function tratarConversaPrincipal(ctx) {
             textoResposta = await llm.responder(
               'Responda juntando a foto lida com o contexto da fala/conversa.\n\n' +
               contextoFotoFala + oficialFoto.bloco + oficialFoto.instrucao +
+              (fotoServico.INSTRUCAO_ATRIBUICAO_FOTO || '') +
               instrucaoLinguagem,
               dados.textoCitado
             );

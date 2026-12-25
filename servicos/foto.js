@@ -56,13 +56,18 @@ async function baixarFoto(sock, msg) {
 // ilegivel se declara ilegivel, nunca se chuta.
 const INSTRUCAO_NOMES_FOTO = '\nTranscreva nomes e termos escritos na foto exatamente como aparecem; se estiver ilegivel, diga que esta ilegivel em vez de chutar.';
 
+// Explicar imagem com tese/critica nao e concordar com ela: a leitura
+// se atribui a imagem/canal/autor, sem licao de moral propria e sem
+// rotular autor/canal alem do visivel na foto ou dito pela pessoa.
+const INSTRUCAO_ATRIBUICAO_FOTO = '\nSe a imagem, post ou meme tiver tese ou critica, atribua a interpretacao a imagem, ao canal ou ao autor ("a imagem critica...", "a ideia do post e...", "segundo o canal..."). Nao assuma a tese como verdade sua, nao de licao de moral propria e nao rotule autor ou canal alem do que esta visivel na foto ou foi dito pela pessoa.';
+
 function montarPerguntaFoto(pergunta) {
   const base = pergunta && pergunta.trim()
     ? pergunta
     : 'Descreva esta foto de forma literal e direta, sem inventar detalhe.';
   // Pedido de JSON (musica da foto) ja manda ler exato e nao inventar;
   // acrescentar texto livre ali quebraria o formato da resposta.
-  return /JSON/.test(base) ? base : base + INSTRUCAO_NOMES_FOTO;
+  return /JSON/.test(base) ? base : base + INSTRUCAO_ATRIBUICAO_FOTO + INSTRUCAO_NOMES_FOTO;
 }
 
 async function descreverFoto(caminho, pergunta) {
@@ -158,5 +163,6 @@ module.exports = {
   parsearMusicaDaFoto,
   apagarArquivo,
   montarPerguntaFoto,
-  INSTRUCAO_NOMES_FOTO
+  INSTRUCAO_NOMES_FOTO,
+  INSTRUCAO_ATRIBUICAO_FOTO
 };

@@ -11,6 +11,8 @@ const EMOJI_RESERVA = [
   [/dinheiro|preco|cotacao|juros|inflacao|bolsa|investimento/, '💰', '📈'],
   [/ciencia|fisica|quimica|biologia|planeta|universo/, '🔭', '🧪'],
   [/aviso|alerta|risco|perigo|cuidado/, '⚠️', '🚨'],
+  // Tema serio antes do humor: meme de guerra nao fecha com risada.
+  [/guerra|bombardeio|morte|mortos|sofrimento|crise humanitaria|refugiados|genocidio|massacre|fome|destruicao/, '⚖️', '🕊️'],
   [/piada|engracado|humor|zoeira|meme/, '😆', '🤣']
 ];
 
