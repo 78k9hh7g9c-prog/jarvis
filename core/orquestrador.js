@@ -143,7 +143,8 @@ const { tratarFinanceiro } = criarFluxoFinanceiro({
 const { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento,
   pegarMsgAudioAlvo, baixarBufferDocumento, resolverNomeMusicaDaFoto,
   buscarOpcoesMidiaPorNome, enviarLetra, registrarMusicaIdentificada,
-  pegarMusicaIdentificada, temPossivelComandoVozPara, baixarETranscreverAudio,
+  pegarMusicaIdentificada, registrarAudioRecente, ehAudioMusicaSemPedido,
+  temPossivelComandoVozPara, baixarETranscreverAudio,
   amostraTranscricao, enviarLetraDaIdentificada, baixarIdentificada,
   tratarPedidoAudio, temPendenteDownloadPara,
   tratarIdentificarMusica, tratarLetraPorNome } = criarFluxoAudioMusica({
@@ -268,6 +269,14 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
   if (pendDl && pendenteDownloadExpirou(pendDl)) {
     apagarPendente(pendentesDownload, chave); // Remove download expirado
     pendDl = null; // Limpa referencia local
+  }
+
+  // Musica mandada sozinha: guarda na janela (audio recente) e
+  // silencio, sem pergunta de formato. O pedido seguinte ("letra
+  // dessa musica") usa esse audio; uma resposta so.
+  if (ehAudioMusicaSemPedido(dados, msgOriginal)) {
+    registrarAudioRecente(dados, msgOriginal);
+    return;
   }
 
   // Comando/pergunta por voz: audio de voz curto sem texto. Transcreve
@@ -582,6 +591,10 @@ function classificarTipoChamada(dados) {
         const cont = audioMod.analisarContinuacaoMusica(texto);
         return { tipo: cont.acao === 'baixar' ? 'musica' : 'letra', recusado: false };
       }
+      if (letraMod && typeof letraMod.analisarPedidoLetra === 'function' &&
+          letraMod.analisarPedidoLetra(texto)) {
+        return { tipo: 'letra', recusado: false };
+      }
       const pedidoAudioLog = audioMod.analisarPedidoAudio(texto, Boolean(dados.temAudio || dados.temAudioCitado));
       if (pedidoAudioLog) {
         return { tipo: pedidoAudioLog.acao === 'resumir' ? 'resumo de audio'
@@ -663,6 +676,7 @@ function classificarTipoChamada(dados) {
 async function orquestrar(sock, dados, msgOriginal) {
   if (!sock || !dados) return;
   if (dados.temDocumento) registrarDocumentoRecente(dados, msgOriginal);
+  registrarAudioRecente(dados, msgOriginal); // Janela: letra dessa musica depois
   const inicio = Date.now();
   const { tipo, recusado } = classificarTipoChamada(dados);
   const numero = logChamada.numeroDoRemetente(dados) || 'sem numero';
@@ -685,4 +699,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude, assuntos: assuntosMod, baseOficialPara, prepararBaseFactual };
+module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarAudioRecente, ehAudioMusicaSemPedido, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude, assuntos: assuntosMod, baseOficialPara, prepararBaseFactual };

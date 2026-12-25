@@ -6,7 +6,9 @@ function criarFluxoAudioMusica(deps) {
   const { busca, letraMod, audioMod, fotoServico, errosMod, downloads, logChamada, llm, responder, enviarMidiasBaixadas, enviarTextoEmPartes, salvarTrocaCurta, definirPendente, pendentesDownload, chavePendente, textoUtil, pendenteDownloadExpirou, identificarMod } = deps;
   const musicasIdentificadas = new Map();
   const EXPIRACAO_MUSICA_IDENTIFICADA_MS = 5 * 60 * 60 * 1000;
-  return { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento, pegarMsgAudioAlvo, baixarBufferDocumento, resolverNomeMusicaDaFoto, buscarOpcoesMidiaPorNome, enviarLetra, registrarMusicaIdentificada, pegarMusicaIdentificada, temPossivelComandoVozPara, baixarETranscreverAudio, amostraTranscricao, enviarLetraDaIdentificada, baixarIdentificada, tratarPedidoAudio, temPendenteDownloadPara, tratarIdentificarMusica, tratarLetraPorNome };
+  const audiosRecentes = new Map(); // Ultimo audio de musica por chat (janela, so RAM)
+  const EXPIRACAO_AUDIO_RECENTE_MS = 2 * 60 * 60 * 1000;
+  return { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento, pegarMsgAudioAlvo, baixarBufferDocumento, resolverNomeMusicaDaFoto, buscarOpcoesMidiaPorNome, enviarLetra, registrarMusicaIdentificada, pegarMusicaIdentificada, registrarAudioRecente, pegarAudioRecente, ehAudioMusicaSemPedido, temPossivelComandoVozPara, baixarETranscreverAudio, amostraTranscricao, enviarLetraDaIdentificada, baixarIdentificada, tratarPedidoAudio, temPendenteDownloadPara, tratarIdentificarMusica, tratarLetraPorNome };
 
 // Extrai mensagem de foto citada caso o usuario tenha respondido a uma imagem
 function pegarMsgFotoCitada(msgOriginal) {
@@ -77,6 +79,50 @@ function pegarMsgAudioAlvo(msgOriginal) {
     }
   } catch {}
   return null;
+}
+
+// Audio de musica (nao nota de voz): arquivo/MP3, ptt falso, ou longo/
+// encaminhado sem ptt confirmado. Nota de voz de verdade (ptt) nunca
+// entra aqui, mesmo longa: pergunta por voz continua sendo ouvida.
+function ehAlvoAudioMusica(dados, alvo) {
+  if (!alvo) return false;
+  if (alvo.ptt === false) return true;
+  if (alvo.nomeArquivo && alvo.nomeArquivo !== 'audio.ogg') return true;
+  if (alvo.ptt !== true && (Number(alvo.duracao) > 60 || (dados && dados.encaminhada))) return true;
+  return false;
+}
+
+// Audio de musica que chegou na janela: "transcreve a letra dessa
+// musica" logo depois (sem citar) e ESSE audio. So RAM, 2h, por chat
+// (igual janela das 10: em grupo outra pessoa pode pedir chamando ele).
+function registrarAudioRecente(dados, msgOriginal) {
+  if (!dados || !dados.chatId || !msgOriginal) return false;
+  const alvo = pegarMsgAudioAlvo(msgOriginal);
+  if (!ehAlvoAudioMusica(dados, alvo)) return false;
+  audiosRecentes.set(dados.chatId, { alvo, criadoEm: Date.now() });
+  return true;
+}
+
+function pegarAudioRecente(dados) {
+  if (!dados || !dados.chatId) return null;
+  const recente = audiosRecentes.get(dados.chatId);
+  if (!recente) return null;
+  if (Date.now() - recente.criadoEm > EXPIRACAO_AUDIO_RECENTE_MS) {
+    audiosRecentes.delete(dados.chatId);
+    return null;
+  }
+  return recente.alvo;
+}
+
+// Musica mandada sozinha, sem pedido no texto: guarda pra janela e
+// silencio. Sem isso ela caia como "comando de voz"/conversa e ele
+// perguntava formato (audio ou texto) alem da resposta ao pedido
+// seguinte: duas respostas pra um pedido so (print 20:28).
+function ehAudioMusicaSemPedido(dados, msgOriginal) {
+  if (!dados || String(dados.texto || '').trim()) return false;
+  const m = (msgOriginal && msgOriginal.message) || {};
+  if (!m.audioMessage && !desembrulharDocumento(m)) return false;
+  return ehAlvoAudioMusica(dados, pegarMsgAudioAlvo(msgOriginal));
 }
 
 async function baixarBufferDocumento(sock, msg) {
@@ -203,6 +249,8 @@ function pegarMusicaIdentificada(dados) {
 function temPossivelComandoVozPara(dados) {
   if (!dados || !dados.temAudio || String(dados.texto || '').trim()) return false;
   if (dados.audioPtt === false) return false; // Musica/arquivo nao e voz
+  if (dados.encaminhada) return false; // Encaminhada nao e comando pra ele
+  if (dados.audioPtt !== true && Number(dados.duracaoAudio) > 60) return false; // Longo sem ptt: musica
   const segundos = Number(dados.duracaoAudio) || 0;
   // Grupo: so voz curta confirmada (ptt) e so age se chamar ele.
   // PV: tudo e pra ele resolver, sem citar e sem chamar pelo nome.
@@ -258,6 +306,120 @@ function amostraTranscricao(texto, teto) {
   if (limpo.length <= teto) return limpo;
   const metade = Math.floor(teto / 2);
   return limpo.slice(0, metade) + '\n[...trecho do meio omitido...]\n' + limpo.slice(-metade);
+}
+
+
+// Letra ouvida do proprio audio (transcricao), com traducao se pedida
+// e oferta de traducao se veio em outro idioma. Aviso honesto sempre:
+// pode ter erro de ouvido, e sem titulo diz que nao identificou.
+async function enviarTranscricaoComoLetra(sock, dados, msgOriginal, titulo, ouvida, querTraducao, chave, avisoExtra) {
+  const cabecalho = titulo
+    ? '*' + titulo + '*\n' + (avisoExtra ? avisoExtra + '\n' : '') + AVISO_TRANSCRICAO_LETRA
+    : (avisoExtra || '(não identifiquei a música; letra transcrita do áudio, pode ter erro de ouvido) ☺️🎶') + '\n\n';
+  const ehPt = letraMod.detectarPortugues(ouvida.texto, ouvida.idioma);
+  if (querTraducao && ehPt !== true) {
+    try {
+      const traducao = await letraMod.traduzirParaPortugues(ouvida.texto, titulo || 'Música');
+      const tituloTraduzido = (traducao && traducao.titulo) || titulo;
+      const textoTraduzido = typeof traducao === 'string' ? traducao : traducao.texto;
+      await enviarTextoEmPartes(sock, dados,
+        (tituloTraduzido ? '*' + tituloTraduzido + '* (traduzida pra português)\n' : '') +
+        AVISO_TRANSCRICAO_LETRA + textoTraduzido, msgOriginal);
+      salvarTrocaCurta(dados, 'Letra traduzida de ' + (titulo || 'musica do audio'));
+      return true;
+    } catch (e) {
+      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-audio-letra-traducao', e, { fatal: true });
+    }
+  }
+  await enviarTextoEmPartes(sock, dados,
+    (querTraducao && ehPt === true ? JA_PORTUGUES_LETRA : '') + cabecalho + ouvida.texto,
+    msgOriginal);
+  salvarTrocaCurta(dados, 'Letra de ' + (titulo || 'musica do audio'));
+  if (!querTraducao && ehPt === false) {
+    definirPendente(pendentesDownload, chave, {
+      aguardandoTraducaoLetra: true, titulo: titulo || 'Música', texto: ouvida.texto, criadoEm: Date.now()
+    });
+    await responder(sock, dados, QUER_TRADUZIDA, msgOriginal);
+  }
+  return true;
+}
+
+// "Transcreve a letra dessa musica" com o audio citado/recente:
+// Shazam identifica e a letra vem da busca existente; nao identificou
+// (ou busca sem certeza), transcreve o proprio audio como letra
+// ouvida, avisando. Uma resposta so, sem pedir o nome.
+async function tratarLetraDoAudio(sock, dados, msgOriginal, alvoAudio, querTraducao, chave) {
+  if (audioMod) {
+    const limite = audioMod.conferirLimitesAudio({
+      segundos: alvoAudio.duracao || 0, limiteSegundos: audioMod.LIMITE_SEGUNDOS_AUDIO
+    });
+    if (!limite.ok) { await responder(sock, dados, limite.aviso, msgOriginal); return true; }
+  }
+  let buffer = null;
+  try { buffer = await baixarBufferDocumento(sock, alvoAudio.msg); } catch (e) {
+    if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra-audio-download', e, { fatal: true });
+  }
+  if (!buffer || !buffer.length) {
+    await responder(sock, dados, 'Não consegui baixar esse áudio pra pegar a letra. Manda de novo. ☺️🎶', msgOriginal);
+    return true;
+  }
+  if (audioMod) {
+    const limite = audioMod.conferirLimitesAudio({ bytes: buffer.length });
+    if (!limite.ok) { buffer = null; await responder(sock, dados, limite.aviso, msgOriginal); return true; }
+  }
+  try {
+    let identificado = null;
+    if (identificarMod && typeof identificarMod.identificarPorAudio === 'function') {
+      try {
+        identificado = await identificarMod.identificarPorAudio(buffer, {
+          mimetype: alvoAudio.mimetype, nomeArquivo: alvoAudio.nomeArquivo
+        });
+      } catch (e) {
+        if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra-audio-shazam', e, {});
+      }
+    }
+    if (identificado && identificado.ok && identificado.titulo) {
+      const titulo = identificado.titulo + (identificado.artista ? ' — ' + identificado.artista : '');
+      registrarMusicaIdentificada(dados, {
+        titulo: identificado.titulo, artista: identificado.artista || '', alvoAudio
+      });
+      const resultado = await buscarOpcoesMidiaPorNome(titulo, 'musica');
+      if (resultado && resultado.certeza && resultado.escolhida) {
+        await responder(sock, dados, 'É *' + titulo + '* ☺️🎶', msgOriginal);
+        await enviarLetra(sock, dados, msgOriginal, resultado.escolhida, Boolean(querTraducao), chave);
+        return true;
+      }
+      // Identificou mas a busca nao cravou: letra ouvida do audio,
+      // sem lista de opcoes nem pedir nome de novo.
+      const ouvida = await transcreverBufferComoLetra(buffer, alvoAudio);
+      if (ouvida) {
+        return await enviarTranscricaoComoLetra(sock, dados, msgOriginal, titulo, ouvida,
+          querTraducao, chave, '(identifiquei a música, mas a letra vai transcrita do áudio)');
+      }
+      await responder(sock, dados, 'É *' + titulo + '*, mas não consegui pegar a letra dela agora. ☺️🎶', msgOriginal);
+      return true;
+    }
+    const ouvida = await transcreverBufferComoLetra(buffer, alvoAudio);
+    if (ouvida) {
+      return await enviarTranscricaoComoLetra(sock, dados, msgOriginal, '', ouvida, querTraducao, chave);
+    }
+    await responder(sock, dados, 'Não identifiquei essa música e não consegui transcrever o áudio. Tenta um trecho com a parte cantada. ☺️🎶', msgOriginal);
+    return true;
+  } finally {
+    buffer = null; // bruto nao fica guardado
+  }
+}
+
+async function transcreverBufferComoLetra(buffer, alvoAudio) {
+  try {
+    const transcricao = await letraMod.transcreverAudio(buffer, alvoAudio.nomeArquivo);
+    const texto = String((transcricao && transcricao.texto) || '').trim();
+    if (!/\p{L}/u.test(texto)) return null;
+    return { texto, idioma: transcricao.idioma };
+  } catch (e) {
+    if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra-audio-transcrever', e, {});
+    return null;
+  }
 }
 
 // Letra a partir do audio ja identificado: transcreve o proprio audio
@@ -368,6 +530,23 @@ async function tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLingu
       } else {
         await enviarLetraDaIdentificada(sock, dados, msgOriginal, info, continuacao.querTraducao, chave);
       }
+      await concluirAmpulheta();
+      return true;
+    }
+  }
+
+  // "Transcreve/manda a letra dessa musica" com audio citado ou
+  // recente na janela: Shazam + busca de letra, reserva transcrita.
+  // Nome explicito de outra musica vence e segue pra letra por nome.
+  const pedidoLetraAudio = letraMod && typeof letraMod.analisarPedidoLetra === 'function'
+    ? letraMod.analisarPedidoLetra(dados.texto) : null;
+  if (pedidoLetraAudio) {
+    const nomeLetra = typeof letraMod.extrairNomeLetra === 'function'
+      ? letraMod.extrairNomeLetra(dados.texto, busca && busca.limparNome) : '';
+    const alvoLetra = alvoAudio || pegarAudioRecente(dados);
+    if (!nomeLetra && alvoLetra) {
+      await tratarLetraDoAudio(sock, dados, msgOriginal, alvoLetra,
+        Boolean(pedidoLetraAudio.querTraducao), chave);
       await concluirAmpulheta();
       return true;
     }
@@ -547,8 +726,25 @@ async function tratarLetraPorNome(ctx) {
       if (pedidoLetra) {
         let nomeLetra = letraMod.extrairNomeLetra(dados.texto, busca && busca.limparNome);
         if (!nomeLetra) {
+          // Audio citado/proprio vence foto e nome: e a musica dela.
+          const alvoAudioLetra = pegarMsgAudioAlvo(msgOriginal);
+          if (alvoAudioLetra) {
+            await tratarLetraDoAudio(sock, dados, msgOriginal, alvoAudioLetra,
+              Boolean(pedidoLetra.querTraducao), chave);
+            await concluirAmpulheta();
+            return true;
+          }
           const daFoto = await resolverNomeMusicaDaFoto(sock, dados, msgOriginal);
           nomeLetra = daFoto.nome;
+          if (!nomeLetra && !daFoto.tinhaFoto) {
+            const recente = pegarAudioRecente(dados);
+            if (recente) {
+              await tratarLetraDoAudio(sock, dados, msgOriginal, recente,
+                Boolean(pedidoLetra.querTraducao), chave);
+              await concluirAmpulheta();
+              return true;
+            }
+          }
           if (!nomeLetra) {
             // Resposta de falha com foto: [FIM] erro, nao ok.
             if (daFoto.tinhaFoto) logChamada.marcarErroFatal('nao consegui ler o nome da musica na foto');
