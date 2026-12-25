@@ -9,7 +9,7 @@
 // temas, sem citar cada titulo nem lista titulo a titulo.
 
 const { extrairLink } = require('./busca-midia');
-const { normalizar: normalizarChave } = require('../core/texto'); // Chave de titulo = canonica
+const { normalizar: normalizarChave, NOME_BOT_COM_DIGITOS } = require('../core/texto'); // Chave de titulo = canonica; nome do bot idem
 const { buscarParaProvar } = require('../assuntos/busca-factual');
 const { lerLink, htmlParaTexto, mensagemFalhaLeitura, interpretarConteudo, LIMITE_BYTES } = require('./leitura-link');
 
@@ -258,7 +258,7 @@ async function baixarTextoUrl(link, timeoutMs, opcoes = {}) {
 function extrairTextoSemLink(entrada, link) {
   let texto = String(entrada || '').trim();
   if (link) texto = texto.replace(link, ' ');
-  texto = texto.replace(/^\s*(jarv\w*[,:\s]+)?(resume|resumir|resuma|faz um resumo|faca um resumo|manda um resumo|quero um resumo|preciso de um resumo)\b[^.:\n]{0,40}?(?::|-|\n|$)\s*/i, ' ');
+  texto = texto.replace(new RegExp(String.raw`^\s*(${NOME_BOT_COM_DIGITOS}[,:\s]+)?(resume|resumir|resuma|faz um resumo|faca um resumo|manda um resumo|quero um resumo|preciso de um resumo)\b[^.:\n]{0,40}?(?::|-|\n|$)\s*`, 'i'), ' ');
   return texto.replace(/\s+/g, ' ').trim();
 }
 

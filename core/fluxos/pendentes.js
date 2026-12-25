@@ -156,7 +156,7 @@ function temEsclarecimentoFinanceiroPara(dados) {
   if (!dados || !dados.ehGrupo) return false;
   const pendFin = pendentesFinanceiro.get(chavePendente(dados));
   if (!pendFin || pendenteExpirou(pendFin)) return false;
-  const t = textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim();
+  const t = textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), '').trim();
   return /^(sim|isso|esse|essa|pode|confirmo|nao|nunca|errado)$/.test(t) ||
     /^\s*[A-Za-z]{4}\d{1,2}\s*$/.test(String(dados.texto || ''));
 }

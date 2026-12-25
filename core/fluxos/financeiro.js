@@ -13,7 +13,7 @@ async function tratarFinanceiro(ctx) {
     const pendFinPrevio = pendentesFinanceiro.get(chave);
     const respostaEsclarecimento = pendFinPrevio && !pendenteExpirou(pendFinPrevio) &&
       /^(sim|nao|isso|esse|essa|pode|confirmo|nunca|errado)$/.test(
-        textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim());
+        textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), '').trim());
     if (financeiro && !dados.temFoto && !dados.temAudio &&
         (!explicitoForaModulo || respostaEsclarecimento)) {
       try {
@@ -31,7 +31,7 @@ async function tratarFinanceiro(ctx) {
     const pendFin = pendentesFinanceiro.get(chave);
     if (pendFin && financeiro && !pendenteExpirou(pendFin) &&
         (!explicitoForaModulo || respostaEsclarecimento)) {
-      const respostaCurta = textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim();
+      const respostaCurta = textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), '').trim();
       const codigoResposta = (String(dados.texto || '').match(/\b([A-Za-z]{4}\d{1,2})\b/) || [])[1];
       if (/^(sim|isso|esse|essa|pode|confirmo)$/.test(respostaCurta) && pendFin.sugestao) {
         apagarPendente(pendentesFinanceiro, chave);

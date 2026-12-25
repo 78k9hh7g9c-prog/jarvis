@@ -31,7 +31,7 @@ function registrarConsultaFinanceira(dados, consulta) {
 // resolve pela citada + ultima consulta guardada, sem pedir titulo.
 function ehPerguntaDatasFontes(dados) {
   if (!dados || !String(dados.textoCitado || '').trim()) return false;
-  const t = textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '');
+  const t = textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), '');
   return /\b(data|datas|quando|fonte|fontes|pesquisa|pesquisas|consultou|consultado|atualizado)\b/.test(t) &&
     t.split(' ').filter(Boolean).length <= 10;
 }

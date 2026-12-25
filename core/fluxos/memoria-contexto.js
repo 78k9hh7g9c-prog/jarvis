@@ -1,5 +1,6 @@
 // core/fluxos/memoria-contexto.js
 // Memoria/contexto: montar contexto, salvar troca, temas, pessoas, Luares e avisos a dona.
+const { semVocativoInicial } = require('../texto'); // Nome do bot mora em core/texto.js
 
 function criarFluxoMemoriaContexto(deps) {
   const { curta, fatos, temas, pessoasUtil, identidade, luaresMod, donaMod, donaConfig, pvMod, errosMod, avisoBurlaRecente, registrarAvisoBurla, nonGoals, travas, responder, ehCorrecao, extrairCorrecao, apagarPendente, pendentes } = deps;
@@ -305,7 +306,7 @@ async function tratarPortasRegras(ctx) {
     }
 
     const interpretacao = dados.interpretacaoLuares;
-    const textoSemChamada = String(dados.texto || '').replace(/^\s*(jarv\w*|jarvis|jarves)[,:\s]+/i, '').trim();
+    const textoSemChamada = semVocativoInicial(String(dados.texto || '')).trim();
     if (interpretacao && interpretacao.tipo === 'ambiguo' && interpretacao.temOcorrencia &&
         textoSemChamada.split(/\s+/).filter(Boolean).length <= 4) {
       const nome = luaresMod.nomeDona();

@@ -6,6 +6,7 @@ const pvMod = require('../core/conversa/pv'); // Pedido direto de continuar no P
 const chamadaMod = require('./chamada'); // Chamado de verdade x so citado (terceira pessoa)
 const { normalizarSemCorte, citadaEhPerguntaOuPedido, desembruhar, pegarContexto, ehEncaminhada, extrairTextoDeConteudo, extrairTextoCitado } = require('./citada'); // Citada/encaminhada/contexto/desembrulhar
 const { ehDetalhado } = require('../core/pistas'); // Definicao unica de detalhado (teto do grupo = orcamento)
+const { palavraComecaComJarv, temNomePrefixo, NOME_BOT_COM_DIGITOS } = require('../core/texto'); // Nome do bot mora em core/texto.js
 
 let INICIO = Date.now(); // Marca o instante de inicializacao para ignorar mensagens antigas
 
@@ -14,19 +15,9 @@ function definirInicio(tempo) {
   INICIO = Number(tempo) || Date.now(); // Atualiza marco de tempo com fallback seguro
 }
 
-// Verifica se uma palavra limpa comeca com o prefixo "jarv"
-function palavraComecaComJarv(palavra) {
-  const p = normalizarSemCorte(palavra)
-    .replace(/^[^a-z0-9]+/, '')
-    .replace(/[^a-z0-9]+$/, ''); // Remove pontuacao nas extremidades
-  return p.startsWith('jarv'); // Checa prefixo do nome do bot
-}
-
-// Verifica se alguma palavra do texto chama pelo nome comecando com "jarv"
-function chamouJarv(texto) {
-  const palavras = String(texto || '').split(/\s+/).filter(Boolean); // Divide texto em palavras
-  return palavras.some((p) => palavraComecaComJarv(p)); // Retorna verdadeiro se houver chamada ao bot
-}
+// Alguma palavra comeca com o nome dele? Criterio de prefixo do
+// leitor, preservado exato em core/texto.js (temNomePrefixo).
+const chamouJarv = temNomePrefixo;
 
 // Identifica se o texto e apenas uma reacao curta apos remover mencoes a "jarv"
 function ehReacaoCurta(texto) {
@@ -323,7 +314,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   // dele: entra no fluxo, nao vira so reacao. So nome/@ e saudacao
   // curta continuam 🫶.
   const respostaCurtaDirigida = ehReacaoCurtaFlag &&
-    /^(jarv\w*[,! ]*)?(sim|nao)[.!]?$/.test(normalizarSemCorte(texto).trim()) &&
+    new RegExp('^(' + NOME_BOT_COM_DIGITOS + '[,! ]*)?(sim|nao)[.!]?$').test(normalizarSemCorte(texto).trim()) &&
     (chamadaRaiz || !ehGrupo);
   if (ehReacaoCurtaFlag && foiDirecionado && !citadaEhPedido && !respostaCurtaDirigida) {
     return {

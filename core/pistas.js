@@ -11,15 +11,9 @@
 // adicionou (nome/data/numero fora de pergunta+citada+base), com
 // normalizacao de datas, abreviacoes e traducoes conhecidas.
 
-const { normalizarFrase } = require('./texto'); // Familia normalizar mora em core/texto.js
+const { normalizarFrase, semVocativo, NOME_BOT_COM_DIGITOS } = require('./texto'); // Familia normalizar + nome do bot moram em core/texto.js
+const { ehIdentidadePropria } = require('./regras/identidade'); // Predicado de identidade mora em regras/identidade.js
 const { DEBOCHE, EMOJI_PV, RECUSA_FONTE } = require('./conversa/mensagens'); // Mensagens prontas num lugar so
-
-function semVocativo(texto) {
-  return normalizarFrase(texto)
-    .replace(/^@?\b(jarv\w*|jarvis|jarves)\b[,:!\s]*/g, '')
-    .replace(/\b(jarv\w*|jarvis|jarves)\b/g, ' ')
-    .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-}
 
 const GENERICO = [
   /^(oi|ola|opa|eai|e ai|hey|alo|salve|fala ai|fala)( tudo bem| blz| beleza| de boa)?$/,
@@ -55,7 +49,7 @@ const FACTUAL = [
 // que ele ja falou, citando a fala dele (respondeuBot + explica).
 // Orcamento de tokens (contrato) e teto do grupo (leitor/responder)
 // consultam esta mesma decisao; nenhum modulo tem regex propria.
-const RE_DETALHADO_EXPLICITO = /\b(detalha|detalhad\w*|aprofund\w*|completo|completa|tudo sobre|passo a passo|bem explicado|explica bem)\b|\b(fala|fale|conta|conte) mais\b|\b(queria|quero|manda|me manda) (a )?continuacao\b|\bcontinuando (isso|disso|o assunto)\b|\bmais (disso|desse assunto|dessa explicacao)\b|^\s*(jarv\w*[,! ]*)?(continua|continuar)\b|\bcontinua (isso|disso|dai|daqui|a explicacao|o assunto)\b/;
+const RE_DETALHADO_EXPLICITO = new RegExp(String.raw`\b(detalha|detalhad\w*|aprofund\w*|completo|completa|tudo sobre|passo a passo|bem explicado|explica bem)\b|\b(fala|fale|conta|conte) mais\b|\b(queria|quero|manda|me manda) (a )?continuacao\b|\bcontinuando (isso|disso|o assunto)\b|\bmais (disso|desse assunto|dessa explicacao)\b|^\s*(${NOME_BOT_COM_DIGITOS}[,! ]*)?(continua|continuar)\b|\bcontinua (isso|disso|dai|daqui|a explicacao|o assunto)\b`);
 const RE_PEDIDO_EXPLICAR = /\b(explica|explicar|explicacao)\b/;
 
 function ehDetalhado(texto, opcoes = {}) {
@@ -88,7 +82,7 @@ function classificarPista(texto, opcoes = {}) {
     /\b(e|isso|disso|esse|essa|ele|ela|eles|elas|ainda|mais|tambem|ne|entao|mas|e o|e a)\b/.test(t);
 
   // Identidade dele mesmo nao e busca factual: verdade do codigo.
-  if (/\b(quem e voce|quem e vc|como voce e feito|que modelo|seu modelo|voce e (uma? )?(ia|robo|bot)|quem te (criou|fez)|se apresenta|por tras disso|como voce funciona|seu funcionamento)\b/.test(t)) {
+  if (ehIdentidadePropria(t, { porTrasDisso: true })) {
     return { pista: 'leve', incerto: false, detalhado, motivo: 'identidade-propria' };
   }
   if (FACTUAL.some((re) => re.test(t))) {
@@ -96,7 +90,7 @@ function classificarPista(texto, opcoes = {}) {
   }
   // Nome proprio no meio da frase (capitalizado, nao no comeco) sugere
   // entidade verificavel: pessoa, obra, empresa, lugar.
-  const nomeProprio = /(^|\s)[a-zà-ÿ]{2,}\s+([A-ZÀ-Þ][a-zà-ÿ]{2,})/.test(bruto.replace(/^\s*(jarv\w*|jarvis|jarves)[,:]?\s+/i, ''));
+  const nomeProprio = /(^|\s)[a-zà-ÿ]{2,}\s+([A-ZÀ-Þ][a-zà-ÿ]{2,})/.test(bruto.replace(new RegExp('^\\s*(' + NOME_BOT_COM_DIGITOS + '|jarvis|jarves)[,:]?\\s+', 'i'), ''));
   if (nomeProprio && /\?|\b(sobre|de|do|da|quem|qual|quando|onde)\b/.test(t)) {
     return { pista: 'factual', incerto: false, detalhado, motivo: 'entidade-nomeada' };
   }

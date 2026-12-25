@@ -36,6 +36,7 @@ const pistas = require('./pistas');
 const assuntos = require('../assuntos'); // Pastas de assuntos: fonte oficial/precisao por tema
 
 const { semVocativo } = pistas;
+const { ehIdentidadePropria } = require('./regras/identidade'); // Predicado de identidade mora em regras/identidade.js
 const { normalizarFrase } = require('./texto');
 const {
   extrairContaPura, avaliarExpressao, respostaConta,
@@ -227,7 +228,7 @@ function classificarContratoInterno(texto, opcoes = {}) {
     return montarContrato('generico', { explicito: true, motivo: 'papo-obvio' });
   }
   // 5b) Identidade dele: verdade do codigo, nao busca.
-  if (/\b(quem e voce|quem e vc|como voce e feito|que modelo|seu modelo|voce e (uma? )?(ia|robo|bot)|quem te (criou|fez)|se apresenta|como voce funciona|seu funcionamento|voce mentiu|voce errou)\b/.test(t)) {
+  if (ehIdentidadePropria(t, { acusacao: true })) {
     return montarContrato('leve', { explicito: true, detalhado, motivo: 'identidade-propria' });
   }
   // 5b2) Continuacao com base: citada antiga DELE, fio grupo->PV ou

@@ -24,16 +24,16 @@
 // fluxo de pensamento critico que ja existe), marcacao @ com
 // pergunta/pedido, resposta/citacao a fala dele e PV.
 
-const { normalizarFrase } = require('../core/texto');
+const { normalizarFrase, NOME_BOT, temNomeBot, semVocativo } = require('../core/texto'); // Nome do bot mora em core/texto.js
 
-const NOME = 'jarv[a-z]*';
+const NOME = NOME_BOT;
 
 // Limpeza da chamada = normalizarFrase (pontuacao fica, espacos colapsam).
 const limpar = normalizarFrase;
 
-function temNome(t) {
-  return new RegExp('\\b' + NOME + '\\b').test(t);
-}
+// temNome canonico (core/texto.js): normaliza por dentro, entao
+// texto ja limpo aqui dentro continua classificando igual.
+const temNome = temNomeBot;
 
 // "Nao e pra voce" explicito vence vocativo, mencao e citacao.
 const NAO_E_PRA_ELE = [
@@ -242,4 +242,4 @@ function classificarChamada(entrada = {}) {
   return resultado('sem-chamada', 'nome-sem-vocativo');
 }
 
-module.exports = { classificarChamada, disseQueNaoEPraEle, temNome, temVocativo, pedidoNaCitacao };
+module.exports = { classificarChamada, disseQueNaoEPraEle, temNome, temVocativo, pedidoNaCitacao, semVocativo };

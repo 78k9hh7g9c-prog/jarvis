@@ -22,8 +22,7 @@ const MENSAGENS = {
 
 // Canonica sem o nome dele: pedido de PV nao depende do vocativo.
 function semNomeDoBot(texto) {
-  return textoUtil.normalizar(texto)
-    .replace(/\bjarv\w*\b/g, ' ')
+  return textoUtil.semNomeBot(textoUtil.normalizar(texto), ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

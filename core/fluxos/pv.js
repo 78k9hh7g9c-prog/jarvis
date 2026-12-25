@@ -1,5 +1,6 @@
 // core/fluxos/pv.js
 // PV: oferta, pacote grupo->PV, fio e continuacao no privado.
+const { semVocativoInicial } = require('../texto'); // Nome do bot mora em core/texto.js
 
 function criarFluxoPV(deps) {
   const { pendentes, pendentesPV, ultimosPV, fiosPV, definirPendente, apagarPendente, chavePendente, pendenteExpirou, pvMod, pessoasUtil, contratoMod, baseOficialPara, gerarComCompletude, pistas, dividirTexto, enviarTextoUnico, salvarTrocaCurta, responder, continuarResposta, errosMod } = deps;
@@ -48,7 +49,7 @@ function pacotePV(dados, pendPV, pendente, extras = {}) {
     dados.texto || '').trim();
   const assunto = String(extras.assunto || (pendPV && pendPV.assunto) ||
     extrairAssuntoPacote(citada) || extrairAssuntoPacote(resto) ||
-    extrairAssuntoPacote(String(pedido).replace(/^\s*jarv\w*[,:\s]+/i, '')));
+    extrairAssuntoPacote(semVocativoInicial(String(pedido))));
   return { citada, resto, pedido, assunto };
 }
 

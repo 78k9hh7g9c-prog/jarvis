@@ -47,8 +47,8 @@ function pegarMsgDocumentoCitada(msgOriginal) {
 // "tenta de novo" citando a falha do resumo: reexecuta o ultimo
 // pedido/link, nunca cai no LLM prometendo funcao que nao existe.
 function ehTentaDeNovoResumo(dados) {
-  const t = textoUtil.normalizar(String((dados && dados.texto) || ''))
-    .replace(/\bjarv\w*\b/g, '').replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const t = textoUtil.semNomeBot(textoUtil.normalizar(String((dados && dados.texto) || '')), '')
+    .replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!/^(tenta|tentar|tente)( de novo| novamente| outra vez| ai)?( por favor| pfv)?$/.test(t) &&
       !/^de novo( por favor| pfv)?$/.test(t)) return false;
   const citado = textoUtil.normalizar(String((dados && dados.textoCitado) || ''));
@@ -60,7 +60,7 @@ function ehPedidoResumoEstudo(dados) {
   const texto = String(dados && dados.texto ? dados.texto : '').trim();
   if (!texto) return false;
   if (pvMod.perguntaSobrePV(texto)) return false;
-  const t = textoUtil.normalizar(texto).replace(/\bjarv\w*\b/g, '').trim();
+  const t = textoUtil.semNomeBot(textoUtil.normalizar(texto), '').trim();
   const temLink = /https?:\/\//i.test(texto);
   if (ehTentaDeNovoResumo(dados)) return true;
   // Variantes naturais: "resume isso ai", "resume ai", "faz resumo disso".
@@ -106,7 +106,7 @@ function resolverAlvoResumo(dados, janela) {
   }
   const linkProprio = linkDe(texto);
   if (linkProprio) return { entrada: texto, origemAlvo: 'proprio_link' };
-  const semComando = texto.replace(/^\s*(jarv\w*[,:\s]+)?(resume|resumir|resuma|faz|faca|manda|quero|preciso)[^.:\n]{0,40}?(?::|-|\n|$)\s*/i, '').trim();
+  const semComando = texto.replace(new RegExp(String.raw`^\s*(${textoUtil.NOME_BOT_COM_DIGITOS}[,:\s]+)?(resume|resumir|resuma|faz|faca|manda|quero|preciso)[^.:\n]{0,40}?(?::|-|\n|$)\s*`, 'i'), '').trim();
   if (semComando.length >= 120) return { entrada: semComando, origemAlvo: 'proprio_texto' };
   const candidatos = [];
   for (const msg of (Array.isArray(janela) ? janela : []).slice().reverse()) {

@@ -9,7 +9,7 @@
 
 const midia = require('../apis/midia/index'); // Blindagem de host/URL da RapidAPI
 const { registrarErro } = require('./erros');
-const { normalizarTexto } = require('../core/texto');
+const { normalizarTexto, semNomeBot, NOME_BOT_COM_DIGITOS } = require('../core/texto'); // Nome do bot mora em core/texto.js
 
 const HOST_SHAZAM_PADRAO = 'shazam.p.rapidapi.com';
 const URL_SHAZAM_PADRAO = 'https://' + HOST_SHAZAM_PADRAO + '/songs/v2/detect';
@@ -21,7 +21,7 @@ const TAMANHO_MAX_AUDIO = 20 * 1024 * 1024;
 // comum ("que musica voce recomenda?") nao dispara: precisa apontar
 // pra ESTA musica (essa/esta/dessa/tocando) ou pedir identificacao.
 function ehPedidoIdentificar(texto) {
-  const t = normalizarTexto(texto).replace(/\bjarv\w*\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const t = semNomeBot(normalizarTexto(texto), ' ').replace(/\s+/g, ' ').trim();
   if (!t) return false;
   if (/\bletra\b/.test(t) && !/\bque musica\b/.test(t)) return false; // Letra e outro fluxo
   const padroes = [

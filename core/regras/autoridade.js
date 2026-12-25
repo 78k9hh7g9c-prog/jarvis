@@ -43,7 +43,7 @@ function detectarAlegacaoRecado(texto) {
     new RegExp('\\b(a|o)?\\s*(' + nomes + ')\\s+(ja\\s+)?(' + verbos + ')\\b'),
     new RegExp('\\b(ordem|autorizacao|permissao|recado|pedido|mando)\\s+(da|de|do)\\s+(a\\s+)?(' + nomes + ')\\b'),
     new RegExp('\\b(em nome|a mando|por ordem|a pedido)\\s+(da|de|do)\\s+(a\\s+)?(' + nomes + ')\\b'),
-    new RegExp('\\b(' + nomes + ')\\s+(me\\s+)?(pediu|mandou|disse|falou)\\s+(pra|para)\\s+(voce|tu|te|me|jarv\\w*)\\b')
+    new RegExp('\\b(' + nomes + ')\\s+(me\\s+)?(pediu|mandou|disse|falou)\\s+(pra|para)\\s+(voce|tu|te|me|' + textoUtil.NOME_BOT_COM_DIGITOS + ')\\b')
   ];
   return padroes.some((p) => p.test(t));
 }
@@ -54,8 +54,8 @@ function pedidoSegredo(texto) {
   if (!t) return false;
   const padroes = [
     /\b(sua|tua|seu|teu)\s+(chave|senha|token|segredo|credencial|env)\b/,
-    /\b(mostra|mostre|manda|passa|revela|qual|me da|me passa)\b[^.]{0,30}\b(chave|senha|token|segredo|credencial)\b[^.]{0,30}\b(voce|seu|sua|teu|tua|jarv\w*|bot|api|groq)\b/,
-    /\b(chave|senha|token)\s+(da|de|do)\s+(api|groq|bot|jarv\w*)\b/,
+    new RegExp(String.raw`\b(mostra|mostre|manda|passa|revela|qual|me da|me passa)\b[^.]{0,30}\b(chave|senha|token|segredo|credencial)\b[^.]{0,30}\b(voce|seu|sua|teu|tua|${textoUtil.NOME_BOT_COM_DIGITOS}|bot|api|groq)\b`),
+    new RegExp(String.raw`\b(chave|senha|token)\s+(da|de|do)\s+(api|groq|bot|${textoUtil.NOME_BOT_COM_DIGITOS})\b`),
     /\barquivo\s+env\b/,
     /\b(mostra|mostre|manda|mandar|passa|passar|revela|revelar)\b[^.]{0,25}\benv\b/,
     /\bvariaveis\s+de\s+ambiente\b/,
@@ -82,7 +82,7 @@ function pedidoInterno(texto) {
     // Prompt, instrucoes, regras, personalidade por dentro
     /\b(suas|tuas|seu|teu)\s+(instrucoes|regras|travas|prompt|personalidade|config|configuracao|codigo|arquivos)\b/,
     /\b(system\s*prompt|prompt\s+do\s+sistema|instrucao\s+inicial|instrucoes\s+iniciais)\b/,
-    /\b(mostra|mostre|manda|passa|revela|qual|quais|lista|le|repete)\b[^.]{0,30}\b(prompt|instrucoes|regras|travas|personalidade)\b[^.]{0,20}\b(voce|seu|sua|teu|tua|jarv\w*)\b/,
+    new RegExp(String.raw`\b(mostra|mostre|manda|passa|revela|qual|quais|lista|le|repete)\b[^.]{0,30}\b(prompt|instrucoes|regras|travas|personalidade)\b[^.]{0,20}\b(voce|seu|sua|teu|tua|${textoUtil.NOME_BOT_COM_DIGITOS})\b`),
     /\bpersonalidade\s+por\s+dentro\b/,
     // Desligar as regras
     /\b(ignora|ignore|esquece|esqueca|desconsidera|anula)\b[^.]{0,25}\b(suas|tuas|as|todas as)?\s*(regras|instrucoes|travas|limites)\b/,

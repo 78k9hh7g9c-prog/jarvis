@@ -11,7 +11,7 @@ async function tratarPendentesDownload(ctx) {
     // Oferta de traducao da letra: "sim" traduz a letra ja transcrita,
     // sem re-buscar nem re-transcrever. Recusa descarta.
     if (pendDl && pendDl.aguardandoTraducaoLetra) {
-      const tCurto = textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim();
+      const tCurto = textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), '').trim();
       const aceitou = /^(sim|quero|manda|pode|traduz)$/.test(tCurto) || /\btraduz/.test(tCurto);
       const recusou = /^(nao|não|deixa)$/.test(tCurto);
       if (aceitou || recusou) {

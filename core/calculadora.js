@@ -4,7 +4,7 @@
 // sem eval e sem calculadora externa. core/contrato.js reexporta tudo daqui,
 // entao quem importava do contrato nao percebe a mudanca.
 
-const { normalizarFrase } = require('./texto');
+const { normalizarFrase, NOME_BOT_COM_DIGITOS } = require('./texto'); // Nome do bot mora em core/texto.js
 
 // --- Matematica deterministica (conta pura, zero token) ---
 
@@ -92,7 +92,7 @@ function formatarNumero(v) {
 function extrairContaPura(texto) {
   let t = String(texto || '').trim()
     .replace(/^["“”']|["“”']$/g, '')
-    .replace(/^\s*(jarv\w*|jarvis|jarves)[,:]?\s+/i, '')
+    .replace(new RegExp(String.raw`^\s*(${NOME_BOT_COM_DIGITOS}|jarvis|jarves)[,:]?\s+`, 'i'), '')
     .replace(/\?+\s*$/, '').trim();
   const norm = normalizarFrase(t);
   // Percentual: "20% de 150" / "quanto e 20 por cento de 150"
@@ -122,7 +122,7 @@ function extrairContaPura(texto) {
 function normalizarPedidoMatematica(texto) {
   return String(texto || '')
     .replace(/[“”«»]/g, '"')
-    .replace(/^\s*(jarv\w*[,:\s]+)?["']\s*/i, '')
+    .replace(new RegExp(String.raw`^\s*(${NOME_BOT_COM_DIGITOS}[,:\s]+)?["']\s*`, 'i'), '')
     .replace(/\s*["']\s*$/i, '')
     .replace(/\^2\b/g, '²').replace(/\^3\b/g, '³').replace(/\^(\d+)/g, '^$1')
     .replace(/[−–]/g, '-')
@@ -185,7 +185,7 @@ function extrairIntegral(texto) {
 }
 function extrairEquacao(texto) {
   const limpo = normalizarPedidoMatematica(texto)
-    .replace(/^(jarv\w*[,:\s]+)?(resolve|resolva|calcule|mostrando a conta|equa[çc][ãa]o)[:\s]*/i, '')
+    .replace(new RegExp(String.raw`^(${NOME_BOT_COM_DIGITOS}[,:\s]+)?(resolve|resolva|calcule|mostrando a conta|equa[çc][ãa]o)[:\s]*`, 'i'), '')
     .replace(/\bmostrando a conta\b/gi, '').trim();
   const m = limpo.match(/([0-9xX²³^+\-.,\s*]+)=([0-9xX²³^+\-.,\s*]+)/);
   if (!m || !/x/i.test(m[1] + m[2])) return null;

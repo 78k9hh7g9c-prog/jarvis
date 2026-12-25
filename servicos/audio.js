@@ -7,11 +7,10 @@
 const LIMITE_BYTES_AUDIO = 25 * 1024 * 1024; // Teto de upload da transcricao
 const LIMITE_SEGUNDOS_AUDIO = 15 * 60; // Transcrever/resumir/traduzir
 const LIMITE_SEGUNDOS_VOZ = 60; // Comando/pergunta por voz e curto
-const { normalizarTexto } = require('../core/texto');
+const { normalizarTexto, semNomeBot, NOME_BOT_COM_DIGITOS } = require('../core/texto'); // Nome do bot mora em core/texto.js
 
 function semChamada(texto) {
-  return normalizarTexto(texto)
-    .replace(/\bjarv\w*\b/g, ' ')
+  return semNomeBot(normalizarTexto(texto), ' ')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -70,8 +69,8 @@ function analisarContinuacaoMusica(texto) {
 function extrairComandoVoz(transcricao) {
   const bruto = String(transcricao || '').replace(/\s+/g, ' ').trim();
   if (!bruto) return '';
-  const m = bruto.match(/^(?:ei|oi|ola|opa|entao)?[\s,!:.-]*jarv\w*[\s,!:.-]+(.+)$/i) ||
-    bruto.match(/^(?:ei|oi|ola|opa|entao)?[\s,!:.-]*jarv\w*[\s,!:.-]*$/i);
+  const m = bruto.match(new RegExp(String.raw`^(?:ei|oi|ola|opa|entao)?[\s,!:.-]*${NOME_BOT_COM_DIGITOS}[\s,!:.-]+(.+)$`, 'i')) ||
+    bruto.match(new RegExp(String.raw`^(?:ei|oi|ola|opa|entao)?[\s,!:.-]*${NOME_BOT_COM_DIGITOS}[\s,!:.-]*$`, 'i'));
   if (!m) return '';
   const resto = String(m[1] || '').trim();
   return resto || 'oi';

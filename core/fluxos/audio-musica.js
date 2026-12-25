@@ -425,7 +425,7 @@ function temPendenteDownloadPara(dados) {
   if (!dados || !dados.ehGrupo) return false;
   const pendDl = pendentesDownload.get(chavePendente(dados));
   if (!pendDl || pendenteDownloadExpirou(pendDl)) return false;
-  const t = textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim();
+  const t = textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), '').trim();
   if (pendDl.aguardandoTraducaoLetra) {
     return /^(sim|quero|manda|pode|traduz|nao|não|deixa)$/.test(t) || /\btraduz/.test(t);
   }

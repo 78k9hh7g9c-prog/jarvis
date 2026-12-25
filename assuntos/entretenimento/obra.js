@@ -3,11 +3,10 @@
 // conversa mandam no titulo, e elenco/trama/datas so saem com base da
 // busca factual. Sem base, nao confirma — nunca inventa obra.
 
-const { normalizarSemCorte } = require('../../core/texto');
+const { normalizarSemCorte, semNomeBot } = require('../../core/texto'); // Nome do bot mora em core/texto.js
 
 function limparPedido(texto) {
-  return normalizarSemCorte(texto)
-    .replace(/\bjarv\w*\b/g, ' ')
+  return semNomeBot(normalizarSemCorte(texto), ' ')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

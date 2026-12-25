@@ -8,7 +8,7 @@ const fs = require('fs');
 const downloads = require('./downloads');
 const { registrarErro } = require('./erros');
 const { chamarGroqChat, chamarGroqTranscricao } = require('../core/llm'); // Cliente Groq unico (fila dinamica por folga)
-const { normalizarTexto } = require('../core/texto');
+const { normalizarTexto, semNomeBot, NOME_BOT_COM_DIGITOS } = require('../core/texto'); // Nome do bot mora em core/texto.js
 const { ERRO_TRANSCREVER_MUSICA } = require('../core/conversa/mensagens'); // Mensagens prontas num lugar so
 
 const TAMANHO_MAX_AUDIO = 25 * 1024 * 1024; // Limite de upload da transcricao
@@ -19,7 +19,7 @@ const TAMANHO_MAX_AUDIO = 25 * 1024 * 1024; // Limite de upload da transcricao
 function analisarPedidoLetra(texto) {
   const bruto = String(texto || '');
   if (/https?:\/\//i.test(bruto)) return null; // Com link, fluxo de link de sempre
-  const t = normalizarTexto(bruto).replace(/\bjarv\w*\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const t = semNomeBot(normalizarTexto(bruto), ' ').replace(/\s+/g, ' ').trim();
   if (!t) return null;
   const querTraducao = /\b(traduz|traduzir|traduzida|traduzido|traducao)\b/.test(t) ||
     /\b(pra|para|em)\s+portugues\b/.test(t);
@@ -44,7 +44,7 @@ function ehPedidoLetra(texto) {
 // Nome buscavel: tira as palavras do pedido e deixa o resto pra
 // limpeza de sempre (busca.limparNome).
 function extrairNomeLetra(texto, limparNome) {
-  let t = normalizarTexto(texto).replace(/\bjarv\w*\b/g, ' ');
+  let t = semNomeBot(normalizarTexto(texto), ' ');
   t = t
     .replace(/\b(pra|para|em)\s+portugues\b/g, ' ')
     .replace(/\b(letra|traduz|traduzir|traduzida|traduzido|traducao|transcreve|transcrever|transcricao)\b/g, ' ')

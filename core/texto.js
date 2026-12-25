@@ -45,6 +45,61 @@ function normalizarSeparadores(texto) {
     .trim();
 }
 
+// --- Nome do bot: padroes e predicados num lugar so (item 5 das
+// duplicacoes). Quem decide CHAMADA e whatsapp/chamada.js, que
+// reexporta temNome/semVocativo daqui; nenhum modulo copia a regex.
+// Dois padroes, de proposito: o da chamada so aceita letras
+// (jarv123 nao e nome), o de remocao aceita digitos (tirar o nome
+// do texto pode ser generoso sem chamar ninguem).
+const NOME_BOT = 'jarv[a-z]*';
+const NOME_BOT_COM_DIGITOS = 'jarv\\w*';
+
+// O nome dele aparece no texto? (normaliza por dentro; texto ja
+// normalizado continua igual, normalizarFrase e idempotente aqui)
+function temNomeBot(texto) {
+  return new RegExp('\\b' + NOME_BOT + '\\b').test(normalizarFrase(texto));
+}
+
+// Palavra solta comeca com o nome? ("jarv123", "@jarves," contam;
+// e o criterio antigo do leitor pra foiChamadoPorNome/fallback,
+// preservado exato — nao trocar por temNomeBot, afrouxaria o
+// fallback de digitos).
+function palavraComecaComJarv(palavra) {
+  const p = normalizarSemCorte(palavra)
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/[^a-z0-9]+$/, ''); // Remove pontuacao nas extremidades
+  return p.startsWith('jarv'); // Checa prefixo do nome do bot
+}
+
+function temNomePrefixo(texto) {
+  const palavras = String(texto || '').split(/\s+/).filter(Boolean); // Divide texto em palavras
+  return palavras.some((p) => palavraComecaComJarv(p));
+}
+
+// Tira o nome dele de qualquer posicao, sem normalizar o resto:
+// quem chama ja normalizou do jeito do seu fluxo e decide a
+// substituicao ('' ou ' ') e o trim/colapso depois.
+function semNomeBot(texto, substituicao = ' ') {
+  return String(texto || '').replace(new RegExp('\\b' + NOME_BOT_COM_DIGITOS + '\\b', 'g'), substituicao);
+}
+
+// Canonica sem vocativo: normaliza a frase, tira o nome do inicio
+// e de qualquer posicao, pontuacao vira espaco. Era de pistas.js;
+// mora aqui (folha) pra chamada/pistas/contrato importarem sem ciclo.
+function semVocativo(texto) {
+  return normalizarFrase(texto)
+    .replace(new RegExp('^@?\\b(' + NOME_BOT_COM_DIGITOS + '|jarvis|jarves)\\b[,:!\\s]*', 'g'), '')
+    .replace(new RegExp('\\b(' + NOME_BOT_COM_DIGITOS + '|jarvis|jarves)\\b', 'g'), ' ')
+    .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// So o vocativo do inicio sai, resto intacto (assunto/pedido cru):
+// "Jarves, manda X" -> "manda X". Nome no meio nao e vocativo aqui.
+function semVocativoInicial(texto) {
+  return String(texto || '').replace(
+    new RegExp('^\\s*(' + NOME_BOT_COM_DIGITOS + '|jarvis|jarves)[,:\\s]+', 'i'), '');
+}
+
 const PALAVRAS_COMUNS = new Set([
   'a', 'o', 'as', 'os', 'um', 'uma', 'uns', 'umas',
   'de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas',
@@ -129,6 +184,14 @@ module.exports = {
   normalizarFrase,
   normalizarSemCorte,
   normalizarSeparadores,
+  NOME_BOT,
+  NOME_BOT_COM_DIGITOS,
+  temNomeBot,
+  palavraComecaComJarv,
+  temNomePrefixo,
+  semNomeBot,
+  semVocativo,
+  semVocativoInicial,
   palavrasChave,
   contarPalavrasComuns,
   SINAIS_OPINIAO,

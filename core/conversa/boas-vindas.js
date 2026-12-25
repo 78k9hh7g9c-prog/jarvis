@@ -9,7 +9,7 @@
 // emoji sem ela pedir. O unico trecho substituido no envio e
 // "@pessoa", que vira a mencao real de quem foi marcado.
 
-const { normalizarSeparadores } = require('../texto');
+const { normalizarSeparadores, temNomeBot } = require('../texto'); // Nome do bot mora em core/texto.js
 
 const CARTINHA = [
   '💌 *Seja bem-vindo(a), @pessoa!*',
@@ -36,7 +36,7 @@ function montarCartinha(mencoesTexto) {
 // Chamou ele? Nome jarv* em qualquer posicao, marcacao @ real nele ou
 // resposta a fala dele. Sem chamada, "bem-vindo" e conversa comum.
 function chamouEle(textoNormalizado, dados) {
-  if (/\bjarv[a-z]*\b/.test(textoNormalizado)) return true;
+  if (temNomeBot(textoNormalizado)) return true;
   if (!dados) return false;
   if (dados.respondeuBot) return true;
   if (dados.ehGrupo === false) return true; // PV: toda mensagem e pra ele

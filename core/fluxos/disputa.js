@@ -47,7 +47,7 @@ function extrairCandidatoFato(dados) {
   }
   if (!bruto || bruto.length < 25) return null;
   if (/https?:\/\//i.test(bruto)) return null; // Link tem fluxo proprio
-  const semChamada = bruto.replace(/^\s*(jarv\w*|jarvis|jarves)[,:\s]+/i, '').trim();
+  const semChamada = textoUtil.semVocativoInicial(bruto).trim();
   const t = textoUtil.normalizar(semChamada);
   const ehPergunta = semChamada.includes('?') && /^(o que|como|qual|onde|quando|quem|por que)\b/.test(t);
 
@@ -150,7 +150,7 @@ async function tratarAcusacao(sock, dados, msgOriginal, concluirAmpulheta) {
   if (!identidade.detectarAcusacao(dados.texto)) return false;
   const citado = String(dados.textoCitado || '').trim();
   const dirigida = dados.respondeuBot || citado ||
-    /\b(jarv\w*|voce|vc|tu)\b/.test(textoUtil.normalizar(dados.texto));
+    new RegExp('\\b(' + textoUtil.NOME_BOT_COM_DIGITOS + '|voce|vc|tu)\\b').test(textoUtil.normalizar(dados.texto));
   if (!dirigida) return false;
 
   let textoResposta = '';

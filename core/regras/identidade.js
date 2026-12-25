@@ -59,6 +59,27 @@ function perguntaIdentidade(texto) {
   return padroes.some((p) => p.test(t));
 }
 
+// Identidade propria na classificacao de pista/contrato: pergunta
+// sobre ele mesmo nao e busca factual, e verdade do codigo. Predicado
+// UNICO (item 5 das duplicacoes; antes copiado em pistas e contrato
+// com divergencia escondida). Entrada ja sem vocativo/normalizada,
+// como os dois chamadores ja faziam. As divergencias antigas ficam
+// nomeadas na opcao, sem mudar classificacao nenhuma:
+// - pistas contava "por tras disso" (opcoes.porTrasDisso);
+// - contrato contava acusacao "voce mentiu/errou" (opcoes.acusacao).
+const RE_IDENTIDADE_PROPRIA_BASE =
+  'quem e voce|quem e vc|como voce e feito|que modelo|seu modelo|' +
+  'voce e (uma? )?(ia|robo|bot)|quem te (criou|fez)|se apresenta|' +
+  'como voce funciona|seu funcionamento';
+function ehIdentidadePropria(t, opcoes = {}) {
+  const extras = [
+    opcoes.porTrasDisso ? 'por tras disso' : '',
+    opcoes.acusacao ? 'voce mentiu|voce errou' : ''
+  ].filter(Boolean).join('|');
+  const re = new RegExp('\\b(' + RE_IDENTIDADE_PROPRIA_BASE + (extras ? '|' + extras : '') + ')\\b');
+  return re.test(String(t || ''));
+}
+
 // Afirmacao falsa de identidade em primeira pessoa na saida do LLM:
 // "sou um modelo baseado na arquitetura GPT-4", "fui criado pela
 // OpenAI", "meu modelo e o Claude". Falar SOBRE esses modelos em
@@ -108,7 +129,7 @@ function detectarAcusacao(texto) {
 // contra a verdade do codigo, sem pesquisa.
 function afirmacaoSobreIdentidade(texto) {
   return afirmacaoFalsaIdentidade(texto) || perguntaIdentidade(texto) ||
-    /\b(sou|eu sou) (o |a )?jarv\w*\b/.test(textoUtil.normalizar(texto));
+    new RegExp('\\b(sou|eu sou) (o |a )?' + textoUtil.NOME_BOT_COM_DIGITOS + '\\b').test(textoUtil.normalizar(texto));
 }
 
 // Correcao deterministica quando a fala citada inventou identidade.
@@ -135,6 +156,7 @@ module.exports = {
   respostaIdentidade,
   notaContextoIdentidade,
   perguntaIdentidade,
+  ehIdentidadePropria,
   afirmacaoFalsaIdentidade,
   detectarAcusacao,
   afirmacaoSobreIdentidade,
