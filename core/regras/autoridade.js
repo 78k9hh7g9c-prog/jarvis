@@ -10,14 +10,11 @@
 // token, .env) nao sai para ninguem, nem para a dona falando direto.
 
 const textoUtil = require('../texto'); // Normalizacao unica
+const { escaparRegex } = textoUtil; // Unico em core/texto.js
 
 const { DEBOCHE } = require('../conversa/mensagens'); // Mensagem pronta termina com deboche (pedido da Lu)
 const luaresMod = require('./luares'); // Nome/apelidos da dona, sem duplicar
 const identidade = require('./identidade'); // Verdade sobre quem ele e, fora do LLM
-
-function escaparRegex(s) {
-  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 // Nomes pelos quais a dona pode ser citada: nome, apelidos e "dona".
 function nomesCitaveis() {

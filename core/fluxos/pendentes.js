@@ -15,30 +15,34 @@ function criarFluxoPendentes(deps) {
 
   // Pendentes persistidos com a mesma base das memorias: restart nao apaga a
   // continuacao, e a varredura na subida limpa o que ja expirou.
+  // Tabelinha dos 6 mapas persistidos: nome no JSON, mapa vivo e regra
+  // de expiracao na subida (download tem validade propria de 5h). A
+  // ordem da tabela e a ordem das chaves no pendentes.json.
+  const MAPAS_PENDENTES = [
+    ['pendentes', pendentes, (valor) => !pendenteExpirou(valor)],
+    ['pendentesDownload', pendentesDownload, (valor) => !(valor.criadoEm && Date.now() - Number(valor.criadoEm) > EXPIRACAO_DOWNLOAD_MS)],
+    ['pendentesPV', pendentesPV, (valor) => !pendenteExpirou(valor)],
+    ['pendentesFinanceiro', pendentesFinanceiro, (valor) => !pendenteExpirou(valor)],
+    ['ultimosPV', ultimosPV, (valor) => !pendenteExpirou(valor)],
+    ['fiosPV', fiosPV, (valor) => !pendenteExpirou(valor)]
+  ];
+
+  // Base das memorias carregada uma vez so, sob demanda: se ela falhar,
+  // cada armazem cai no seu catch e o fluxo segue sem persistir.
+  let baseMemoria = null;
+  function armazemJson(nomeArquivo) {
+    if (!baseMemoria) baseMemoria = require('../../memoria/base');
+    return baseMemoria.criarArmazemJson(baseMemoria.caminhoMemoria(nomeArquivo));
+  }
+
   let armazemPendentes = null;
   try {
-    const baseMemoria = require('../../memoria/base');
-    armazemPendentes = baseMemoria.criarArmazemJson(baseMemoria.caminhoMemoria('pendentes.json'));
+    armazemPendentes = armazemJson('pendentes.json');
     const salvos = armazemPendentes.carregar();
-    for (const [chave, valor] of Object.entries(salvos.pendentes || {})) {
-      if (valor && !pendenteExpirou(valor)) definirPendente(pendentes, chave, valor);
-    }
-    for (const [chave, valor] of Object.entries(salvos.pendentesDownload || {})) {
-      if (valor && !(valor.criadoEm && Date.now() - Number(valor.criadoEm) > EXPIRACAO_DOWNLOAD_MS)) {
-        definirPendente(pendentesDownload, chave, valor);
+    for (const [nome, mapa, vale] of MAPAS_PENDENTES) {
+      for (const [chave, valor] of Object.entries(salvos[nome] || {})) {
+        if (valor && vale(valor)) definirPendente(mapa, chave, valor);
       }
-    }
-    for (const [chave, valor] of Object.entries(salvos.pendentesPV || {})) {
-      if (valor && !pendenteExpirou(valor)) definirPendente(pendentesPV, chave, valor);
-    }
-    for (const [chave, valor] of Object.entries(salvos.pendentesFinanceiro || {})) {
-      if (valor && !pendenteExpirou(valor)) definirPendente(pendentesFinanceiro, chave, valor);
-    }
-    for (const [chave, valor] of Object.entries(salvos.ultimosPV || {})) {
-      if (valor && !pendenteExpirou(valor)) definirPendente(ultimosPV, chave, valor);
-    }
-    for (const [chave, valor] of Object.entries(salvos.fiosPV || {})) {
-      if (valor && !pendenteExpirou(valor)) definirPendente(fiosPV, chave, valor);
     }
   } catch (e) {
     console.error('[orquestrador] pendentes nao carregaram:', e.message);
@@ -50,8 +54,7 @@ function criarFluxoPendentes(deps) {
   const JANELA_AVISO_BURLA_MS = 6 * 60 * 60 * 1000;
   let armazemAvisosBurla = null;
   try {
-    const baseMemoria = require('../../memoria/base');
-    armazemAvisosBurla = baseMemoria.criarArmazemJson(baseMemoria.caminhoMemoria('avisos-burla.json'));
+    armazemAvisosBurla = armazemJson('avisos-burla.json');
   } catch (e) {
     console.error('[autoridade] avisos de burla nao carregaram:', e.message);
   }
@@ -60,15 +63,10 @@ function criarFluxoPendentes(deps) {
 function salvarPendentes() {
   if (!armazemPendentes) return;
   try {
-    armazemPendentes.salvar({
-      pendentes: Object.fromEntries(pendentes),
-      pendentesDownload: Object.fromEntries(pendentesDownload),
-      pendentesPV: Object.fromEntries(pendentesPV),
-      pendentesFinanceiro: Object.fromEntries(pendentesFinanceiro),
-      ultimosPV: Object.fromEntries(ultimosPV),
-      fiosPV: Object.fromEntries(fiosPV),
-      ultimaAtividade: Date.now()
-    });
+    const dados = {};
+    for (const [nome, mapa] of MAPAS_PENDENTES) dados[nome] = Object.fromEntries(mapa);
+    dados.ultimaAtividade = Date.now();
+    armazemPendentes.salvar(dados);
   } catch (e) {
     console.error('[orquestrador] pendentes nao salvaram:', e.message);
   }

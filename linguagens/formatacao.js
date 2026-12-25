@@ -6,10 +6,6 @@
 const segmentos = require('./segmentos');
 
 // Codigo/LaTeX sao segmentos protegidos: formatacao so mexe fora deles.
-function semBlocosCodigo(texto) {
-  return segmentos.textoForaProtegidos(texto);
-}
-
 // Trava de markdown cru no WhatsApp: tabela com | vira topicos
 // "campo: valor", titulo #/## vira *negrito* e separador --- some
 // (vira linha em branco). Roda so fora de segmento protegido, entao
@@ -226,11 +222,11 @@ function ajustarFormatacao(texto) {
 }
 
 function temNegritoDuplo(texto) {
-  return /\*\*[^*]+\*\*/.test(semBlocosCodigo(texto));
+  return /\*\*[^*]+\*\*/.test(segmentos.textoForaProtegidos(texto));
 }
 
 function temItalicoDuplo(texto) {
-  return /__[^_]+__/.test(semBlocosCodigo(texto));
+  return /__[^_]+__/.test(segmentos.textoForaProtegidos(texto));
 }
 
 module.exports = {

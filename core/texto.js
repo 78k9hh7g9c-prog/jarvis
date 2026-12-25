@@ -177,7 +177,14 @@ function temSinalEstudo(texto) {
   return SINAIS_ESTUDO.some((p) => (' ' + t + ' ').includes(' ' + p));
 }
 
+// Escapa metacaracteres pra montar RegExp a partir de texto literal
+// (nome da dona, verbos, sinais). Dono unico: regras importam daqui.
+function escaparRegex(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 module.exports = {
+  escaparRegex,
   tirarAcento,
   normalizar,
   normalizarTexto,

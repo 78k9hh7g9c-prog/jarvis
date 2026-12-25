@@ -11,28 +11,24 @@ const RE_EMOJI_FIM = new RegExp(`${RE_UM_EMOJI}$`, 'u');
 const segmentos = require('../segmentos');
 const { normalizarSemCorte } = require('../../core/texto');
 
-function semBlocosCodigo(texto) {
-  return segmentos.textoForaProtegidos(texto);
-}
-
 function contarEmojis(texto) {
   RE_EMOJI.lastIndex = 0;
-  return (semBlocosCodigo(texto).match(RE_EMOJI) || []).length;
+  return (segmentos.textoForaProtegidos(texto).match(RE_EMOJI) || []).length;
 }
 
 function temClusterEmojis(texto) {
-  return RE_CLUSTER_EMOJI.test(semBlocosCodigo(texto));
+  return RE_CLUSTER_EMOJI.test(segmentos.textoForaProtegidos(texto));
 }
 
 function temEmojiNoMeio(texto) {
-  let t = semBlocosCodigo(texto).trim();
+  let t = segmentos.textoForaProtegidos(texto).trim();
   t = t.replace(new RegExp(`^${RE_UM_EMOJI}\\s*`, 'u'), '');
   t = t.replace(new RegExp(`\\s*${RE_UM_EMOJI}$`, 'u'), '');
   return contarEmojis(t) > 0;
 }
 
 function paragrafos(texto) {
-  return semBlocosCodigo(texto)
+  return segmentos.textoForaProtegidos(texto)
     .split(/\n\s*\n/)
     .map((p) => p.trim())
     .filter(Boolean);

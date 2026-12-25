@@ -5,6 +5,7 @@
 // e a dona: nao salva fato sobre ela e a resposta pergunta ou fica neutra.
 
 const textoUtil = require('../texto');
+const { escaparRegex } = textoUtil; // Unico em core/texto.js
 
 function nomeDona() {
   try {
@@ -47,10 +48,6 @@ const SINAIS_LUA = [
   'eclipse', 'mare', 'astro', 'satelite', 'clarao', 'iluminando',
   'nasceu', 'nascer', 'nascente', 'poente', 'horizonte', 'nuvem', 'nuvens'
 ];
-
-function escaparRegex(s) {
-  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 // Classifica uma ocorrencia pelo entorno (frase normalizada sem o termo).
 function classificarOcorrencia(termo, original, fraseNorm, contexto, fraseOriginal) {
