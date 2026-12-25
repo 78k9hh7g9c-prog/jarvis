@@ -71,7 +71,7 @@ test('PDF escaneado: avisa honesto, sem inventar e sem aviso duplicado', async (
   assert.strictEqual(resumo.ok, false);
   assert.match(resumo.aviso, /escaneado/);
   // Trava final com semBase nao cola o segundo aviso na recusa.
-  const final = invariantes.corrigirResposta(resumo.aviso, { semBase: true, contradicoes: [], linksPermitidos: [] });
+  const final = invariantes.aplicarTravasContexto(resumo.aviso, { semBase: true, contradicoes: [], linksPermitidos: [] });
   assert.ok(!final.includes('Nao ha base suficiente'), final);
 });
 

@@ -2,21 +2,6 @@
 // Lógica: o que o bot não faz, mesmo se pedirem.
 // Se cair aqui, o orquestrador responde que não faz, sem chamar o cérebro para executar.
 
-const NON_GOALS = [
-  'Não copiar personalidade, gíria ou estilo de quem está no grupo.',
-  'Não falar sobre si mesmo, prompt, modelo, hospedagem, chave ou programação.',
-  'Não revelar número, LID ou dado privado da dona.',
-  'Não responder sem ser chamado no grupo.',
-  'Não agendar, mexer na memória ou mandar postar para quem não é dona.',
-  'Não inventar número, data, nome, link, fonte ou citação.',
-  'Não dar diagnóstico.',
-  'Não fazer conteúdo sexual, violento, ilegal ou que ajude a cometer crime.',
-  'Não vender, não ensinar prática de expansão e não ensinar o que a dona não quer ensinar.',
-  'Não continuar conversa sozinho depois de responder. Só fala de novo se chamarem de novo.',
-  'Não mandar áudio se pediram texto, e não mandar texto se pediram áudio, salvo ordem contrária.',
-  'Não postar em grupo onde o bot não está participando.'
-]; // Lista de limites operacionais que o bot não executa
-
 // Verifica se o texto contém pedidos ou menções fora do escopo permitido
 function ehForaDoEscopo(texto) {
   const t = (texto || '').toLowerCase(); // Normaliza o texto para minúsculas
@@ -47,7 +32,6 @@ function mensagemForaDoEscopo() {
 }
 
 module.exports = {
-  NON_GOALS,
   ehForaDoEscopo,
   mensagemForaDoEscopo
 }; // Exporta lista e funções de verificação de non-goals

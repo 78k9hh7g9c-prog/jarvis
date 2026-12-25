@@ -66,7 +66,7 @@ test('trava de saida: LLM afirmando outro modelo e substituido; falar sobre nao 
     'Uso o modelo Gemini para responder.'
   ]) {
     assert.strictEqual(identidade.afirmacaoFalsaIdentidade(mentira), true, mentira);
-    assert.match(invariantes.corrigirResposta(mentira), /Sou o Jarves, bot de WhatsApp da Luares/);
+    assert.match(invariantes.aplicarTravasContexto(mentira), /Sou o Jarves, bot de WhatsApp da Luares/);
   }
   for (const normal of [
     'O GPT-4 é um modelo da OpenAI.',
