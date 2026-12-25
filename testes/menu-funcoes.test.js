@@ -27,7 +27,7 @@ test('gatilhos do menu entram; ajuda com assunto nao', () => {
 test('menu e topico por topico com bullet, sem agenda/detetive', () => {
   const linhas = MENU_FUNCOES.split('\n');
   const topicos = linhas.filter((l) => l.startsWith('• '));
-  assert.ok(topicos.length >= 12);
+  assert.ok(topicos.length >= 15);
   assert.match(MENU_FUNCOES, /ler livro em áudio/i);
   assert.match(MENU_FUNCOES, /cotação/i);
   assert.doesNotMatch(MENU_FUNCOES, /agenda|detetive/i);
