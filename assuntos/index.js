@@ -1,0 +1,85 @@
+// assuntos/index.js
+// Pastas de assuntos: cada assunto com fonte confiavel mora na sua
+// pasta, definindo fonte principal, cascata, termos exatos a
+// conferir e o que nao afirmar sem base. Precisao vem de consultar
+// nos locais certos do assunto, nao de memoria nem de blog aleatorio.
+//
+// Assuntos com dono proprio JA existentes (nao duplicar aqui):
+// - entretenimento/ (obra: TVMaze/AniList/TMDB, cascata propria)
+// - apis/financeiro.js (cotacao: brapi/Twelve/CoinGecko/BCB/AwesomeAPI)
+// Este registro so roteia os assuntos de fonte oficial abaixo; obra
+// e financeiro continuam nos modulos deles e nao sao detectados aqui.
+
+const tecnologia = require('./tecnologia');
+const conscienciologia = require('./conscienciologia');
+const gerais = require('./gerais');
+
+// Ordem de roteamento: assunto nomeado especifico primeiro.
+// gerais/ e o ultimo degrau: assunto sem pasta, ou pasta propria
+// que nao achou base, cai nas fontes gerais.
+const PASTAS = [conscienciologia, tecnologia];
+const PASTA_GERAIS = gerais;
+
+const ASSUNTOS_COM_DONO_PROPRIO = [
+  { assunto: 'entretenimento', onde: 'entretenimento/' },
+  { assunto: 'financeiro', onde: 'apis/financeiro.js' }
+];
+
+// Detecta a pasta do assunto no pedido + citada/fio. A citada antiga
+// so identifica o assunto; ela nunca e a fonte da verdade.
+function detectarAssunto(texto, contexto = {}) {
+  for (const pasta of PASTAS) {
+    const info = pasta.detectar(texto, contexto);
+    if (info) return info;
+  }
+  return null;
+}
+
+// Fonte principal da pasta (cascata interna dela). [] = sem base
+// oficial; quem chama desce pro ultimo degrau (gerais/).
+async function buscarFontePrincipal(info, deps = {}) {
+  if (!info || !info.assunto) return [];
+  const pasta = PASTAS.find((p) => p.detectar && info.assunto ===
+    (p === tecnologia ? 'tecnologia' : 'conscienciologia'));
+  if (!pasta) return [];
+  try {
+    return await pasta.buscarPrincipal(info, deps);
+  } catch {
+    return [];
+  }
+}
+
+// Ultimo degrau da cascata: fontes gerais (Tavily/DDG/Wikipedia).
+async function buscarFontesGerais(consulta, deps = {}) {
+  try {
+    return await gerais.buscarPrincipal({ assunto: 'gerais', consulta }, deps);
+  } catch {
+    return [];
+  }
+}
+
+// Instrucao de precisao da pasta, pro prompt: conferir os termos
+// exatos na base oficial, corrigir citada antiga desatualizada e
+// nao afirmar o que a pasta lista sem base.
+function instrucaoPrecisao(info, temBase) {
+  if (!info) return '';
+  const p = info.precisao || {};
+  const conferir = (p.conferir || []).join('; ');
+  const naoAfirmar = (p.naoAfirmarSemBase || []).join(', ');
+  if (temBase) {
+    return '\n[Fonte oficial - ' + info.assunto + ']: o material acima veio da fonte ' +
+      'principal do assunto. Confira nele: ' + conferir + '. ' +
+      'A explicacao antiga citada so diz o assunto e pode estar desatualizada: ' +
+      'se o material corrigir nome/pacote/termo dela, use o do material e avise a correcao. ' +
+      'Nao afirme sem estar no material: ' + naoAfirmar + '.';
+  }
+  return '\n[Fonte oficial - ' + info.assunto + ']: nao confirmei na fonte principal agora. ' +
+    'Explique so o conceito geral e diga que nao confirmou o detalhe; ' +
+    'nao afirme de cabeca: ' + naoAfirmar + '.';
+}
+
+module.exports = {
+  PASTAS, PASTA_GERAIS, ASSUNTOS_COM_DONO_PROPRIO,
+  detectarAssunto, buscarFontePrincipal, buscarFontesGerais,
+  instrucaoPrecisao, tecnologia, conscienciologia, gerais
+};

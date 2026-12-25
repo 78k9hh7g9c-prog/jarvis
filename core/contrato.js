@@ -10,8 +10,9 @@
 //
 // Tipos: generico | leve | conceito | factual | codigo | matematica | modulo | memoria | continuacao
 // - continuacao: continuar a propria explicacao dele (citada antiga,
-//   encaminhada da explicacao, fio grupo->PV): base = citada/fio,
-//   sem busca nem recusa de fonte; fato ATUAL novo continua factual.
+//   encaminhada da explicacao, fio grupo->PV): citada/fio dizem o
+//   assunto; assunto com pasta (assuntos/) confere a fonte principal
+//   oficial e corrige detalhe desatualizado, sem recusa de fonte.
 // - memoria: meta-conversa sobre a propria memoria/conversa dele
 //   ("lembra da conversa de ontem?"): a fonte e a memoria interna
 //   (curta/janela das 10/fatos/temas), nunca busca web nem recusa
@@ -33,6 +34,7 @@
 
 const pistas = require('./pistas');
 const segmentos = require('../linguagens/segmentos');
+const assuntos = require('../assuntos'); // Pastas de assuntos: fonte oficial/precisao por tema
 
 const { normalizar, semVocativo } = pistas;
 
@@ -380,7 +382,32 @@ function montarContrato(tipo, extras = {}) {
 
 // Classifica a mensagem atual. assuntoAtivo/textoCitado so pesam em
 // continuacao ambigua; intencao explicita atual sempre vence.
+// A pasta do assunto (assuntos/) e detectada a parte e anexada ao
+// contrato: tecnico/conscienciologia conferem a fonte principal
+// oficial mesmo em conceito/continuacao (citada antiga so diz o
+// assunto, nao e verdade; pacote/termo desatualizado se corrige).
 function classificarContrato(texto, opcoes = {}) {
+  const contrato = classificarContratoInterno(texto, opcoes);
+  const fio = opcoes.fioPV || null;
+  // Roteamento por codigo na entrada: mensagem atual + citada + fio
+  // PV (continuacao herda a pasta do fio) + foto/contexto decidem a
+  // pasta antes de busca generica/modelo. Sem pasta: factual geral.
+  const fonteOficial = assuntos.detectarAssunto(texto, {
+    citada: [opcoes.textoCitado || (fio && fio.citada) || '',
+      opcoes.contextoFoto || ''].filter(Boolean).join('\n'),
+    assunto: (fio && fio.assunto) ||
+      (opcoes.assuntoAtivo && opcoes.assuntoAtivo.assunto) || ''
+  });
+  // Generico/matematica/modulo com dono proprio nao consultam pasta.
+  if (fonteOficial && !['generico', 'matematica', 'modulo', 'memoria'].includes(contrato.tipo)) {
+    contrato.fonteOficial = fonteOficial;
+  } else {
+    contrato.fonteOficial = null;
+  }
+  return contrato;
+}
+
+function classificarContratoInterno(texto, opcoes = {}) {
   const bruto = String(texto || '').trim();
   const t = semVocativo(bruto);
   const detalhado = ehDetalhado(bruto);
@@ -533,8 +560,9 @@ function instrucaoContrato(contrato) {
         'voce so guarda as trocas em que participou nas ultimas 24h (ate 10 trocas) e le as 10 ultimas mensagens pra se situar. ' +
         'Nunca invente lembranca e nunca responda que nao confirmou na fonte.';
     case 'continuacao':
-      return '\n[Continuacao]: continue a explicacao a partir da base acima (citada antiga, fio do PV ou material encaminhado), ' +
-        'sem repetir o que ja foi dito e sem perguntar sobre o que e: o assunto esta na base. ' +
+      return '\n[Continuacao]: continue a explicacao a partir do assunto da base acima (citada antiga, fio do PV ou material encaminhado), ' +
+        'sem repetir o que ja foi dito e sem perguntar sobre o que e. ' +
+        'A citada antiga pode estar desatualizada: detalhe tecnico/termo exato so vale conferido na fonte oficial do assunto (material acima, se houver). ' +
         'Nao afirme fato atual novo (preco, data recente, noticia) de cabeca; se pedirem fato atual, diga que nao confirmou.';
     case 'factual':
       return '\n[Factual]: responda somente com o material da busca; nome, data ou numero fora do material nao entra.';

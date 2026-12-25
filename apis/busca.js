@@ -6,6 +6,7 @@ const { LIMITE_TRECHO, cortarTrecho, buscarNoTavily } = require('./fontes/tavily
 const { buscarNoDuckDuckGo } = require('./fontes/duckduckgo'); // Fonte complementar DuckDuckGo
 const { buscarNaWikipedia } = require('./fontes/wikipedia'); // Fonte enciclopedica Wikipedia
 const { lerLink } = require('../servicos/leituraLink'); // Leitura de link (HTML/texto/PDF) com anti-SSRF
+const assuntos = require('../assuntos'); // Pastas de assuntos: fonte principal/cascata/precisao por tema
 
 const MAX_TRECHOS_PROVA = 3; // Maximo de trechos retornados na busca factual
 
@@ -270,61 +271,77 @@ function consolidarItens(listaAtual, novosItens, limite = MAX_TRECHOS_PROVA) {
     const titulo = String(item && item.titulo ? item.titulo : '').trim(); // Titulo do resultado
     if (!link || !trecho || mapa.has(link)) continue; // Ignora vazios ou duplicados
     mapa.add(link); // Marca link como adicionado
-    saida.push({ titulo, trecho, link }); // Acrescenta item padronizado
+    saida.push({ titulo, trecho, link,
+      ...(item.fonteOficial ? { fonteOficial: true, assunto: item.assunto || '' } : {}) });
   }
   return saida; // Retorna lista consolidada
 }
 
-// Avalia se os resultados atuais ainda estao curtos ou insuficientes para o tema
-function informacaoInsuficiente(itens) {
-  if (!itens || !itens.length) return true; // Nenhum item encontrado
-  const totalChars = itens.reduce((soma, item) => soma + String(item.trecho || '').length, 0); // Soma caracteres uteis
-  return itens.length < 2 || totalChars < 350; // Considera curto quando ha menos de 2 trechos ou pouco texto total
-}
-
-// Indica se a consulta tem perfil enciclopedico/conceitual adequado para complementar na Wikipedia
-function pareceConsultaEnciclopedica(consulta) {
-  const t = normalizarTexto(consulta); // Normaliza consulta
-  if (!t) return false; // Consulta vazia
-  const gatilhos = [
-    'quem e', 'quem foi', 'o que e', 'o que sao', 'historia de',
-    'biografia', 'conceito', 'teoria', 'definicao', 'origem de'
-  ]; // Padroes conceituais ou biograficos
-  return gatilhos.some((g) => t.includes(g)) || t.split(/\s+/).length <= 4; // Avalia gatilhos ou termos curtos
-}
-
-// Busca factual em PARALELO (Tavily/DDG/Wikipedia juntas, teto ~3s por
-// fonte): orcamento de resposta de 10s nao espera cadeia sequencial.
-// Consolida na ordem Tavily > DDG > Wikipedia, dedupe por link, max 3.
+// Busca factual com cascata de pastas de assuntos: tema com pasta
+// propria (tecnologia, conscienciologia) consulta a FONTE PRINCIPAL
+// oficial primeiro e para nela se trouxer base; assunto sem pasta, ou
+// pasta que nao achou, desce pro ultimo degrau: assuntos/gerais
+// (Tavily/DDG/Wikipedia em paralelo, teto ~3s/fonte). Consolida
+// dedupe por link, max 3. deps injetavel pros testes.
 async function buscarParaProvar(termo, limite = MAX_TRECHOS_PROVA, opcoes = {}) {
   const q = String(termo || '').trim();
   const maxItens = Math.min(Math.max(Number(limite) || MAX_TRECHOS_PROVA, 1), MAX_TRECHOS_PROVA);
   if (!q) return [];
   const timeoutMs = Number(opcoes.timeoutMs) > 0 ? Number(opcoes.timeoutMs) : 3000;
+  const deps = opcoes.deps || {};
+  const fnTavily = deps.buscarNoTavily || buscarNoTavily;
+  const fnDdg = deps.buscarNoDuckDuckGo || buscarNoDuckDuckGo;
+  const fnWiki = deps.buscarNaWikipedia || buscarNaWikipedia;
   const comTeto = (promessa) => Promise.race([
     Promise.resolve(promessa).catch(() => null),
     new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs))
   ]);
-  const buscarTavilyComRotacao = async () => {
+  const buscarTavilyComRotacao = async (consulta, extras = {}) => {
     for (const chave of obterChavesTavily()) {
-      const res = await buscarNoTavily(q, chave, { maxResultados: maxItens, timeoutMs });
+      const res = await fnTavily(consulta, chave,
+        { maxResultados: maxItens, timeoutMs, ...extras });
       if (res.itens && res.itens.length) return res.itens;
       if (!res.erroChave && !res.erroRede) return [];
     }
     return [];
   };
-  const [tavily, ddg, wiki] = await Promise.all([
-    comTeto(buscarTavilyComRotacao()),
-    comTeto(buscarNoDuckDuckGo(q, { maxResultados: maxItens, timeoutMs })),
-    pareceConsultaEnciclopedica(q)
-      ? comTeto(buscarNaWikipedia(q, { maxResultados: maxItens, timeoutMs }))
-      : Promise.resolve([])
-  ]);
-  let itens = [];
-  itens = consolidarItens(itens, tavily || [], maxItens);
-  itens = consolidarItens(itens, ddg || [], maxItens);
-  itens = consolidarItens(itens, wiki || [], maxItens);
-  return itens.slice(0, maxItens);
+
+  // 1) Fonte principal do assunto (sites/registros oficiais dele).
+  const fontePreferida = opcoes.fontePreferida ||
+    assuntos.detectarAssunto(q, opcoes.contextoAssunto || {});
+  if (fontePreferida) {
+    const buscarNosDominios = async (consulta, dominios) => {
+      const viaTavily = await buscarTavilyComRotacao(consulta,
+        { includeDomains: dominios });
+      if (viaTavily.length) return viaTavily;
+      // Sem Tavily/base: DDG restrito aos dominios oficiais (site:).
+      const filtro = dominios.map((d) => 'site:' + d).join(' OR ');
+      const viaDdg = await fnDdg(consulta + ' (' + filtro + ')',
+        { maxResultados: maxItens, timeoutMs });
+      return (viaDdg || []).filter((item) => {
+        try {
+          const host = new URL(item.link).hostname.replace(/^www\./, '');
+          return dominios.some((d) => host === d || host.endsWith('.' + d));
+        } catch { return false; }
+      });
+    };
+    const oficiais = await comTeto(assuntos.buscarFontePrincipal(fontePreferida, {
+      timeoutMs, buscarNosDominios, getJson: deps.getJson
+    }));
+    if (oficiais && oficiais.length) {
+      return consolidarItens([], oficiais, maxItens).slice(0, maxItens);
+    }
+    // Sem base oficial: segue a cascata geral abaixo, sem inventar.
+  }
+
+  // 2) Ultimo degrau: pasta de fontes gerais.
+  const gerais = await assuntos.buscarFontesGerais(q, {
+    timeoutMs,
+    buscarTavily: (consulta) => buscarTavilyComRotacao(consulta),
+    buscarDdg: (consulta) => fnDdg(consulta, { maxResultados: maxItens, timeoutMs }),
+    buscarWiki: (consulta) => fnWiki(consulta, { maxResultados: maxItens, timeoutMs })
+  });
+  return consolidarItens([], gerais || [], maxItens).slice(0, maxItens);
 }
 
 // Interpreta escolha numerada/ordinal (1, 2, 3) ou pedido de nova busca quando a mensagem cita a pergunta do bot

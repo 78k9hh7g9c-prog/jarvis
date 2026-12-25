@@ -72,13 +72,18 @@ async function buscarNoTavily(consulta, apiKey, opcoes = {}) {
   }
 
   try {
-    const resp = await postarTavily(chave, {
+    const corpo = {
       query: q,
       search_depth: opcoes.searchDepth || 'basic',
       max_results: maxResultados,
       include_answer: false,
       include_raw_content: false
-    }, opcoes.timeoutMs || 12000);
+    };
+    // Busca restrita aos dominios oficiais do assunto (pastas assuntos/).
+    if (Array.isArray(opcoes.includeDomains) && opcoes.includeDomains.length) {
+      corpo.include_domains = opcoes.includeDomains;
+    }
+    const resp = await postarTavily(chave, corpo, opcoes.timeoutMs || 12000);
 
     if ([401, 403, 429].includes(resp.status)) {
       return { itens: [], erroChave: true, erroRede: false, motivo: 'status_' + resp.status }; // Erro de chave ou cota

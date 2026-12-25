@@ -33,6 +33,7 @@ const logChamada = require('./logChamada'); // Log de console: numero + tipo, se
 const obraMod = require('../entretenimento');
 const pistas = require('./pistas'); // Porta de saida factual + cache de assunto
 const contratoMod = require('./contrato'); // Contrato unico: tipo/formato/orcamento/completude
+const assuntosMod = require('../assuntos'); // Pastas de assuntos: fonte principal/precisao por tema
 const segmentos = require('../linguagens/segmentos'); // Codigo/LaTeX protegidos
 const cacheAssunto = pistas.criarCacheAssunto(); // Base factual por chat+remetente (horas) // Obra/fontes/contexto: foto citada + fala, TVMaze/AniList/TMDB, base factual
 
@@ -1142,7 +1143,7 @@ function normalizarResultadosBusca(retornoBusca) {
 }
 
 // Executa busca factual no apis/busca.js, refina ate 3 trechos e prepara metadados para as invariantes
-async function prepararBaseFactual(textoConsulta, chaveCache) {
+async function prepararBaseFactual(textoConsulta, chaveCache, opcoesBusca = {}) {
   const estado = {
     blocoRefinado: '',
     semBase: false,
@@ -1168,7 +1169,9 @@ async function prepararBaseFactual(textoConsulta, chaveCache) {
   let retornoBusca = null; // Guarda resposta bruta do apis/busca.js
   try {
     if (typeof busca.buscarFatos === 'function') {
-      retornoBusca = await busca.buscarFatos(consulta); // Chama funcao de busca factual dedicada
+      // fontePreferida: pasta do assunto despacha pra fonte principal
+      // oficial antes da busca generica (cascata em apis/busca.js).
+      retornoBusca = await busca.buscarFatos(consulta, 3, opcoesBusca);
     } else if (typeof busca.buscarWeb === 'function') {
       retornoBusca = await busca.buscarWeb(consulta); // Alternativa de busca web
     } else if (typeof busca.pesquisar === 'function') {
@@ -1214,6 +1217,26 @@ async function prepararBaseFactual(textoConsulta, chaveCache) {
   return estado; // Devolve bloco refinado e travas para o orquestrador
 }
 
+
+// Base da fonte principal do assunto (pastas assuntos/): consulta a
+// pasta certa e devolve material + instrucao de precisao. Sem base
+// oficial, instrucao manda conceito geral sem afirmar detalhe exato
+// (pacote/versao/comando/termo), nunca recusa seca nem invencao.
+async function baseOficialPara(fonteOficial) {
+  if (!fonteOficial) return { temBase: false, bloco: '', instrucao: '', base: null };
+  const base = await prepararBaseFactual(fonteOficial.consulta, null,
+    { fontePreferida: fonteOficial });
+  const temBase = Boolean(base.blocoRefinado) && !base.semBase;
+  return {
+    temBase,
+    base,
+    bloco: temBase
+      ? '\n\nMaterial da fonte principal do assunto (' + fonteOficial.assunto + '):\n' +
+        base.blocoRefinado
+      : '',
+    instrucao: assuntosMod.instrucaoPrecisao(fonteOficial, temBase)
+  };
+}
 
 // --- Memoria: quem fala com o grupo e com a dona e so o orquestrador ---
 
@@ -1500,13 +1523,29 @@ async function enviarContinuacaoPV(sock, dados, pendPV, pendente) {
     let continuacao = '';
     try {
       const contratoCont = contratoMod.classificarContrato(
-        'queria a continuacao disso', { respondeuBot: true, textoCitado: pacote.citada });
+        'queria a continuacao disso', {
+          respondeuBot: true, textoCitado: pacote.citada,
+          fioPV: { assunto: pacote.assunto, citada: pacote.citada }
+        });
+      // Citada antiga so diz o assunto: confere na fonte principal da
+      // pasta (sites/registros oficiais), corrigindo detalhe velho.
+      const oficial = await baseOficialPara(contratoCont.fonteOficial);
       const prompt = (pacote.pedido || 'Queria a continuacao disso') +
         '\n\nFio da continuacao (assunto: ' + (pacote.assunto || 'o da citada') + '):' +
-        '\nExplicacao anterior dele (citada antiga):\n' + pacote.citada.slice(0, 2000) +
+        '\nExplicacao anterior dele (citada antiga, pode estar desatualizada):\n' +
+        pacote.citada.slice(0, 2000) +
+        oficial.bloco + oficial.instrucao +
         contratoMod.instrucaoContrato(contratoCont);
       continuacao = await gerarComCompletude(prompt,
         { ...dados, textoCitado: pacote.citada }, contratoCont);
+      if (oficial.temBase) {
+        const porta = pistas.portaSaidaFactual(continuacao, {
+          base: oficial.base.blocoRefinado,
+          pergunta: pacote.pedido || '',
+          citada: pacote.citada
+        });
+        continuacao = porta.texto;
+      }
     } catch (e) {
       console.log('[pv] gerar continuacao falhou:', e.message);
     }
@@ -2772,9 +2811,27 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
               textoCitado: dados.textoCitado,
               contextoConversa: montarContextoMemoria(dados).contexto
             });
+            // Roteamento com foto/contexto: se a foto/fala cai numa
+            // pasta de assunto, confere a fonte principal dela.
+            const fonteFoto = contratoAtual.fonteOficial ||
+              assuntosMod.detectarAssunto(dados.texto, {
+                citada: [dados.textoCitado || '', descricao || ''].join('\n'),
+                assunto: (dados.fioPV && dados.fioPV.assunto) || ''
+              });
+            const oficialFoto = await baseOficialPara(fonteFoto);
+            if (oficialFoto.temBase) {
+              dados.semBase = false; dados.comBase = true;
+              contextoInvariantes = {
+                semBase: false, contradicoes: oficialFoto.base.contradicoes,
+                linksPermitidos: oficialFoto.base.linksPermitidos,
+                pista: 'factual', base: oficialFoto.base.blocoRefinado,
+                pergunta: dados.texto, citada: dados.textoCitado || ''
+              };
+            }
             textoResposta = await llm.responder(
               'Responda juntando a foto lida com o contexto da fala/conversa.\n\n' +
-              contextoFotoFala + instrucaoLinguagem,
+              contextoFotoFala + oficialFoto.bloco + oficialFoto.instrucao +
+              instrucaoLinguagem,
               dados.textoCitado
             );
           }
@@ -2932,14 +2989,29 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
           textoResposta = await gerarComCompletude(promptMemoria, dados, contratoAtual);
         }
       } else if (['leve', 'conceito', 'codigo', 'matematica', 'continuacao'].includes(contratoAtual.tipo)) {
-        // Leve/conceito/codigo/matematica: sem busca, sem memoria
-        // despejada (so citada/trecho relevante), orcamento e
-        // completude do contrato.
+        // Leve/conceito/codigo/matematica: sem memoria despejada (so
+        // citada/trecho relevante). Assunto com pasta (tecnologia/
+        // conscienciologia) confere a fonte principal oficial antes
+        // do modelo; sem base, conceito geral sem detalhe exato.
         dados.semBase = contratoAtual.tipo === 'leve';
         dados.comBase = contratoAtual.tipo === 'continuacao';
         contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
+        const oficial = await baseOficialPara(contratoAtual.fonteOficial);
+        if (contratoAtual.fonteOficial) {
+          dados.comBase = oficial.temBase;
+          dados.semBase = !oficial.temBase;
+          if (oficial.temBase) {
+            contextoInvariantes = {
+              semBase: false, contradicoes: oficial.base.contradicoes,
+              linksPermitidos: oficial.base.linksPermitidos,
+              pista: 'factual', base: oficial.base.blocoRefinado,
+              pergunta: dados.texto, citada: dados.textoCitado || ''
+            };
+          }
+        }
         const promptContrato = dados.texto +
           montarContextoMemoria(dados, contratoAtual).contexto +
+          oficial.bloco + oficial.instrucao +
           instrucaoLinguagem;
         textoResposta = await gerarComCompletude(promptContrato, dados, contratoAtual);
       } else {
@@ -2948,7 +3020,10 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
         const historicoCurto = memoria.historicoCurto;
 
         const consultaBusca = enriquecerConsultaComContexto(dados.texto, dados, historicoCurto);
-        const baseFactual = await prepararBaseFactual(consultaBusca, chave);
+        // Assunto com pasta: fonte principal oficial primeiro; sem
+        // pasta ou sem base oficial, cascata factual geral (busca.js).
+        const baseFactual = await prepararBaseFactual(consultaBusca, chave,
+          { fontePreferida: contratoAtual.fonteOficial || null });
         const temBase = Boolean(baseFactual.blocoRefinado) && !baseFactual.semBase;
         dados.comBase = temBase; dados.semBase = !temBase;
         contextoInvariantes = {
@@ -3248,4 +3323,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude };
+module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude, assuntos: assuntosMod, baseOficialPara, prepararBaseFactual };

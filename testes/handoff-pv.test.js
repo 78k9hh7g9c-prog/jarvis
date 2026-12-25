@@ -145,12 +145,13 @@ test('e2e: citada antiga -> PV sem janela, fio lembra, privacidade', async () =>
   assert.ok(!e2.some((e) => /sobre o que exatamente/i.test(e.texto)));
   assert.ok(prompts.slice(antes).some((p) => p.includes('Fio da continuacao')));
 
-  // 3) "Era um assunto sobre Baileys": sem recusa de fonte, sem busca.
+  // 3) "Era um assunto sobre Baileys": sem recusa; assunto tecnico
+  // confere a fonte principal oficial (assuntos/tecnologia).
   const buscasAntes = buscas;
   const e3 = await enviar('Era um assunto sobre Baileys');
   assert.ok(!e3.some((e) => /Não confirmei isso na fonte/.test(e.texto)), 'sem recusa');
   assert.ok(e3.some((e) => /Baileys/.test(e.texto)));
-  assert.strictEqual(buscas, buscasAntes, 'sem busca web');
+  assert.ok(buscas > buscasAntes, 'conferiu fonte oficial do assunto');
 
   // 4) Encaminhada da explicacao dele no PV vira base e continua.
   const longa = CITADA + ' Como funciona: usa o protocolo do WhatsApp Web por WebSocket. ' +
