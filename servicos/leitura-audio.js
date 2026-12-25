@@ -131,14 +131,18 @@ function extrairLivro(buffer, opcoes = {}) {
 
 // Fatia do capitulo pedido no texto guardado, reusando o localizador
 // do resumo de capitulo (mesma regra, sem duplicar). Sem capitulo
-// pedido: livro inteiro. Nao localizado: null (aviso honesto fora).
+// pedido: livro inteiro. Capitulo pedido nao localizado:
+// naoLocalizado com o rotulo (quem chama avisa honesto e NAO le o
+// documento inteiro fingindo que e o capitulo).
 function fatiaParaLeitura(livro, pedido) {
   const secao = detectarPedidoSecao(pedido);
   if (!secao) return { titulo: '', rotulo: '', trecho: livro.texto, inicio: 0 };
   const titulos = livro.outline && livro.outline.length >= 3
     ? livro.outline : extrairTitulosDoTexto(livro.texto);
   const localizada = localizarSecao(livro.texto, titulos, secao);
-  if (!localizada || !localizada.trecho) return null;
+  if (!localizada || !localizada.trecho) {
+    return { naoLocalizado: true, titulo: '', rotulo: secao.rotulo, trecho: '', inicio: 0 };
+  }
   return {
     titulo: localizada.titulo || '', rotulo: secao.rotulo,
     trecho: localizada.trecho,

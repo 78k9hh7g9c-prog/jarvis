@@ -131,11 +131,18 @@ function trechoDaSecao(texto, titulo, teto) {
 // inteiro fingindo que e o capitulo (print da Lu, 2026-12-25).
 const NUMEROS_EXTENSO = {
   um: 1, uma: 1, primeiro: 1, primeira: 1, dois: 2, duas: 2, segundo: 2, segunda: 2,
-  tres: 3, terceiro: 3, terceira: 3, quatro: 4, quarto: 4, cinco: 5, quinto: 5,
-  seis: 6, sexto: 6, sete: 7, setimo: 7, oito: 8, oitavo: 8, nove: 9, nono: 9,
-  dez: 10, decimo: 10, onze: 11, doze: 12, treze: 13, catorze: 14, quatorze: 14,
+  tres: 3, terceiro: 3, terceira: 3, quatro: 4, quarto: 4, quarta: 4, cinco: 5,
+  quinto: 5, quinta: 5, seis: 6, sexto: 6, sexta: 6, sete: 7, setimo: 7, setima: 7,
+  oito: 8, oitavo: 8, oitava: 8, nove: 9, nono: 9, nona: 9,
+  dez: 10, decimo: 10, decima: 10, onze: 11, doze: 12, treze: 13, catorze: 14, quatorze: 14,
   quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20
 };
+// Ordinal ANTES do tipo ("primeiro capitulo", print da Lu 2026-12-25:
+// sem isso a leitura comecou o documento inteiro). Cardinal antes
+// ("um capitulo") nao entra: e artigo, nao numero do capitulo.
+const ORDINAIS = ['primeiro', 'primeira', 'segundo', 'segunda', 'terceiro', 'terceira',
+  'quarto', 'quarta', 'quinto', 'quinta', 'sexto', 'sexta', 'setimo', 'setima',
+  'oitavo', 'oitava', 'nono', 'nona', 'decimo', 'decima'];
 const ROMANOS = ['', 'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x',
   'xi', 'xii', 'xiii', 'xiv', 'xv', 'xvi', 'xvii', 'xviii', 'xix', 'xx'];
 const ROTULO_SECAO = { capitulo: 'capítulo', secao: 'seção', parte: 'parte', unidade: 'unidade', modulo: 'módulo' };
@@ -148,6 +155,12 @@ function detectarPedidoSecao(pedido) {
   if (m) {
     const numero = /^\d/.test(m[2]) ? m[2] : String(NUMEROS_EXTENSO[m[2]]);
     return { tipo: m[1], numero, rotulo: ROTULO_SECAO[m[1]] + ' ' + numero };
+  }
+  const ordinalAntes = t.match(new RegExp(
+    '\\b(' + ORDINAIS.join('|') + ')\\s+(capitulo|secao|parte|unidade|modulo)\\b'));
+  if (ordinalAntes) {
+    const numero = String(NUMEROS_EXTENSO[ordinalAntes[1]]);
+    return { tipo: ordinalAntes[2], numero, rotulo: ROTULO_SECAO[ordinalAntes[2]] + ' ' + numero };
   }
   const tema = t.match(/\b(?:parte|secao|trecho|capitulo)\s+(?:sobre|de|do|da)\s+(.+)$/);
   if (tema) {

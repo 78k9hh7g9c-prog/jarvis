@@ -69,7 +69,8 @@ function ehPedidoResumoEstudo(dados) {
   if (/^(resume|resumir|resuma|resumo)\s*$/.test(t)) return true;
   // "Ve do que se trata o capitulo um" citando o documento tambem e
   // pedido de resumo daquela parte, mesmo sem a palavra resumo.
-  if (/\b(capitulo|secao|parte)\s+(\d+|um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|primeiro|segundo|terceiro)\b/.test(t) &&
+  if ((/\b(capitulo|secao|parte)\s+(\d+|um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|primeiro|primeira|segundo|segunda|terceiro|terceira|quarto|quarta|quinto|quinta|sexto|sexta|setimo|setima|oitavo|oitava|nono|nona|decimo|decima)\b/.test(t) ||
+       /\b(primeiro|primeira|segundo|segunda|terceiro|terceira|quarto|quarta|quinto|quinta|sexto|sexta|setimo|setima|oitavo|oitava|nono|nona|decimo|decima)\s+(capitulo|secao|parte)\b/.test(t)) &&
       /\b(trata|fala|resume|resumo|explica|explicar)\b/.test(t)) return true;
   const pedeResumo = /\b(resume|resumir|resuma|resumo|resenha|sintetiza|sintese)\b/.test(t);
   const objetoEstudo = /\b(link|texto|estudo|artigo|paper|material|capitulo|aula|isso|esse|essa|este|esta|pdf)\b/.test(t);

@@ -122,10 +122,14 @@ function criarFluxoLeitura(deps) {
       await concluirAmpulheta();
       return true;
     }
+    // Anuncio diz o capitulo quando e capitulo (print da Lu: ela
+    // pediu o primeiro capitulo e o anuncio nao dizia qual parte).
+    const artigo = /^(seção|parte|unidade)\b/.test(estado.rotulo || '') ? 'a ' : 'o ';
     await enviarTextoUnico(sock, dados.chatId,
       '📚 *' + estado.livro.nome + '*' +
       (estado.titulo ? ' — ' + estado.titulo : '') +
-      '\nLendo em áudio, parte ' + (estado.parte + 1) + ' de ' + total + '.',
+      '\nLendo ' + (estado.rotulo ? artigo + estado.rotulo + ' ' : '') +
+      'em áudio, parte ' + (estado.parte + 1) + ' de ' + total + '.',
       msgOriginal, dados);
     let enviados = 0;
     const limite = Math.min(total, estado.parte + (loteMax || PARTES_POR_CHAMADA));
@@ -307,11 +311,13 @@ function criarFluxoLeitura(deps) {
       await concluirAmpulheta();
       return true;
     }
-    const fatia = leituraAudio.fatiaParaLeitura(estado.livro, dados.texto);
-    if (!fatia) {
+    const fatia = leituraAudio.fatiaParaLeitura(estado.livro, textoPedido);
+    if (!fatia || fatia.naoLocalizado) {
+      const artigoFatia = /^(seção|parte|unidade)\b/.test((fatia && fatia.rotulo) || '') ? 'a ' : 'o ';
       await responder(sock, dados,
-        'Não localizei essa parte no material legível de *' + estado.livro.nome +
-        '*, então não vou ler outra coisa fingindo que é ela. Pede outro capítulo. 🙄', msgOriginal);
+        'Não localizei ' + (fatia && fatia.rotulo ? artigoFatia + fatia.rotulo : 'essa parte') +
+        ' no material legível de *' + estado.livro.nome +
+        '*, então não vou ler o documento inteiro fingindo que é ele. Pede outro capítulo. 🙄', msgOriginal);
       await concluirAmpulheta();
       return true;
     }

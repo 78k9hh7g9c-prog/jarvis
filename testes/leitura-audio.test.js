@@ -174,6 +174,60 @@ test('resposta curta citada sai falada no Antonio; voz fora cai em texto', async
     /Não consegui gerar o áudio[\s\S]*Texto citado pra ouvir/);
 });
 
+// Print da Lu 2026-12-25 17:06: "leia o primeiro capitulo desse
+// livro mandando em audio" comecou o documento inteiro (45 partes).
+test('primeiro capitulo (frase do print): le so o capitulo 1 e anuncia', async () => {
+  const m = montarFluxo();
+  await m.fluxo.tratarLeitura(m.ctx(
+    'Eu quero que você leia o primeiro capítulo desse livro mandando em áudio',
+    { temDocumento: true }));
+  const textos = m.enviados.map((e) => e.texto || '').join('\n');
+  assert.match(textos, /Lendo o capítulo 1 em áudio, parte 1 de \d+\./);
+  const estado = m.armazem.carregar()['grupo-clube'];
+  const lido = estado.partes.join('\n');
+  assert.match(lido, /MARCADOR-UM/);
+  assert.ok(!lido.includes('MARCADOR-DOIS'), 'vazou capitulo 2');
+  assert.ok(!lido.includes('MARCADOR-TRES'), 'vazou capitulo 3');
+  assert.ok(m.enviados.some((e) => e.tipo === 'audio'));
+});
+
+test('segundo capitulo e capitulo terceiro leem so a fatia pedida', async () => {
+  for (const [pedido, marcador, anuncio] of [
+    ['le o segundo capitulo pra gente', 'MARCADOR-DOIS', /Lendo o capítulo 2 em áudio/],
+    ['le o capitulo terceiro pra gente', 'MARCADOR-TRES', /Lendo o capítulo 3 em áudio/]
+  ]) {
+    const m = montarFluxo();
+    await m.fluxo.tratarLeitura(m.ctx(pedido, { temDocumento: true }));
+    assert.match(m.enviados.map((e) => e.texto || '').join('\n'), anuncio);
+    const lido = m.armazem.carregar()['grupo-clube'].partes.join('\n');
+    assert.match(lido, new RegExp(marcador));
+    for (const outro of ['MARCADOR-UM', 'MARCADOR-DOIS', 'MARCADOR-TRES']) {
+      if (outro !== marcador) assert.ok(!lido.includes(outro), 'vazou ' + outro);
+    }
+  }
+});
+
+test('capitulo inexistente avisa honesto e nao le o documento inteiro', async () => {
+  const m = montarFluxo();
+  await m.fluxo.tratarLeitura(m.ctx('le o décimo capítulo pra gente',
+    { temDocumento: true }));
+  assert.strictEqual(m.enviados.filter((e) => e.tipo === 'audio').length, 0);
+  assert.match(m.enviados.map((e) => e.texto || '').join('\n'),
+    /Não localizei o capítulo 10[\s\S]*não vou ler o documento inteiro fingindo/);
+});
+
+test('leitura geral inalterada: livro inteiro, anuncio sem capitulo', async () => {
+  const m = montarFluxo();
+  await m.fluxo.tratarLeitura(m.ctx('le esse livro pra gente',
+    { temDocumento: true }));
+  assert.match(m.enviados.map((e) => e.texto || '').join('\n'),
+    /Lendo em áudio, parte 1 de \d+\./);
+  const lido = m.armazem.carregar()['grupo-clube'].partes.join('\n');
+  assert.match(lido, /MARCADOR-UM/);
+  assert.match(lido, /MARCADOR-DOIS/);
+  assert.match(lido, /MARCADOR-TRES/);
+});
+
 test('grupo sem chamar: silencio total no orquestrador', async () => {
   const { orquestrar } = require('../core/orquestrador');
   const enviados = [];

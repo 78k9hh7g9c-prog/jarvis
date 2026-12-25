@@ -45,6 +45,20 @@ test('detectar pedido: extenso, digito, subsecao e tema', () => {
   assert.strictEqual(detectarPedidoSecao('Resume pra mim'), null);
 });
 
+// Print da Lu 2026-12-25 17:06: "leia o primeiro capitulo" nao era
+// reconhecido e a leitura comecou o documento inteiro (45 partes).
+test('detectar pedido: ordinal antes e depois do tipo, ate decimo', () => {
+  assert.strictEqual(detectarPedidoSecao(
+    'Eu quero que você leia o primeiro capítulo desse livro mandando em áudio').numero, '1');
+  assert.strictEqual(detectarPedidoSecao('le o segundo capitulo').numero, '2');
+  assert.strictEqual(detectarPedidoSecao('le o capitulo terceiro').numero, '3');
+  assert.strictEqual(detectarPedidoSecao('resume a quarta secao').numero, '4');
+  assert.strictEqual(detectarPedidoSecao('le o decimo capitulo').numero, '10');
+  assert.strictEqual(detectarPedidoSecao('le a decima parte').rotulo, 'parte 10');
+  // Cardinal antes e artigo, nao numero: nao vira capitulo 1.
+  assert.strictEqual(detectarPedidoSecao('le um capitulo qualquer pra gente'), null);
+});
+
 for (const pedido of ['Ve doq se trata o capitulo um fazendo um resumo', 'resume o capitulo 1']) {
   test('capitulo um (' + pedido + ') resume so ele, com cabecalho', async () => {
     let promptVisto = '';
@@ -63,6 +77,19 @@ for (const pedido of ['Ve doq se trata o capitulo um fazendo um resumo', 'resume
   });
 }
 
+test('resumo do primeiro capitulo (ordinal antes) resume so ele', async () => {
+  let promptVisto = '';
+  const r = await resumirBuffer(documento(), {
+    mimetype: 'application/pdf', nomeArquivo: 'grande.pdf',
+    pedido: 'resume o primeiro capítulo pra mim',
+    gerarResumo: async (prompt) => { promptVisto = prompt; return 'Resumo do primeiro.'; }
+  });
+  assert.strictEqual(r.modo, 'secao');
+  assert.match(r.aviso, /Resumo do capítulo 1/);
+  assert.match(promptVisto, /MARCADOR-CAPITULO-UM/);
+  assert.ok(!promptVisto.includes('MARCADOR-CAPITULO-DOIS'), 'vazou capitulo 2');
+});
+
 test('capitulo inexistente avisa honesto e nao chama o modelo', async () => {
   let chamou = false;
   const r = await resumirBuffer(documento(), {
@@ -74,6 +101,13 @@ test('capitulo inexistente avisa honesto e nao chama o modelo', async () => {
   assert.strictEqual(r.resumo, '');
   assert.match(r.aviso, /Não localizei o capítulo 9/);
   assert.match(r.aviso, /Quer que eu resuma o documento todo/);
+  const r2 = await resumirBuffer(documento(), {
+    mimetype: 'application/pdf', nomeArquivo: 'grande.pdf',
+    pedido: 'resume o décimo capítulo',
+    gerarResumo: async () => { chamou = true; return 'inventado'; }
+  });
+  assert.strictEqual(chamou, false);
+  assert.match(r2.aviso, /Não localizei o capítulo 10/);
 });
 
 test('pedido geral continua resumindo o documento inteiro', async () => {
