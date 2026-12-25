@@ -4,7 +4,7 @@
 // diferentes / titulo generico continua mostrando opcoes.
 const test = require('node:test');
 const assert = require('node:assert');
-const busca = require('../apis/busca');
+const busca = require('../servicos/busca-midia');
 
 test('Evidencias: tres uploads da mesma musica baixa direto, melhor primeiro', () => {
   const d = busca.decidirMusica('evidencias de chitaozinho', [

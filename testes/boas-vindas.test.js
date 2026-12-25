@@ -13,7 +13,7 @@ process.env.GROQ_API_KEY = 'teste';
 delete process.env.GROQ_API_KEY_2;
 delete process.env.GROQ_API_KEY_3;
 
-const boasVindas = require('../core/boasVindas');
+const boasVindas = require('../core/conversa/boas-vindas');
 const orquestrador = require('../core/orquestrador');
 const { lerMensagem } = require('../whatsapp/leitor');
 
@@ -133,7 +133,7 @@ test('conversa comum nao dispara: bem-vindo sem chamar ele', () => {
   const sock = sockFake([]);
   // Mesmo com o alvo marcado (e o fallback de digitos do leitor
   // achando que marcaram o bot pelo DDD igual), sem chamar ele pelo
-  // nome/mencao real nao e pedido de boas-vindas.
+  // nome/mencao real nao e pedido de boasVindas.
   for (const texto of ['bem-vindo, @5511999990003!', 'dá bem-vinda a @5511999990003, gente']) {
     const dados = lerMensagem(sock, msgGrupo(texto, { mentionedJid: [ALVO] }));
     assert.ok(dados);

@@ -10,7 +10,7 @@ const path = require('path');
 process.env.JARVES_MEMORIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-foto-tmp-'));
 
 const foto = require('../servicos/foto');
-const logChamada = require('../core/logChamada');
+const logChamada = require('../core/log-chamada');
 
 test('baixarFoto cria a pasta tmp inexistente e nome nao tem numero', async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-base-'));

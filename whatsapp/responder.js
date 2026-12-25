@@ -3,7 +3,7 @@
 
 const fs = require('fs'); // Módulo nativo para ler arquivos de áudio do disco
 const pessoasUtil = require('./pessoas'); // Mencao de verdade e rede contra LID cru
-const pvMod = require('../core/pv');
+const pvMod = require('../core/conversa/pv');
 const segmentos = require('../linguagens/segmentos'); // Mensagens prontas de PV (com deboche)
 
 const TEMPO_PENDENTE = 5 * 60 * 60 * 1000; // Validade de 5 horas para respostas pendentes de continuação

@@ -10,7 +10,7 @@ process.env.DONA_NUMERO = '5511999990002';
 process.env.JARVES_MEMORIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-termos-'));
 process.env.GROQ_API_KEY = 'chave-teste';
 
-const { montarPromptResumoEstrito } = require('../servicos/resumoEstudo');
+const { montarPromptResumoEstrito } = require('../servicos/resumo-estudo');
 const { montarPerguntaFoto, INSTRUCAO_NOMES_FOTO } = require('../servicos/foto');
 const { REGRA_PRECISAO_TERMOS } = require('../core/orquestrador');
 

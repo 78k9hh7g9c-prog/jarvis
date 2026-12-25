@@ -18,7 +18,7 @@ delete process.env.RAPIDAPI_HOST_SEARCH;
 delete process.env.RAPIDAPI_URL_SEARCH;
 
 const letra = require('../servicos/letra');
-const busca = require('../apis/busca');
+const busca = require('../servicos/busca-midia');
 
 test('gatilhos de letra e traducao, sem roubar conversa comum', () => {
   assert.deepStrictEqual(letra.analisarPedidoLetra('Jarves, manda a letra de Evidências'), { querTraducao: false });
@@ -39,15 +39,15 @@ test('ponta a ponta: so letra, opcoes, oferta de traducao e traduzida direto', a
     require.cache[resolvido] = { id: resolvido, filename: resolvido, loaded: true, exports };
   }
   stub('../core/llm', { responder: async () => 'Resposta normal.' });
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => [], buscar: () => [], adicionarTroca: () => ({ ok: true }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null, buscarFatos: () => [], salvarFato: () => ({ ok: false }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '', buscarTemas: () => ({}), registrarFatoAprovado: () => ({ ok: true }),
     sincronizarComFatos: () => ({ ok: true }), limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });

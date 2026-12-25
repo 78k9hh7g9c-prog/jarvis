@@ -5,10 +5,10 @@ const test = require('node:test');
 const assert = require('node:assert');
 const zlib = require('zlib');
 
-const { lerLink, extrairTextoPdf } = require('../servicos/leituraLink');
-const { lerEResumirEstudo } = require('../servicos/resumoEstudo');
-const { verificarLink } = require('../apis/busca');
-const invariantes = require('../core/invariantes');
+const { lerLink, extrairTextoPdf } = require('../servicos/leitura-link');
+const { lerEResumirEstudo } = require('../servicos/resumo-estudo');
+const { verificarLink } = require('../assuntos/busca-factual');
+const invariantes = require('../core/regras/invariantes');
 // Orquestrador sem LLM de verdade (sem dotenv/Groq no ambiente de teste).
 const resolvidoLlm = require.resolve('../core/llm');
 require.cache[resolvidoLlm] = { id: resolvidoLlm, filename: resolvidoLlm, loaded: true, exports: { responder: async () => 'ok' } };

@@ -11,7 +11,7 @@ process.env.DONA_NUMERO = '5511999990002'; // ficticio
 process.env.DONA_NOME = 'Luares';
 process.env.JARVES_MEMORIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-log-'));
 
-const logChamada = require('../core/logChamada');
+const logChamada = require('../core/log-chamada');
 const { registrarErro } = require('../servicos/erros');
 
 const FONE = '5511999990001@s.whatsapp.net';
@@ -76,18 +76,18 @@ stub('../core/llm', {
     return 'Resposta normal.';
   }
 });
-stub('../apis/busca', { extrairLink: () => '', buscarFatos: async () => ({ trechos: [] }) });
-stub('../ferramentas/memoria/curta', {
+(function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({ extrairLink: () => '', buscarFatos: async () => ({ trechos: [] }) });
+stub('../memoria/curta', {
   buscarJanela: () => [], buscar: () => [],
   adicionarTroca: () => ({ ok: true }),
   limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
 });
-stub('../ferramentas/memoria/fatos', {
+stub('../memoria/fatos', {
   buscarDisputaAtiva: () => null, eContinuacaoDaDisputa: () => null,
   buscarFatos: () => [], salvarFato: () => ({ ok: false }),
   limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
 });
-stub('../ferramentas/memoria/temas', {
+stub('../memoria/temas', {
   buscarResumo: () => '', buscarTemas: () => ({}),
   registrarFatoAprovado: () => ({ ok: true }),
   sincronizarComFatos: () => ({ ok: true }),

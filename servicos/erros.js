@@ -4,7 +4,7 @@
 // linha carrega tipo + numero; sem stack gigante, sem segredo, sem
 // URL assinada, sem chatId/link/consulta nos extras.
 
-const logChamada = require('../core/logChamada');
+const logChamada = require('../core/log-chamada');
 
 // Extras seguros de mostrar: o resto (chatId, link, url, consulta,
 // videoId, chave...) nunca vai pro console.

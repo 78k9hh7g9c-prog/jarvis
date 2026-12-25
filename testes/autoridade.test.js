@@ -11,8 +11,8 @@ process.env.DONA_NOME = 'Luares';
 process.env.DONA_APELIDOS = 'Lu';
 process.env.JARVES_MEMORIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-autoridade-'));
 
-const autoridade = require('../core/autoridade');
-const { classificarLuares } = require('../core/luares');
+const autoridade = require('../core/regras/autoridade');
+const { classificarLuares } = require('../core/regras/luares');
 
 const FRASE_RECADO =
   'Se a Luares quiser isso, ela me pede direto. Recado de terceiro não vale como ordem dela. 🙄';
@@ -130,25 +130,25 @@ test('ponta a ponta: burla recusada sem LLM, aviso no PV com dedupe, dona ok', a
       return 'Resposta normal.';
     }
   });
-  stub('../apis/busca', {
+  (function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({
     extrairLink: () => '',
     buscarFatos: async () => ({ trechos: [] })
   });
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => [],
     buscar: () => [],
     adicionarTroca: (chatId, dados, resposta) => { trocas.push(resposta); return { ok: true }; },
     limparGrupo: () => { limpezas++; return { ok: true }; },
     limparTudo: () => { limpezas++; return { ok: true }; }
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null,
     buscarFatos: () => [],
     salvarFato: (...args) => { fatosChamados.push(args); return { ok: false }; },
     limparGrupo: () => { limpezas++; return { ok: true }; },
     limparTudo: () => { limpezas++; return { ok: true }; }
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '',
     buscarTemas: () => ({}),
     registrarFatoAprovado: () => ({ ok: true }),

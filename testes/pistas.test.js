@@ -108,28 +108,28 @@ test('regressao e2e: detalhado grupo 1663 chars, emoji nas pontas, sem corte', a
   corpo = corpo.slice(0, 1655).trim() + '\n\nResumo.';
   assert.ok(corpo.length >= 1660 && corpo.length <= 1670, 'corpo ~1663: ' + corpo.length);
   stub('../core/llm', { responder: async () => corpo });
-  stub('../apis/busca', {
+  (function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({
     extrairLink: () => '',
     buscarFatos: async () => ({ trechos: [{ titulo: 'Fotossíntese', trecho: 'A fotossíntese é o processo pelo qual plantas convertem luz, água e gás carbônico em glicose e oxigênio, sustentando quase toda a vida na Terra.', link: 'https://exemplo.test/foto' }] })
   });
-  stub('../apis/financeiro', {
+  stub('../assuntos/financeiro', {
     classificar: () => ({ financeiro: false, escopoCompraVenda: false, ativos: [] }),
     detectarTickerComTypo: () => null,
     FRASE_ESCOPO: 'fogem do escopo 😆',
     consultar: async () => ({ resultados: [], falhas: [], agora: new Date() }),
     formatarResposta: () => '', montarEvidencia: () => ''
   });
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => [], buscar: () => [],
     adicionarTroca: () => ({ ok: true }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null, buscarFatos: () => [],
     salvarFato: () => ({ ok: false }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '', buscarTemas: () => ({}),
     registrarFatoAprovado: () => ({ ok: true }),
     sincronizarComFatos: () => ({ ok: true }),

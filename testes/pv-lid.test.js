@@ -13,7 +13,7 @@ process.env.DONA_NOME = 'Luares';
 process.env.JARVES_MEMORIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-pv-lid-'));
 
 const pessoas = require('../whatsapp/pessoas');
-const pvMod = require('../core/pv');
+const pvMod = require('../core/conversa/pv');
 
 const LID = '222222222222222@lid';
 const PN = '5511999990007@s.whatsapp.net';
@@ -82,7 +82,7 @@ test('ponta a ponta: meu PV resolvido confirma; nao resolvido avisa sem colar', 
     require.cache[resolvido] = { id: resolvido, filename: resolvido, loaded: true, exports };
   }
   stub('../core/llm', { responder: async () => 'Resposta normal do LLM.' });
-  stub('../apis/busca', { extrairLink: () => '', buscarFatos: async () => ({ trechos: [] }) });
+  (function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({ extrairLink: () => '', buscarFatos: async () => ({ trechos: [] }) });
   const memoriaStub = {
     buscarJanela: () => [], buscar: () => [], adicionarTroca: () => ({ ok: true }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true }),
@@ -90,9 +90,9 @@ test('ponta a ponta: meu PV resolvido confirma; nao resolvido avisa sem colar', 
     salvarFato: () => ({ ok: false }), buscarResumo: () => '', buscarTemas: () => ({}),
     registrarFatoAprovado: () => ({ ok: true }), sincronizarComFatos: () => ({ ok: true })
   };
-  stub('../ferramentas/memoria/curta', memoriaStub);
-  stub('../ferramentas/memoria/fatos', memoriaStub);
-  stub('../ferramentas/memoria/temas', memoriaStub);
+  stub('../memoria/curta', memoriaStub);
+  stub('../memoria/fatos', memoriaStub);
+  stub('../memoria/temas', memoriaStub);
   delete require.cache[require.resolve('../core/orquestrador')];
   const { orquestrar } = require('../core/orquestrador');
   const { lerMensagem, definirInicio } = require('../whatsapp/leitor');

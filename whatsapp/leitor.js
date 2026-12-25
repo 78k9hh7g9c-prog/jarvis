@@ -2,7 +2,7 @@
 // Le a mensagem crua do WhatsApp, aplica filtros iniciais e devolve objeto padronizado.
 
 const pessoasUtil = require('./pessoas'); // Nome de exibicao e mencoes sem LID cru
-const pvMod = require('../core/pv'); // Pedido direto de continuar no PV
+const pvMod = require('../core/conversa/pv'); // Pedido direto de continuar no PV
 const chamadaMod = require('./chamada'); // Chamado de verdade x so citado (terceira pessoa)
 
 let INICIO = Date.now(); // Marca o instante de inicializacao para ignorar mensagens antigas

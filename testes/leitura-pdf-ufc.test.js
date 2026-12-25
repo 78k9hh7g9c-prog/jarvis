@@ -6,7 +6,7 @@ const zlib = require('zlib');
 const {
   lerLink, montarHeadersLeitura, mensagemFalhaLeitura,
   TIMEOUT_PADRAO_MS, TIMEOUT_CONEXAO_MS
-} = require('../servicos/leituraLink');
+} = require('../servicos/leitura-link');
 
 const resolver = async () => [{ address: '93.184.216.34', family: 4 }];
 const TEXTO = ('A contabilidade nasceu com a civilizacao e evoluiu com ela. ').repeat(6);

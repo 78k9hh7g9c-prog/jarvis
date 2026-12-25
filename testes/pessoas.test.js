@@ -142,25 +142,25 @@ test('ponta a ponta: Luares dona, lua e ambiguo com sock falso', async () => {
       return 'Entendido, @Marcelo HF. Pronto pra ajudar.';
     }
   });
-  stub('../apis/busca', {
+  (function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({
     extrairLink: () => '',
     buscarFatos: async () => ({ trechos: [{ titulo: 'Lua', trecho: 'A lua cheia e a fase em que o disco lunar aparece totalmente iluminado.', link: 'https://exemplo.test/lua' }] })
   });
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => [],
     buscar: () => [],
     adicionarTroca: (chatId, dados, resposta) => { trocas.push({ dados, resposta }); return { ok: true }; },
     limparGrupo: () => ({ ok: true }),
     limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null,
     buscarFatos: () => [],
     salvarFato: (...args) => { fatosChamados.push(args); return { ok: false }; },
     limparGrupo: () => ({ ok: true }),
     limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '',
     buscarTemas: () => ({}),
     registrarFatoAprovado: () => ({ ok: true }),

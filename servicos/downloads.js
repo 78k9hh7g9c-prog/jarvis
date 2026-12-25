@@ -8,7 +8,7 @@ const path = require('path'); // Modulo nativo para montar caminhos de arquivos
 const os = require('os'); // Modulo nativo para acessar o diretorio temporario do sistema
 const { buscarMidia, extrairIdYouTube } = require('../apis/midia'); // Consulta a API de midia e extrai ID do YouTube
 const { registrarErro } = require('./erros'); // Registra erros no console sem salvar em disco
-const { validarUrlPublica } = require('./urlSegura'); // Bloqueia SSRF (rede interna/localhost)
+const { validarUrlPublica } = require('./url-segura'); // Bloqueia SSRF (rede interna/localhost)
 
 const TIMEOUT_MINIMO_ARQUIVO_MS = 120000; // Minimo de 2 min para baixar o arquivo (1080p estourou 30s)
 

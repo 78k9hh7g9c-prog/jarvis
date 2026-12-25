@@ -9,14 +9,14 @@ const { conectar } = require('./whatsapp/conexao');
 const { lerMensagem } = require('./whatsapp/leitor');
 const { orquestrar, temPossivelComandoVozPara } = require('./core/orquestrador');
 const { registrarErro } = require('./servicos/erros');
-const logChamada = require('./core/logChamada'); // Log console: numero + tipo + fim/erro
+const logChamada = require('./core/log-chamada'); // Log console: numero + tipo + fim/erro
 const { enfileirar, jaProcessou } = require('./servicos/fila');
 
 // Memoria curta: janela situacional das 10 ultimas mensagens (so RAM).
 // Se falhar ao carregar, o bot segue sem ela em vez de cair.
 let curta = null;
 try {
-  curta = require('./ferramentas/memoria/curta');
+  curta = require('./memoria/curta');
 } catch (e) {
   console.error('[memoria] curta nao carregou:', e.message);
 }

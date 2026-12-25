@@ -1,13 +1,13 @@
-// Testes das memorias: node --test ferramentas/memoria/memoria.test.js
+// Testes das memorias: node --test memoria/memoria.test.js
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { criarCurta } = require('../ferramentas/memoria/curta');
-const { criarFatos } = require('../ferramentas/memoria/fatos');
-const { criarTemas } = require('../ferramentas/memoria/temas');
+const { criarCurta } = require('../memoria/curta');
+const { criarFatos } = require('../memoria/fatos');
+const { criarTemas } = require('../memoria/temas');
 const textoUtil = require('../core/texto');
 
 function pastaTemp() {

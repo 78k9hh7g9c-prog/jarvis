@@ -15,7 +15,7 @@ delete process.env.TMDB_API_KEY;
 
 const { ajustarEmojis, categoriaDoTema } = require('../linguagens/emoji');
 const { resolverLinguagem } = require('../linguagens');
-const ent = require('../entretenimento');
+const ent = require('../assuntos/entretenimento');
 
 test('emoji: categoria pelo assunto da pergunta+resposta, pontas diferentes', () => {
   const longa = 'Claro, a serie e um mix de humor acido.\n\nA trama acompanha o protagonista.';
@@ -147,15 +147,15 @@ test('ponta a ponta: foto citada + fala curta ambigua, fala citada, fala mais', 
     }
   });
   const janela = [{ quem: 'user', texto: 'E a indicacao da serie mais loka de natal vai pra esse', messageId: 'j1' }];
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => janela, buscar: () => [], adicionarTroca: () => ({ ok: true }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null, buscarFatos: () => [], salvarFato: () => ({ ok: false }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '', buscarTemas: () => ({}), registrarFatoAprovado: () => ({ ok: true }),
     sincronizarComFatos: () => ({ ok: true }), limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
@@ -164,7 +164,7 @@ test('ponta a ponta: foto citada + fala curta ambigua, fala citada, fala mais', 
     identificarMusicaNaFoto: async () => null
   });
   const consultasFatos = [];
-  stub('../apis/busca', {
+  (function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({
     buscarFatos: async (consulta) => {
       consultasFatos.push(consulta);
       return [{ titulo: 'Happy! serie', trecho: 'Happy! e uma serie com Christopher Meloni como Nick Sax.', link: 'https://exemplo.com/happy' }];

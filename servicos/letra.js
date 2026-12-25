@@ -1,5 +1,5 @@
 // servicos/letra.js
-// Letra de musica por nome: busca/certeza sao as mesmas do MP3 (apis/busca),
+// Letra de musica por nome: busca/certeza sao as mesmas do MP3 (servicos/busca-midia),
 // o audio e gerado pela API MP3 do env SO internamente para transcrever
 // (Groq Whisper) e o usuario recebe so o texto. Traducao pra portugues
 // via LLM Groq existente, traduzindo so o que a transcricao ouviu.

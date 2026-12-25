@@ -13,7 +13,7 @@ process.env.JARVES_MEMORIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-c
 process.env.GROQ_API_KEY = 'groq-teste';
 
 const { lerMensagem, definirInicio } = require('../whatsapp/leitor');
-const { classificarFinanceiro, criarFinanceiro } = require('../apis/financeiro');
+const { classificarFinanceiro, criarFinanceiro } = require('../assuntos/financeiro');
 const { montarConteudoUsuario } = require('../core/llm');
 const orq = require('../core/orquestrador');
 

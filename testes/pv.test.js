@@ -10,7 +10,7 @@ process.env.DONA_NUMERO = '5511999990002'; // ficticio
 process.env.DONA_NOME = 'Luares';
 process.env.JARVES_MEMORIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-pv-'));
 
-const pvMod = require('../core/pv');
+const pvMod = require('../core/conversa/pv');
 
 test('pedido direto, aceite, recusa e oferta do LLM', () => {
   for (const frase of ['Jarves, manda no PV', 'Jarves, manda no meu PV', 'continua no privado', 'me chama no PV', 'me chama no meu privado', 'segue no pv']) {
@@ -57,25 +57,25 @@ test('ponta a ponta: oferta, aceite, recusa, direto, falha e terceiro', async ()
       return 'Resposta normal.';
     }
   });
-  stub('../apis/busca', {
+  (function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({
     extrairLink: () => '',
     buscarFatos: async () => ({ trechos: [{ titulo: 'Assunto', trecho: 'Comeco da explicacao. detalhe RESTO-DO-ASSUNTO aqui no final.', link: 'https://exemplo.test/a' }] })
   });
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => [],
     buscar: () => [],
     adicionarTroca: () => ({ ok: true }),
     limparGrupo: () => ({ ok: true }),
     limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null,
     buscarFatos: () => [],
     salvarFato: () => ({ ok: false }),
     limparGrupo: () => ({ ok: true }),
     limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '',
     buscarTemas: () => ({}),
     registrarFatoAprovado: () => ({ ok: true }),

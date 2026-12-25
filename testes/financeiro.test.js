@@ -7,7 +7,7 @@ const assert = require('node:assert');
 const {
   criarFinanceiro, classificarFinanceiro, ehPedidoCompraVenda,
   descreverQuando, estadoMercado, FRASE_ESCOPO
-} = require('../apis/financeiro');
+} = require('../assuntos/financeiro');
 
 const AGORA = new Date('2026-12-23T18:00:00Z'); // quarta, 15h em Sao Paulo
 const CHAVES_FALSAS = {

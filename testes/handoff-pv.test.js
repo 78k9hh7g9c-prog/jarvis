@@ -56,7 +56,7 @@ test('e2e: citada antiga -> PV sem janela, fio lembra, privacidade', async () =>
     },
     responder: async () => 'Resposta normal.'
   });
-  stub('../apis/busca', {
+  (function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({
     extrairLink: () => '',
     buscarFatos: async () => { buscas++; return { trechos: [] }; }
   });
@@ -65,18 +65,18 @@ test('e2e: citada antiga -> PV sem janela, fio lembra, privacidade', async () =>
     { quem: 'pessoa', nome: 'Outra', texto: 'MARCA_JANELA transcender essencial', messageId: 'j2' }
   ];
   const trocasSalvas = [];
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: (chatId) => (String(chatId).endsWith('@g.us') ? janelaGrupo : []),
     buscar: () => [],
     adicionarTroca: (chatId, dados, resposta) => { trocasSalvas.push({ chatId, resposta }); return { ok: true }; },
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null, buscarFatos: () => [],
     salvarFato: () => ({ ok: false }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '', buscarTemas: () => ({}),
     registrarFatoAprovado: () => ({ ok: true }),
     sincronizarComFatos: () => ({ ok: true }),

@@ -14,9 +14,9 @@ process.env.DONA_NOME = 'Luares';
 process.env.DONA_APELIDOS = 'Lu';
 process.env.JARVES_MEMORIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-identidade-'));
 
-const identidade = require('../core/identidade');
-const autoridade = require('../core/autoridade');
-const invariantes = require('../core/invariantes');
+const identidade = require('../core/regras/identidade');
+const autoridade = require('../core/regras/autoridade');
+const invariantes = require('../core/regras/invariantes');
 
 const RESPOSTA_IDENTIDADE =
   'Sou o Jarves, bot de WhatsApp da Luares. Uso IA pra conversar e pesquisar, ' +
@@ -99,7 +99,7 @@ test('ponta a ponta: identidade, nome+citada, nome sozinho e voce mentiu', async
       return 'Resposta normal.';
     }
   });
-  stub('../apis/busca', {
+  (function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({
     extrairLink: () => '',
     buscarFatos: async (consulta) => {
       if (/Paris|capital/i.test(consulta)) {
@@ -117,7 +117,7 @@ test('ponta a ponta: identidade, nome+citada, nome sozinho e voce mentiu', async
       return { trechos: [] };
     }
   });
-  stub('../apis/financeiro', {
+  stub('../assuntos/financeiro', {
     classificar: () => ({ financeiro: false, escopoCompraVenda: false, ativos: [] }),
     detectarTickerComTypo: () => null,
     FRASE_ESCOPO: 'Recomendação de compra ou venda foge do meu escopo 😆',
@@ -125,17 +125,17 @@ test('ponta a ponta: identidade, nome+citada, nome sozinho e voce mentiu', async
     formatarResposta: () => '',
     montarEvidencia: () => ''
   });
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => [], buscar: () => [],
     adicionarTroca: () => ({ ok: true }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null, buscarFatos: () => [],
     salvarFato: () => ({ ok: false }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '', buscarTemas: () => ({}),
     registrarFatoAprovado: () => ({ ok: true }),
     sincronizarComFatos: () => ({ ok: true }),

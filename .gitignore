@@ -5,6 +5,8 @@ node_modules/
 auth/
 auth_info_baileys/
 memoria/*.json
+memoria/*.tmp
+memoria/*.corrompido.json
 downloads/
 tmp/
 temp/

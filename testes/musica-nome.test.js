@@ -16,7 +16,7 @@ delete process.env.RAPIDAPI_HOST_SEARCH;
 delete process.env.RAPIDAPI_URL_SEARCH;
 
 const downloads = require('../servicos/downloads');
-const busca = require('../apis/busca');
+const busca = require('../servicos/busca-midia');
 const midia = require('../apis/midia');
 
 test('gatilhos por nome, sem roubar conversa comum nem link', () => {
@@ -84,15 +84,15 @@ test('ponta a ponta: certeza baixa via API MP3, ambíguo pergunta, terceiro não
     require.cache[resolvido] = { id: resolvido, filename: resolvido, loaded: true, exports };
   }
   stub('../core/llm', { responder: async () => 'Resposta normal.' });
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => [], buscar: () => [], adicionarTroca: () => ({ ok: true }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null, buscarFatos: () => [], salvarFato: () => ({ ok: false }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '', buscarTemas: () => ({}), registrarFatoAprovado: () => ({ ok: true }),
     sincronizarComFatos: () => ({ ok: true }), limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });

@@ -41,7 +41,7 @@ cobre `.env` (e variantes), mas não o `.env.example`, que é seguro versionar
 porque não tem valor nenhum.
 
 Também ficam fora do repositório: a sessão do WhatsApp (`auth/`), o
-`qr.txt`, os JSON de memória em `ferramentas/memoria/` e arquivos temporários
+`qr.txt`, os JSON de memória em `memoria/` e arquivos temporários
 de download.
 
 ## Mapa de pastas
@@ -50,18 +50,21 @@ de download.
 |---|---|
 | `index.js` (raiz) | Ponto de entrada fino: conecta, recebe mensagens, deduplica, enfileira e entrega ao orquestrador. |
 | `config/` | Leitura do `.env` (`config.js`) e dados da dona vindos do ambiente (`dona.js`). Sem segredo escrito no código. |
-| `core/` | Cérebro e regras: orquestrador (decide o fluxo de cada mensagem), personalidade, travas e invariantes, autoridade/anti-burla, distinção de nomes citados, continuar no PV, cliente do LLM, refinador anti-alucinação e `texto.js` (normalização/opinião compartilhadas). |
+| `core/` | Cérebro e decisão: orquestrador (fluxo de cada mensagem), contrato único (tipo/formato/orçamento), pistas (genérico/leve/factual), personalidade, cliente do LLM, `log-chamada.js` e `texto.js` (normalização/opinião compartilhadas). |
+| `core/regras/` | Travas e identidade: travas, invariantes, fora-de-escopo, autoridade/anti-burla, identidade, Luares x lua e reconhecimento da dona. |
+| `core/conversa/` | Conversa: continuar no PV (`pv.js`), cartinha de boas-vindas e refinador anti-alucinação. |
 | `whatsapp/` | Borda com o Baileys: conexão/QR, leitura da mensagem, envio/resposta, pessoas e marcações (nome, telefone e LID) e a classificação chamado x citado. |
-| `apis/` | Clientes de serviços externos: busca factual (`fontes/`: Tavily, DuckDuckGo, Wikipedia), mídia/download e dados financeiros. |
-| `servicos/` | Serviços de apoio e funcionalidades: downloads, foto/visão, resumo de estudo, URL segura (anti-SSRF), fila e tratamento de erros. |
-| `ferramentas/memoria/` | Memórias do bot: `curta` (janela e trocas recentes), `fatos` (verdade e disputas), `temas` (organização por assunto) e `base` (persistência JSON compartilhada). Os dados ficam em JSON local, fora do repositório. |
-| `linguagens/` | Pós-ajustes de saída: formatação, emoji, LaTeX/matemática, programação e regras gerais de linguagem. |
+| `assuntos/` | Pastas de assuntos: cada tema pesquisa nos locais certos dele. `tecnologia/` (npm/PyPI, GitHub e documentação oficiais), `conscienciologia/` (sites oficiais), `entretenimento/` (obra: TVMaze/AniList/TMDB), `financeiro/` (cotação: brapi/Twelve/CoinGecko/BCB/AwesomeAPI), `gerais/` (fontes gerais, último degrau) e `busca-factual.js` (cascata pasta do assunto → gerais). |
+| `apis/` | Só clientes externos crus: mídia/download (`midia.js`) e fontes de busca (`fontes/`: Tavily, DuckDuckGo, Wikipedia). |
+| `servicos/` | Funcionalidades: downloads, busca de mídia por nome (`busca-midia.js`), letra, identificar música (Shazam), áudio (transcrever/resumir/traduzir/voz), foto/visão, leitura de link, resumo de estudo, URL segura (anti-SSRF), fila e tratamento de erros. |
+| `memoria/` | Memórias do bot: `curta` (janela e trocas recentes), `fatos` (verdade e disputas), `temas` (organização por assunto) e `base` (persistência JSON compartilhada, com migração automática dos JSON do caminho antigo `ferramentas/memoria/`). Os dados ficam em JSON local, fora do repositório. |
+| `linguagens/` | Pós-ajustes de saída: formatação, emoji, LaTeX/matemática, programação, segmentos protegidos (código/LaTeX) e regras gerais de linguagem. |
 | `testes/` | Testes automatizados (`*.test.js`), um arquivo por área sensível. |
 
 ## Convenções
 
 - Cada pasta guarda só a sua responsabilidade; lógica compartilhada mora num
-  módulo só (por exemplo `core/texto.js` e `ferramentas/memoria/base.js`),
+  módulo só (por exemplo `core/texto.js` e `memoria/base.js`),
   em vez de repetida em vários lugares.
 - Mensagens prontas do código terminam com o emoji de deboche definido no
   projeto; respostas normais do modelo não levam esse emoji.

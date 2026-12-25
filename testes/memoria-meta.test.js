@@ -25,22 +25,22 @@ test('e2e memoria/meta: sem busca, sem recusa de fonte, retencao honesta', async
       return { texto: 'Pois é, direto ao ponto dessa vez.', finishReason: 'stop' };
     }
   });
-  stub('../apis/busca', {
+  (function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({
     extrairLink: () => '',
     buscarFatos: async () => { chamadasBusca++; return { trechos: [] }; }
   });
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => janela,
     buscar: () => trocas,
     adicionarTroca: () => ({ ok: true }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null, buscarFatos: () => [],
     salvarFato: () => ({ ok: false }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '', buscarTemas: () => ({}),
     registrarFatoAprovado: () => ({ ok: true }),
     sincronizarComFatos: () => ({ ok: true }),

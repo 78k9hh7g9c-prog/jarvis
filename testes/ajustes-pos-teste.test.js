@@ -6,8 +6,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const pessoasUtil = require('../whatsapp/pessoas');
-const financeiro = require('../apis/financeiro');
-const pvMod = require('../core/pv');
+const financeiro = require('../assuntos/financeiro');
+const pvMod = require('../core/conversa/pv');
 
 const LID_DAN = '777777777777777@lid';
 const PN_DAN = '5511999990010@s.whatsapp.net';
@@ -103,8 +103,8 @@ test('ponta a ponta: PETR4v pergunta e sim cota; PV nao cai em resumo; oi marca 
       return 'Resposta normal.';
     }
   });
-  stub('../apis/busca', { extrairLink: () => '', buscarFatos: async () => ({ trechos: [] }) });
-  stub('../apis/financeiro', {
+  (function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({ extrairLink: () => '', buscarFatos: async () => ({ trechos: [] }) });
+  stub('../assuntos/financeiro', {
     classificar: financeiro.classificar,
     detectarTickerComTypo: financeiro.detectarTickerComTypo,
     FRASE_ESCOPO: financeiro.FRASE_ESCOPO,
@@ -116,19 +116,19 @@ test('ponta a ponta: PETR4v pergunta e sim cota; PV nao cai em resumo; oi marca 
       consulta.resultados.map((r) => r.simbolo + ': R$ 41,00 (fonte de teste)').join('\n'),
     montarEvidencia: () => ''
   });
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => [{ remetente: PN_DAN, nome: "Dan Vall'Raz", texto: 'oi gente' }],
     buscar: () => [],
     adicionarTroca: () => ({ ok: true }),
     limparGrupo: () => ({ ok: true }),
     limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null, buscarFatos: () => [],
     salvarFato: () => ({ ok: false }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '', buscarTemas: () => ({}),
     registrarFatoAprovado: () => ({ ok: true }),
     sincronizarComFatos: () => ({ ok: true }),

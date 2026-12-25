@@ -12,8 +12,8 @@ process.env.DONA_NUMERO = '5511999990002';
 process.env.JARVES_MEMORIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-resumo-teto-'));
 process.env.GROQ_API_KEY = 'chave-teste';
 
-const { resumirBuffer, prepararBaseResumo, LIMITE_AMOSTRA_PDF } = require('../servicos/resumoEstudo');
-const { extrairOutlinePdf } = require('../servicos/leituraLink');
+const { resumirBuffer, prepararBaseResumo, LIMITE_AMOSTRA_PDF } = require('../servicos/resumo-estudo');
+const { extrairOutlinePdf } = require('../servicos/leitura-link');
 
 function pdfComTexto(texto, extra = '') {
   const escapado = texto.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
@@ -103,15 +103,15 @@ test('alvo: documento recente vence link antigo e resume nunca e letra', async (
     const resolvido = require.resolve(caminho);
     require.cache[resolvido] = { id: resolvido, filename: resolvido, loaded: true, exports };
   };
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => janela, buscar: () => [], adicionarTroca: () => ({ ok: true }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null, buscarFatos: () => [], salvarFato: () => ({ ok: false }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '', buscarTemas: () => ({}), registrarFatoAprovado: () => ({ ok: true }),
     sincronizarComFatos: () => ({ ok: true }), limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });

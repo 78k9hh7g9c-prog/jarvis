@@ -14,7 +14,7 @@ process.env.RAPIDAPI_KEY = 'chave-teste';
 delete process.env.RAPIDAPI_HOST_SHAZAM;
 delete process.env.RAPIDAPI_URL_SHAZAM;
 
-const identificar = require('../servicos/identificarMusica');
+const identificar = require('../servicos/identificar-musica');
 
 test('gatilho: aponta pra esta musica, conversa comum nao dispara', () => {
   for (const frase of [
@@ -168,7 +168,7 @@ function stub(caminho, exports) {
 }
 stub('../core/llm', { responder: async () => 'Resposta normal.' });
 let buscaMusicaResultado = { opcoes: [] };
-stub('../apis/busca', {
+(function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({
   extrairLink: () => '',
   buscarFatos: async () => ({ trechos: [] }),
   buscarMusica: async () => buscaMusicaResultado,
@@ -181,17 +181,17 @@ stub('../servicos/letra', {
     idioma: 'portuguese'
   })
 });
-stub('../ferramentas/memoria/curta', {
+stub('../memoria/curta', {
   buscarJanela: () => [], buscar: () => [],
   adicionarTroca: () => ({ ok: true }),
   limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
 });
-stub('../ferramentas/memoria/fatos', {
+stub('../memoria/fatos', {
   buscarDisputaAtiva: () => null, eContinuacaoDaDisputa: () => null,
   buscarFatos: () => [], salvarFato: () => ({ ok: false }),
   limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
 });
-stub('../ferramentas/memoria/temas', {
+stub('../memoria/temas', {
   buscarResumo: () => '', buscarTemas: () => ({}),
   registrarFatoAprovado: () => ({ ok: true }),
   sincronizarComFatos: () => ({ ok: true }),

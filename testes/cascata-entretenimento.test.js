@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 delete process.env.TMDB_API_KEY;
-const ent = require('../entretenimento');
+const ent = require('../assuntos/entretenimento');
 
 function resposta(dados, ok = true) {
   return { ok, json: async () => dados };

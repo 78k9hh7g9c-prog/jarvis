@@ -18,10 +18,10 @@ delete process.env.RAPIDAPI_HOST_SEARCH;
 delete process.env.RAPIDAPI_URL_SEARCH;
 
 const letra = require('../servicos/letra');
-const busca = require('../apis/busca');
+const busca = require('../servicos/busca-midia');
 const foto = require('../servicos/foto');
-const { lerLink, TIMEOUT_PADRAO_MS } = require('../servicos/leituraLink');
-const { resumirBuffer } = require('../servicos/resumoEstudo');
+const { lerLink, TIMEOUT_PADRAO_MS } = require('../servicos/leitura-link');
+const { resumirBuffer } = require('../servicos/resumo-estudo');
 
 const TEXTO_LONGO = ('O estudo analisou dados de campo durante dois anos e concluiu que o metodo funciona bem. ').repeat(6);
 function pdfComTexto(texto) {
@@ -89,15 +89,15 @@ test('ponta a ponta: print letra, sem foto pergunta, nome explicito vence, tenta
   }
   stub('../core/llm', { responder: async (prompt) => String(prompt).includes('metodo funciona') ? 'Resumo do documento.' : 'Resposta normal.' });
   const janela = [];
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => janela, buscar: () => [], adicionarTroca: () => ({ ok: true }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null, buscarFatos: () => [], salvarFato: () => ({ ok: false }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => '', buscarTemas: () => ({}), registrarFatoAprovado: () => ({ ok: true }),
     sincronizarComFatos: () => ({ ok: true }), limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });

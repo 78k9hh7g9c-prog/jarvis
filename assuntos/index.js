@@ -4,11 +4,13 @@
 // conferir e o que nao afirmar sem base. Precisao vem de consultar
 // nos locais certos do assunto, nao de memoria nem de blog aleatorio.
 //
-// Assuntos com dono proprio JA existentes (nao duplicar aqui):
+// Todo assunto mora aqui dentro:
+// - tecnologia/, conscienciologia/ (fonte oficial primeiro)
 // - entretenimento/ (obra: TVMaze/AniList/TMDB, cascata propria)
-// - apis/financeiro.js (cotacao: brapi/Twelve/CoinGecko/BCB/AwesomeAPI)
+// - financeiro/ (cotacao: brapi/Twelve/CoinGecko/BCB/AwesomeAPI)
+// - gerais/ (fontes gerais, ultimo degrau)
 // Este registro so roteia os assuntos de fonte oficial abaixo; obra
-// e financeiro continuam nos modulos deles e nao sao detectados aqui.
+// e financeiro tem fluxo proprio e nao sao detectados aqui.
 
 const tecnologia = require('./tecnologia');
 const conscienciologia = require('./conscienciologia');
@@ -21,8 +23,8 @@ const PASTAS = [conscienciologia, tecnologia];
 const PASTA_GERAIS = gerais;
 
 const ASSUNTOS_COM_DONO_PROPRIO = [
-  { assunto: 'entretenimento', onde: 'entretenimento/' },
-  { assunto: 'financeiro', onde: 'apis/financeiro.js' }
+  { assunto: 'entretenimento', onde: 'assuntos/entretenimento/' },
+  { assunto: 'financeiro', onde: 'assuntos/financeiro/' }
 ];
 
 // Detecta a pasta do assunto no pedido + citada/fio. A citada antiga

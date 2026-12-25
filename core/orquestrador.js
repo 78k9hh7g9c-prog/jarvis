@@ -23,38 +23,40 @@ function tentarCarregar(caminho) {
 }
 
 const textoUtil = require('./texto'); // Normalizar/opiniao compartilhados
-const luaresMod = require('./luares'); // Luares (dona) x lua/luar (astro)
-const autoridade = require('./autoridade'); // Recado da dona nao e autorizacao; interno barrado antes do LLM
-const identidade = require('./identidade'); // Verdade sobre quem ele e; acusacao confere, nao se defende no automatico
-const pvMod = require('./pv'); // Continuar no PV de verdade: pedido, aceite, recusa, oferta
-const boasVindas = require('./boasVindas'); // Cartinha manual de boas-vindas (texto da dona)
+const luaresMod = require('./regras/luares'); // Luares (dona) x lua/luar (astro)
+const autoridade = require('./regras/autoridade'); // Recado da dona nao e autorizacao; interno barrado antes do LLM
+const identidade = require('./regras/identidade'); // Verdade sobre quem ele e; acusacao confere, nao se defende no automatico
+const pvMod = require('./conversa/pv'); // Continuar no PV de verdade: pedido, aceite, recusa, oferta
+const boasVindas = require('./conversa/boas-vindas'); // Cartinha manual de boas-vindas (texto da dona)
 const pessoasUtil = require('../whatsapp/pessoas'); // Nome de exibicao e mencoes
-const logChamada = require('./logChamada'); // Log de console: numero + tipo, sem texto/link
-const obraMod = require('../entretenimento');
+const logChamada = require('./log-chamada'); // Log de console: numero + tipo, sem texto/link
+const obraMod = require('../assuntos/entretenimento');
 const pistas = require('./pistas'); // Porta de saida factual + cache de assunto
 const contratoMod = require('./contrato'); // Contrato unico: tipo/formato/orcamento/completude
 const assuntosMod = require('../assuntos'); // Pastas de assuntos: fonte principal/precisao por tema
 const segmentos = require('../linguagens/segmentos'); // Codigo/LaTeX protegidos
 const cacheAssunto = pistas.criarCacheAssunto(); // Base factual por chat+remetente (horas) // Obra/fontes/contexto: foto citada + fala, TVMaze/AniList/TMDB, base factual
 
-const travas = tentarCarregar('./travas'); // Limpeza e travas de permissao/formato
-const invariantesMod = tentarCarregar('./invariantes'); // Trava final de formato, base, contradicoes e links
-const donaMod = tentarCarregar('./dona'); // Identificacao da dona do bot
+const travas = tentarCarregar('./regras/travas'); // Limpeza e travas de permissao/formato
+const invariantesMod = tentarCarregar('./regras/invariantes'); // Trava final de formato, base, contradicoes e links
+const donaMod = tentarCarregar('./regras/dona'); // Identificacao da dona do bot
 const donaConfig = tentarCarregar('../config/dona'); // Mensagens padrao de permissao
-const nonGoals = tentarCarregar('./non-goals'); // Bloqueio de pedidos fora do escopo
+const nonGoals = tentarCarregar('./regras/fora-de-escopo'); // Bloqueio de pedidos fora do escopo
 const fotoServico = tentarCarregar('../servicos/foto'); // Leitura visual de imagem via Groq Vision
-const resumoEstudoMod = tentarCarregar('../servicos/resumoEstudo'); // Leitura e resumo estrito de estudo/link
-const refinadorMod = tentarCarregar('./refinador'); // Refinamento anti-alucinacao (ate 3 trechos, max 5000 chars)
+const resumoEstudoMod = tentarCarregar('../servicos/resumo-estudo'); // Leitura e resumo estrito de estudo/link
+const refinadorMod = tentarCarregar('./conversa/refinador'); // Refinamento anti-alucinacao (ate 3 trechos, max 5000 chars)
 const errosMod = tentarCarregar('../servicos/erros'); // Registro centralizado de falhas
-const curta = tentarCarregar('../ferramentas/memoria/curta'); // Janela situacional + trocas com o bot
-const fatos = tentarCarregar('../ferramentas/memoria/fatos'); // Dono da verdade e da disputa
-const temas = tentarCarregar('../ferramentas/memoria/temas'); // Apresentacao por tema de fatos aprovados
+const curta = tentarCarregar('../memoria/curta'); // Janela situacional + trocas com o bot
+const fatos = tentarCarregar('../memoria/fatos'); // Dono da verdade e da disputa
+const temas = tentarCarregar('../memoria/temas'); // Apresentacao por tema de fatos aprovados
 const downloads = tentarCarregar('../servicos/downloads'); // Execucao e limpeza de downloads
 const letraMod = tentarCarregar('../servicos/letra'); // Letra por nome: transcreve internamente, manda so texto
-const identificarMod = tentarCarregar('../servicos/identificarMusica'); // "Que musica e essa?" no audio: Shazam + fallback pela letra
+const identificarMod = tentarCarregar('../servicos/identificar-musica'); // "Que musica e essa?" no audio: Shazam + fallback pela letra
 const audioMod = tentarCarregar('../servicos/audio'); // Transcrever/resumir/traduzir audio, continuacao e comando de voz
-const busca = tentarCarregar('../apis/busca'); // Busca de midia e busca factual em cadeia
-const financeiro = tentarCarregar('../apis/financeiro'); // Cotacao/economia estruturada (brapi, Twelve, CoinGecko, BCB)
+const buscaMidia = tentarCarregar('../servicos/busca-midia'); // Busca de midia p/ download (musica/video por nome)
+const buscaFactual = tentarCarregar('../assuntos/busca-factual'); // Busca factual: pasta do assunto -> fontes gerais
+const busca = (buscaMidia || buscaFactual) ? { ...(buscaMidia || {}), ...(buscaFactual || {}) } : null; // Visao unica p/ os fluxos
+const financeiro = tentarCarregar('../assuntos/financeiro'); // Cotacao/economia estruturada (brapi, Twelve, CoinGecko, BCB)
 const linguagensMod = tentarCarregar('../linguagens'); // Resolucao e pos-ajuste de linguagem
 
 // Subida visivel no console da hospedagem: quais modulos opcionais
@@ -116,7 +118,7 @@ const EXPIRACAO_DOCUMENTO_MS = 2 * 60 * 60 * 1000;
 // continuacao, e a varredura na subida limpa o que ja expirou.
 let armazemPendentes = null;
 try {
-  const baseMemoria = require('../ferramentas/memoria/base');
+  const baseMemoria = require('../memoria/base');
   armazemPendentes = baseMemoria.criarArmazemJson(baseMemoria.caminhoMemoria('pendentes.json'));
   const salvos = armazemPendentes.carregar();
   for (const [chave, valor] of Object.entries(salvos.pendentes || {})) {
@@ -166,7 +168,7 @@ function salvarPendentes() {
 const JANELA_AVISO_BURLA_MS = 6 * 60 * 60 * 1000;
 let armazemAvisosBurla = null;
 try {
-  const baseMemoria = require('../ferramentas/memoria/base');
+  const baseMemoria = require('../memoria/base');
   armazemAvisosBurla = baseMemoria.criarArmazemJson(baseMemoria.caminhoMemoria('avisos-burla.json'));
 } catch (e) {
   console.error('[autoridade] avisos de burla nao carregaram:', e.message);
@@ -1110,7 +1112,7 @@ function temPendenteDownloadPara(dados) {
   return false;
 }
 
-// Normaliza os itens crus retornados por apis/busca.js em { titulo, trecho, link }
+// Normaliza os itens crus retornados pela busca factual em { titulo, trecho, link }
 function normalizarResultadosBusca(retornoBusca) {
   const listaBruta = Array.isArray(retornoBusca)
     ? retornoBusca
@@ -1142,7 +1144,7 @@ function normalizarResultadosBusca(retornoBusca) {
     .filter(Boolean); // Remove entradas nulas
 }
 
-// Executa busca factual no apis/busca.js, refina ate 3 trechos e prepara metadados para as invariantes
+// Executa busca factual (assuntos/busca-factual.js), refina ate 3 trechos e prepara metadados para as invariantes
 async function prepararBaseFactual(textoConsulta, chaveCache, opcoesBusca = {}) {
   const estado = {
     blocoRefinado: '',
@@ -1166,11 +1168,11 @@ async function prepararBaseFactual(textoConsulta, chaveCache, opcoesBusca = {}) 
     }
   }
 
-  let retornoBusca = null; // Guarda resposta bruta do apis/busca.js
+  let retornoBusca = null; // Guarda resposta bruta da busca factual
   try {
     if (typeof busca.buscarFatos === 'function') {
       // fontePreferida: pasta do assunto despacha pra fonte principal
-      // oficial antes da busca generica (cascata em apis/busca.js).
+      // oficial antes da busca generica (cascata em assuntos/busca-factual.js).
       retornoBusca = await busca.buscarFatos(consulta, 3, opcoesBusca);
     } else if (typeof busca.buscarWeb === 'function') {
       retornoBusca = await busca.buscarWeb(consulta); // Alternativa de busca web

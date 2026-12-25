@@ -156,11 +156,11 @@ test('e2e contrato: dolar->conta, soma truncada completa, promise sem busca, lev
       return { texto: 'Resposta leve normal, sem fato novo.', finishReason: 'stop' };
     }
   });
-  stub('../apis/busca', {
+  (function (s) { stub('../servicos/busca-midia', s); stub('../assuntos/busca-factual', s); })({
     extrairLink: () => '',
     buscarFatos: async () => { chamadasBusca++; return { trechos: [] }; }
   });
-  stub('../apis/financeiro', {
+  stub('../assuntos/financeiro', {
     classificar: (texto) => {
       classificacoesFinanceiro.push(texto);
       if (/dolar|dólar/i.test(texto)) {
@@ -174,19 +174,19 @@ test('e2e contrato: dolar->conta, soma truncada completa, promise sem busca, lev
     formatarResposta: () => '💰 dólar: compra R$ 5,65, variação do dia +0,06%. 📈',
     montarEvidencia: () => ''
   });
-  stub('../ferramentas/memoria/curta', {
+  stub('../memoria/curta', {
     buscarJanela: () => { leiturasJanela++; return [{ remetente: 'x', nome: 'Alguém', texto: 'MARCA_JANELA conversa antiga' }]; },
     buscar: () => [{ quem: 'bot', texto: 'MARCA_CURTA troca antiga' }],
     adicionarTroca: () => ({ ok: true }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/fatos', {
+  stub('../memoria/fatos', {
     buscarDisputaAtiva: () => null,
     buscarFatos: () => [{ texto: 'MARCA_FATO fato aprovado' }],
     salvarFato: () => ({ ok: false }),
     limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
   });
-  stub('../ferramentas/memoria/temas', {
+  stub('../memoria/temas', {
     buscarResumo: () => 'MARCA_TEMA resumo de tema',
     buscarTemas: () => ({}),
     registrarFatoAprovado: () => ({ ok: true }),

@@ -6,7 +6,7 @@ const assert = require('node:assert');
 
 const assuntos = require('../assuntos');
 const contrato = require('../core/contrato');
-const busca = require('../apis/busca');
+const busca = require('../assuntos/busca-factual');
 
 const CITADA_BAILEYS = 'Baileys é uma biblioteca Node.js. Instalacao: ' +
   'npm i @adiwajshing/baileys (ou a versao 2.x). Uso tipico: conectar.';
