@@ -5,7 +5,7 @@
 // nos locais certos do assunto, nao de memoria nem de blog aleatorio.
 //
 // Todo assunto mora aqui dentro:
-// - tecnologia/, conscienciologia/, ecologia/ (fonte oficial primeiro)
+// - tecnologia/, conscienciologia/, ecologia/, direito/ (fonte oficial primeiro)
 // - entretenimento/ (obra: TVMaze/AniList/TMDB, cascata propria)
 // - financeiro/ (cotacao: brapi/Twelve/CoinGecko/BCB/AwesomeAPI)
 // - gerais/ (fontes gerais, ultimo degrau)
@@ -15,16 +15,18 @@
 const tecnologia = require('./tecnologia');
 const conscienciologia = require('./conscienciologia');
 const ecologia = require('./ecologia');
+const direito = require('./direito');
 const gerais = require('./gerais');
 
 // Ordem de roteamento: assunto nomeado especifico primeiro.
 // gerais/ e o ultimo degrau: assunto sem pasta, ou pasta propria
 // que nao achou base, cai nas fontes gerais.
-const PASTAS = [conscienciologia, tecnologia, ecologia];
+const PASTAS = [conscienciologia, tecnologia, direito, ecologia];
 const NOME_PASTA = new Map([
   [conscienciologia, 'conscienciologia'],
   [tecnologia, 'tecnologia'],
-  [ecologia, 'ecologia']
+  [ecologia, 'ecologia'],
+  [direito, 'direito']
 ]);
 const PASTA_GERAIS = gerais;
 
@@ -89,5 +91,5 @@ function instrucaoPrecisao(info, temBase) {
 module.exports = {
   PASTAS, PASTA_GERAIS, ASSUNTOS_COM_DONO_PROPRIO,
   detectarAssunto, buscarFontePrincipal, buscarFontesGerais,
-  instrucaoPrecisao, tecnologia, conscienciologia, ecologia, gerais
+  instrucaoPrecisao, tecnologia, conscienciologia, ecologia, direito, gerais
 };
