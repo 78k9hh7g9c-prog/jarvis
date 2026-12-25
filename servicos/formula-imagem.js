@@ -11,7 +11,17 @@ const segmentos = require('../linguagens/segmentos');
 const MAX_FORMULAS = 3; // imagem e complemento, nao album
 const MAX_CHARS_FORMULA = 600;
 const LARGURA_MAX = 1280; // legivel no celular sem arquivo gigante
-const LARGURA_MIN = 440;
+const LARGURA_MIN = 720;
+// Previa do WhatsApp corta/zooma imagem muito larga e fina (teste ao
+// vivo: integral em passos saiu 1280x131 e so abrindo via inteira).
+// Canvas nunca passa de 2:1: formula longa quebra em linhas no sinal
+// de igual e, se ainda sobrar largura, ganha respiro vertical branco.
+const PROPORCAO_MAX = 2; // largura:altura
+// So quebra em linhas a formula realmente longa; a moderadamente
+// larga (Bhaskara, integral curta) fica numa linha com respiro
+// vertical, sem separar o x do resto a toa.
+const PROPORCAO_QUEBRA = 3.6;
+const MAX_LINHAS = 4;
 
 // Comandos que so fazem sentido desenhados (fracao empilhada, integral
 // com limites, matriz...). Formula simples (E = mc^2, x^2+1) fica so
@@ -94,38 +104,147 @@ function carregarMotor() {
   return motor;
 }
 
+// Pontos onde da pra quebrar a formula em linhas sem cortar simbolo:
+// sinal de relacao (=, \approx, \Rightarrow...) no nivel de fora, e
+// + / - tambem de fora como reserva. Dentro de {} () [] ou de
+// \begin...\end (matriz, cases) nunca quebra.
+const RE_OPERADOR_RELACAO = /^\\(approx|Rightarrow|rightarrow|Leftrightarrow|equiv|leq|geq|neq|le|ge|ne|to)\b/;
+
+function pontosDeQuebra(latex) {
+  const relacao = [];
+  const soma = [];
+  let chaves = 0; let parenteses = 0; let ambientes = 0;
+  for (let i = 0; i < latex.length; i++) {
+    const c = latex[i];
+    if (c === '\\') {
+      const resto = latex.slice(i);
+      if (/^\\begin\{/.test(resto)) ambientes++;
+      else if (/^\\end\{/.test(resto)) ambientes = Math.max(0, ambientes - 1);
+      else if (!chaves && !parenteses && !ambientes && RE_OPERADOR_RELACAO.test(resto)) {
+        relacao.push(i);
+      }
+      // Pula o nome do comando pra nao ler letra dele como simbolo.
+      const cmd = resto.match(/^\\[a-zA-Z]+/);
+      if (cmd) i += cmd[0].length - 1;
+      continue;
+    }
+    if (c === '{') chaves++;
+    else if (c === '}') chaves = Math.max(0, chaves - 1);
+    else if (c === '(' || c === '[') parenteses++;
+    else if (c === ')' || c === ']') parenteses = Math.max(0, parenteses - 1);
+    else if (!chaves && !parenteses && !ambientes) {
+      if (c === '=' && !/[<>!]/.test(latex[i - 1] || '')) relacao.push(i);
+      else if ((c === '+' || c === '-') && i > 0 &&
+        !/[=<>+\-*/^(,]$/.test(latex.slice(0, i).trimEnd())) soma.push(i);
+    }
+  }
+  return { relacao, soma };
+}
+
+// Formula em N linhas no ambiente aligned, quebrando nos pontos dados
+// (o operador fica no comeco da linha seguinte, alinhado pelo &).
+function quebrarEmLinhas(latex, nLinhas) {
+  if (nLinhas < 2) return '';
+  // Ja multiline ou com alinhamento proprio: nao mexe.
+  if (/\\\\|&/.test(latex)) return '';
+  const { relacao, soma } = pontosDeQuebra(latex);
+  const pontos = relacao.length >= nLinhas - 1
+    ? relacao
+    : [...relacao, ...soma].sort((a, b) => a - b);
+  if (pontos.length < nLinhas - 1) return '';
+  // Escolhe as quebras mais bem distribuidas ao longo da formula.
+  const escolhidos = [];
+  for (let k = 1; k < nLinhas; k++) {
+    const alvo = latex.length * k / nLinhas;
+    let melhor = null;
+    for (const p of pontos) {
+      if (escolhidos.includes(p)) continue;
+      if (melhor === null || Math.abs(p - alvo) < Math.abs(melhor - alvo)) melhor = p;
+    }
+    if (melhor === null) return '';
+    escolhidos.push(melhor);
+  }
+  escolhidos.sort((a, b) => a - b);
+  const linhas = [];
+  let inicio = 0;
+  for (const p of [...escolhidos, latex.length]) {
+    linhas.push(latex.slice(inicio, p).trim());
+    inicio = p;
+  }
+  if (linhas.some((l) => !l)) return '';
+  const alinhadas = linhas.map((linha) => {
+    if (/^(=|\\approx|\\Rightarrow|\\rightarrow|\\Leftrightarrow|\\equiv|\\leq|\\geq|\\neq|\\le|\\ge|\\ne|\\to)\b/.test(linha) ||
+        linha.startsWith('=')) return '&' + linha;
+    if (/^[+-]/.test(linha)) return '&\\quad ' + linha;
+    // Primeira relacao da linha vira o ponto de alinhamento.
+    const { relacao: dentro } = pontosDeQuebra(linha);
+    if (dentro.length) return linha.slice(0, dentro[0]) + '&' + linha.slice(dentro[0]);
+    return linha;
+  });
+  return '\\begin{aligned} ' + alinhadas.join(' \\\\ ') + ' \\end{aligned}';
+}
+
+// LaTeX -> desenho SVG do MathJax { interior, x, y, w, h } ou null.
+function desenharSvg(latex) {
+  const { adaptor, documento } = carregarMotor();
+  const no = documento.convert(latex, { display: true });
+  const svg = adaptor.innerHTML(no);
+  // MathJax marca erro de sintaxe com merror/data-mjx-error: nao manda
+  // imagem de erro, cai no texto legivel.
+  if (!svg || /merror|data-mjx-error/.test(svg)) return null;
+  const vb = svg.match(/viewBox="([\d.-]+) ([\d.-]+) ([\d.]+) ([\d.]+)"/);
+  if (!vb) return null;
+  const desenho = {
+    interior: svg.replace(/<svg[^>]*>/, '').replace(/<\/svg>\s*$/, ''),
+    x: Number(vb[1]), y: Number(vb[2]),
+    w: Number(vb[3]), h: Number(vb[4])
+  };
+  return desenho.w > 0 && desenho.h > 0 ? desenho : null;
+}
+
+const MARGEM = 240; // unidades do viewBox (~0,55ex de respiro)
+function proporcao(desenho) {
+  return (desenho.w + MARGEM * 2) / (desenho.h + MARGEM * 2);
+}
+
 // LaTeX -> { png, largura, altura } ou null (falha honesta, sem lancar).
+// Proporcao final no maximo 2:1 pra previa do WhatsApp mostrar a
+// formula inteira sem abrir: longa quebra em linhas, o resto ganha
+// respiro vertical branco com a formula centralizada.
 function renderizarFormula(latexBruto) {
   const latex = limparLatex(latexBruto);
   if (!latex || latex.length > MAX_CHARS_FORMULA) return null;
   // Sem comando perigoso de arquivo/definicao: formula e so desenho.
   if (/\\(input|include|write|openout|def|newcommand|renewcommand|href|url|includegraphics)\b/.test(latex)) return null;
   try {
-    const { adaptor, documento, Resvg } = carregarMotor();
-    const no = documento.convert(latex, { display: true });
-    const svg = adaptor.innerHTML(no);
-    // MathJax marca erro de sintaxe com merror/data-mjx-error: nao manda
-    // imagem de erro, cai no texto legivel.
-    if (!svg || /merror|data-mjx-error/.test(svg)) return null;
-    const vb = svg.match(/viewBox="([\d.-]+) ([\d.-]+) ([\d.]+) ([\d.]+)"/);
-    if (!vb) return null;
-    const x = Number(vb[1]); const y = Number(vb[2]);
-    const w = Number(vb[3]); const h = Number(vb[4]);
-    if (!(w > 0 && h > 0)) return null;
-    const margem = 240; // unidades do viewBox (~0,55ex de respiro)
-    const larguraTotal = w + margem * 2;
-    const alturaTotal = h + margem * 2;
+    let desenho = desenharSvg(latex);
+    if (!desenho) return null;
+    // Larga demais: tenta 2, 3, 4 linhas e fica com a primeira que
+    // cabe na proporcao (fonte maior que so encolher a linha unica).
+    for (let n = 2; n <= MAX_LINHAS && proporcao(desenho) > PROPORCAO_QUEBRA; n++) {
+      const quebrada = quebrarEmLinhas(latex, n);
+      if (!quebrada) break;
+      const tentativa = desenharSvg(quebrada);
+      if (!tentativa) break;
+      if (proporcao(tentativa) < proporcao(desenho)) desenho = tentativa;
+    }
+    const { Resvg } = carregarMotor();
+    const larguraTotal = desenho.w + MARGEM * 2;
+    const alturaFormula = desenho.h + MARGEM * 2;
+    // Respiro vertical ate a proporcao maxima, formula no centro.
+    const alturaTotal = Math.max(alturaFormula, larguraTotal / PROPORCAO_MAX);
+    const xCanvas = desenho.x - MARGEM;
+    const yCanvas = desenho.y - MARGEM - (alturaTotal - alturaFormula) / 2;
     // Escala pra fonte grande no celular, com teto de largura.
     let larguraPx = Math.round(larguraTotal * 0.13);
     larguraPx = Math.max(LARGURA_MIN, Math.min(LARGURA_MAX, larguraPx));
     const alturaPx = Math.max(120, Math.round(larguraPx * alturaTotal / larguraTotal));
-    const interior = svg.replace(/<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
     const svgFinal = '<svg xmlns="http://www.w3.org/2000/svg" width="' + larguraPx +
-      '" height="' + alturaPx + '" viewBox="' + (x - margem) + ' ' + (y - margem) + ' ' +
+      '" height="' + alturaPx + '" viewBox="' + xCanvas + ' ' + yCanvas + ' ' +
       larguraTotal + ' ' + alturaTotal + '">' +
-      '<rect x="' + (x - margem) + '" y="' + (y - margem) + '" width="' + larguraTotal +
+      '<rect x="' + xCanvas + '" y="' + yCanvas + '" width="' + larguraTotal +
       '" height="' + alturaTotal + '" fill="#ffffff"/>' +
-      '<g color="#111111">' + interior + '</g></svg>';
+      '<g color="#111111">' + desenho.interior + '</g></svg>';
     const png = new Resvg(svgFinal, { fitTo: { mode: 'width', value: larguraPx } })
       .render().asPng();
     if (!png || png.length < 100) return null;

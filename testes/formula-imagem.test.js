@@ -20,6 +20,9 @@ function ehPngValido(r) {
   assert.deepStrictEqual([...r.png.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   assert.ok(r.largura >= 440 && r.largura <= 1280, 'largura legivel: ' + r.largura);
   assert.ok(r.altura >= 120, 'altura: ' + r.altura);
+  // Previa do WhatsApp nao pode cortar: no maximo 2:1 (largura:altura).
+  assert.ok(r.largura / r.altura <= 2.01,
+    'proporcao amigavel a previa: ' + r.largura + 'x' + r.altura);
   // Dimensoes do cabecalho PNG batem com o declarado.
   assert.strictEqual(r.png.readUInt32BE(16), r.largura);
   assert.strictEqual(r.png.readUInt32BE(20), r.altura);
@@ -33,6 +36,29 @@ test('renderiza integral, Bhaskara, limite e matriz em PNG valido', () => {
     String.raw`\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}`,
     String.raw`\frac{d}{dx}\left(x^3+2x\right) = 3x^2+2`
   ]) ehPngValido(formula.renderizarFormula(latex));
+});
+
+test('formula longa quebra em linhas e cabe na previa (caso ao vivo 18:27)', () => {
+  // Integral em passos saiu 1280x131 (9,8:1) e a previa cortou/zoomou;
+  // agora quebra nos sinais de igual e sai no maximo 2:1, fonte grande.
+  const passos = formula.renderizarFormula(
+    String.raw`\int_0^{\pi} \sin x\,dx = \left[-\cos x\right]_0^{\pi} = -\cos(\pi)+\cos(0) = -(-1)+1 = 2`);
+  ehPngValido(passos);
+  assert.ok(passos.altura >= 400, 'quebrou em linhas, nao so respiro: ' + passos.altura);
+
+  // Longa sem sinal de igual quebra no + / - de fora.
+  ehPngValido(formula.renderizarFormula(
+    String.raw`\sqrt{x^2+3x+7} + \frac{2x-1}{x+4} - \sin(2x) + \cos(3x) - \ln(x^2+1) + e^{2x}`));
+
+  // Derivada da calculadora (f(x) = ... => f'(x) = ...) tambem cabe.
+  ehPngValido(formula.renderizarFormula(
+    String.raw`f(x) = x^3+2x \;\Rightarrow\; f'(x) = 3x^2+2`));
+
+  // Moderadamente larga fica numa linha com respiro (Bhaskara inteira).
+  const bhaskara = formula.renderizarFormula(
+    String.raw`x = \frac{-b \pm \sqrt{b^2-4ac}}{2a}`);
+  ehPngValido(bhaskara);
+  assert.ok(bhaskara.largura >= 1000, 'Bhaskara numa linha so: ' + bhaskara.largura);
 });
 
 test('formula invalida ou perigosa nao renderiza (cai no texto)', () => {
