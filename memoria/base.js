@@ -144,4 +144,69 @@ function criarArmazemJson(caminho) {
   return { carregar, salvar, caminho };
 }
 
-module.exports = { criarArmazemJson, caminhoMemoria, pastaMemoria, pastaMemoriaAntiga, podarGrupos };
+// Esqueleto compartilhado das tres memorias (curta, fatos, temas): gaveta
+// do grupo, salvar com poda e limpar so com a dona. Cada memoria declara
+// so o que e diferente dela:
+//   arquivo           nome do JSON (curta.json, fatos.json, temas.json)
+//   caminho           caminho explicito (teste); sem ele, caminhoMemoria
+//   gavetaInicial()   forma inicial da gaveta, sem ultimaAtividade (a
+//                     fabrica acrescenta por ultimo, como sempre foi)
+//   listas            campos que tem que ser array na gaveta
+//   objetos           campos que tem que ser objeto na gaveta
+//   poda              opcoes de podarGrupos ao salvar
+//   grupoIdObrigatorio garantirGrupo devolve null sem grupoId (fatos)
+//   aoLimparGrupo(id) gancho apos apagar a gaveta (curta limpa a janela)
+//   aoLimparTudo()    gancho antes de salvar vazio (curta limpa a janela)
+// Formato em disco nao muda: mesmas chaves, mesma ordem, mesmo arquivo.
+function criarEsqueletoMemoria(opcoes) {
+  const armazem = criarArmazemJson(opcoes.caminho || caminhoMemoria(opcoes.arquivo));
+
+  function garantirGrupo(dados, grupoId) {
+    if (opcoes.grupoIdObrigatorio && !grupoId) return null;
+    if (!dados[grupoId]) {
+      dados[grupoId] = { ...opcoes.gavetaInicial(), ultimaAtividade: Date.now() };
+    }
+    const grupo = dados[grupoId];
+    for (const campo of opcoes.listas || []) {
+      if (!Array.isArray(grupo[campo])) grupo[campo] = [];
+    }
+    for (const campo of opcoes.objetos || []) {
+      if (!grupo[campo] || typeof grupo[campo] !== 'object') grupo[campo] = {};
+    }
+    return grupo;
+  }
+
+  function salvar(dados) {
+    armazem.salvar(dados, opcoes.poda);
+  }
+
+  // Limpar e decisao da dona: o orquestrador passa o booleano pronto
+  // (core/regras/dona.js:ehDona). A memoria nao reconhece ninguem sozinha.
+  // Trava definida uma vez so, valendo para as tres memorias.
+  function barrarLimpeza(ehDona) {
+    return ehDona === true ? null : { ok: false, motivo: 'so_dona_pode_limpar' };
+  }
+
+  function limparGrupo(grupoId, ehDona) {
+    const barrado = barrarLimpeza(ehDona);
+    if (barrado) return barrado;
+    if (!grupoId) return { ok: false, motivo: 'sem_grupoId' };
+    const dados = armazem.carregar();
+    delete dados[grupoId];
+    if (opcoes.aoLimparGrupo) opcoes.aoLimparGrupo(grupoId);
+    salvar(dados);
+    return { ok: true };
+  }
+
+  function limparTudo(ehDona) {
+    const barrado = barrarLimpeza(ehDona);
+    if (barrado) return barrado;
+    if (opcoes.aoLimparTudo) opcoes.aoLimparTudo();
+    salvar({});
+    return { ok: true };
+  }
+
+  return { armazem, garantirGrupo, salvar, limparGrupo, limparTudo };
+}
+
+module.exports = { criarArmazemJson, criarEsqueletoMemoria, caminhoMemoria, pastaMemoria, pastaMemoriaAntiga, podarGrupos };

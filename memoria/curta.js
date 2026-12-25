@@ -7,7 +7,7 @@
 //    chamou + resposta dele), janela de 24h. Conversa alheia nao guarda.
 // Nao procura "jarv" aqui. Quem procura e o leitor.js.
 
-const { criarArmazemJson, caminhoMemoria } = require('./base');
+const { criarEsqueletoMemoria } = require('./base');
 
 const MAX_JANELA = 10; // Ultimas mensagens lidas para se situar
 const MAX_MENSAGENS_GUARDADAS = 20; // 10 trocas (pergunta + resposta)
@@ -23,26 +23,22 @@ function normalizarTimestamp(ts, padrao) {
 }
 
 function criarCurta(caminho) {
-  const armazem = criarArmazemJson(caminho || caminhoMemoria('curta.json'));
   const janelaPorChat = new Map(); // chatId -> ultimas mensagens (so RAM)
-
-  function garantirGrupo(dados, grupoId) {
-    if (!dados[grupoId]) {
-      dados[grupoId] = { mensagens: [], ultimaAtividade: Date.now() };
-    }
-    if (!Array.isArray(dados[grupoId].mensagens)) dados[grupoId].mensagens = [];
-    return dados[grupoId];
-  }
+  const { armazem, garantirGrupo, salvar, limparGrupo, limparTudo } = criarEsqueletoMemoria({
+    arquivo: 'curta.json',
+    caminho,
+    gavetaInicial: () => ({ mensagens: [] }),
+    listas: ['mensagens'],
+    poda: { maxGrupos: MAX_GRUPOS, maxIdadeMs: MAX_IDADE_GRUPO_MS },
+    aoLimparGrupo: (grupoId) => janelaPorChat.delete(grupoId),
+    aoLimparTudo: () => janelaPorChat.clear()
+  });
 
   function limparVelhas(grupo, agora) {
     const limite = agora - JANELA_MS;
     const antes = grupo.mensagens.length;
     grupo.mensagens = grupo.mensagens.filter((m) => normalizarTimestamp(m.timestamp, 0) > limite);
     return grupo.mensagens.length !== antes;
-  }
-
-  function salvar(dados) {
-    armazem.salvar(dados, { maxGrupos: MAX_GRUPOS, maxIdadeMs: MAX_IDADE_GRUPO_MS });
   }
 
   // --- Janela situacional (RAM) ---
@@ -170,25 +166,6 @@ function criarCurta(caminho) {
       }
     }
     return { ok: false, motivo: 'nenhuma_resposta_do_bot_para_corrigir' };
-  }
-
-  // Limpar e decisao da dona: o orquestrador passa o booleano pronto
-  // (core/dona.js:ehDona). A memoria nao reconhece ninguem sozinha.
-  function limparGrupo(grupoId, ehDona) {
-    if (ehDona !== true) return { ok: false, motivo: 'so_dona_pode_limpar' };
-    if (!grupoId) return { ok: false, motivo: 'sem_grupoId' };
-    const dados = armazem.carregar();
-    delete dados[grupoId];
-    janelaPorChat.delete(grupoId);
-    salvar(dados);
-    return { ok: true };
-  }
-
-  function limparTudo(ehDona) {
-    if (ehDona !== true) return { ok: false, motivo: 'so_dona_pode_limpar' };
-    janelaPorChat.clear();
-    salvar({});
-    return { ok: true };
   }
 
   return {

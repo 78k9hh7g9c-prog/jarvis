@@ -4,7 +4,7 @@
 // Nao salva fato por conta propria, nao detecta contradicao, nao abre
 // disputa e nao decide correcao. Quem decide verdade e fatos.js.
 
-const { criarArmazemJson, caminhoMemoria } = require('./base');
+const { criarEsqueletoMemoria } = require('./base');
 const textoUtil = require('../core/texto');
 
 const MAX_TEMAS_POR_GRUPO = 20;
@@ -16,17 +16,13 @@ function normalizarTema(nome) {
 }
 
 function criarTemas(caminho) {
-  const armazem = criarArmazemJson(caminho || caminhoMemoria('temas.json'));
-
-  function garantirGrupo(dados, grupoId) {
-    if (!dados[grupoId]) dados[grupoId] = { temas: {}, ultimaAtividade: Date.now() };
-    if (!dados[grupoId].temas || typeof dados[grupoId].temas !== 'object') dados[grupoId].temas = {};
-    return dados[grupoId];
-  }
-
-  function salvar(dados) {
-    armazem.salvar(dados, { maxGrupos: MAX_GRUPOS });
-  }
+  const { armazem, garantirGrupo, salvar, limparGrupo, limparTudo } = criarEsqueletoMemoria({
+    arquivo: 'temas.json',
+    caminho,
+    gavetaInicial: () => ({ temas: {} }),
+    objetos: ['temas'],
+    poda: { maxGrupos: MAX_GRUPOS }
+  });
 
   // Tema sugerido manda; senao reaproveita tema existente conectado ao
   // texto (nome, ligacao ou palavras do conteudo); senao 'geral'.
@@ -176,21 +172,6 @@ function criarTemas(caminho) {
     if (!grupo) return { ok: false, motivo: 'sem_grupo' };
     const total = Object.keys(grupo.temas || {}).length;
     return { ok: true, temasAtuais: total, acimaDoTeto: total > MAX_TEMAS_POR_GRUPO };
-  }
-
-  function limparGrupo(grupoId, ehDona) {
-    if (ehDona !== true) return { ok: false, motivo: 'so_dona_pode_limpar' };
-    if (!grupoId) return { ok: false, motivo: 'sem_grupoId' };
-    const dados = armazem.carregar();
-    delete dados[grupoId];
-    salvar(dados);
-    return { ok: true };
-  }
-
-  function limparTudo(ehDona) {
-    if (ehDona !== true) return { ok: false, motivo: 'so_dona_pode_limpar' };
-    salvar({});
-    return { ok: true };
   }
 
   return {

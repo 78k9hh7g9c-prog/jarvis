@@ -8,7 +8,7 @@
 // e o orquestrador; memoria nao manda mensagem sozinha).
 // JARV: nao procura "jarv" aqui. O leitor.js ja detectou e ja limpou.
 
-const { criarArmazemJson, caminhoMemoria } = require('./base');
+const { criarEsqueletoMemoria } = require('./base');
 const textoUtil = require('../core/texto');
 
 const DISPUTA_TTL_MS = 5 * 60 * 60 * 1000;
@@ -54,23 +54,14 @@ function listaPerguntas(disputa, textoNovo) {
 }
 
 function criarFatos(caminho) {
-  const armazem = criarArmazemJson(caminho || caminhoMemoria('fatos.json'));
-
-  function garantirGrupo(dados, grupoId) {
-    if (!grupoId) return null;
-    if (!dados[grupoId]) {
-      dados[grupoId] = { fatos: [], disputas: [], historicoCorrecoes: [], ultimaAtividade: Date.now() };
-    }
-    const g = dados[grupoId];
-    if (!Array.isArray(g.fatos)) g.fatos = [];
-    if (!Array.isArray(g.disputas)) g.disputas = [];
-    if (!Array.isArray(g.historicoCorrecoes)) g.historicoCorrecoes = [];
-    return g;
-  }
-
-  function salvar(dados) {
-    armazem.salvar(dados, { maxGrupos: MAX_GRUPOS });
-  }
+  const { armazem, garantirGrupo, salvar, limparGrupo, limparTudo } = criarEsqueletoMemoria({
+    arquivo: 'fatos.json',
+    caminho,
+    gavetaInicial: () => ({ fatos: [], disputas: [], historicoCorrecoes: [] }),
+    listas: ['fatos', 'disputas', 'historicoCorrecoes'],
+    poda: { maxGrupos: MAX_GRUPOS },
+    grupoIdObrigatorio: true
+  });
 
   function limparDisputasVencidas(grupo, agora) {
     const antes = grupo.disputas.length;
@@ -421,21 +412,6 @@ function criarFatos(caminho) {
       return fatos.slice(-5).map((f) => ({ ...f }));
     }
     return [];
-  }
-
-  function limparGrupo(grupoId, ehDona) {
-    if (ehDona !== true) return { ok: false, motivo: 'so_dona_pode_limpar' };
-    if (!grupoId) return { ok: false, motivo: 'sem_grupoId' };
-    const dados = armazem.carregar();
-    delete dados[grupoId];
-    salvar(dados);
-    return { ok: true };
-  }
-
-  function limparTudo(ehDona) {
-    if (ehDona !== true) return { ok: false, motivo: 'so_dona_pode_limpar' };
-    salvar({});
-    return { ok: true };
   }
 
   return {
