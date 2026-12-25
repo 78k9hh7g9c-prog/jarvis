@@ -5,7 +5,7 @@
 // nos locais certos do assunto, nao de memoria nem de blog aleatorio.
 //
 // Todo assunto mora aqui dentro:
-// - tecnologia/, conscienciologia/ (fonte oficial primeiro)
+// - tecnologia/, conscienciologia/, ecologia/ (fonte oficial primeiro)
 // - entretenimento/ (obra: TVMaze/AniList/TMDB, cascata propria)
 // - financeiro/ (cotacao: brapi/Twelve/CoinGecko/BCB/AwesomeAPI)
 // - gerais/ (fontes gerais, ultimo degrau)
@@ -14,12 +14,18 @@
 
 const tecnologia = require('./tecnologia');
 const conscienciologia = require('./conscienciologia');
+const ecologia = require('./ecologia');
 const gerais = require('./gerais');
 
 // Ordem de roteamento: assunto nomeado especifico primeiro.
 // gerais/ e o ultimo degrau: assunto sem pasta, ou pasta propria
 // que nao achou base, cai nas fontes gerais.
-const PASTAS = [conscienciologia, tecnologia];
+const PASTAS = [conscienciologia, tecnologia, ecologia];
+const NOME_PASTA = new Map([
+  [conscienciologia, 'conscienciologia'],
+  [tecnologia, 'tecnologia'],
+  [ecologia, 'ecologia']
+]);
 const PASTA_GERAIS = gerais;
 
 const ASSUNTOS_COM_DONO_PROPRIO = [
@@ -41,8 +47,8 @@ function detectarAssunto(texto, contexto = {}) {
 // oficial; quem chama desce pro ultimo degrau (gerais/).
 async function buscarFontePrincipal(info, deps = {}) {
   if (!info || !info.assunto) return [];
-  const pasta = PASTAS.find((p) => p.detectar && info.assunto ===
-    (p === tecnologia ? 'tecnologia' : 'conscienciologia'));
+  const pasta = PASTAS.find((p) => p.detectar &&
+    info.assunto === NOME_PASTA.get(p));
   if (!pasta) return [];
   try {
     return await pasta.buscarPrincipal(info, deps);
@@ -83,5 +89,5 @@ function instrucaoPrecisao(info, temBase) {
 module.exports = {
   PASTAS, PASTA_GERAIS, ASSUNTOS_COM_DONO_PROPRIO,
   detectarAssunto, buscarFontePrincipal, buscarFontesGerais,
-  instrucaoPrecisao, tecnologia, conscienciologia, gerais
+  instrucaoPrecisao, tecnologia, conscienciologia, ecologia, gerais
 };
