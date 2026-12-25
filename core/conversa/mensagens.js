@@ -30,6 +30,52 @@ const AVISO_TRANSCRICAO_LETRA = '(transcrição do áudio, pode ter erro de ouvi
 const JA_PORTUGUES_LETRA = 'Essa já tá em português. ☺️🎶\n';
 const ACHEI_OPCOES_LETRA = 'Achei essas. Qual tu quer? ☺️🎶\n';
 
+// Aba MENU de funcoes (pedido da Lu): topico por topico com •, um
+// por linha, so o que ele realmente faz hoje. Zero token.
+const MENU_FUNCOES = [
+  '📚 *Menu do Jarves* — o que eu faço por aqui, sem enrolação:',
+  '',
+  '*Conversa e pesquisa*',
+  '• Perguntar qualquer coisa: "Jarves, por que o céu é azul?" — pesquiso e cito a fonte',
+  '• Conta e integral: "quanto é 15% de 240?" ou "integral de x²"',
+  '• Sinopse de obra: "sinopse de Happy!" — e "continua no meu PV" se quiser seguir lá',
+  '',
+  '*Áudio e livro*',
+  '• Transcrever, resumir ou traduzir áudio: manda o áudio ou cita ele pedindo',
+  '• Resposta em áudio: "manda em áudio: tua pergunta"',
+  '• Ler livro em áudio: manda o PDF e "lê o primeiro capítulo pra gente" — confirmo a sequência e mando de 10 em 10',
+  '• Página do livro: "lê a página 12", "transcreve a página 12" ou "analisa comigo"',
+  '',
+  '*Texto, documento e foto*',
+  '• Resumo de PDF, link ou capítulo: "resume esse PDF" ou "resume o primeiro capítulo"',
+  '• Foto e print: manda a imagem e pergunta o que quer saber dela',
+  '',
+  '*Música e vídeo*',
+  '• Baixar música: "baixa a música Evidências"',
+  '• Baixar vídeo de link: cola o link e pede "baixa isso"',
+  '• Letra com tradução: "letra de ..." e eu ofereço traduzida',
+  '• Identificar música: manda o áudio e pergunta "que música é essa?"',
+  '',
+  '*Dinheiro*',
+  '• Cotação: "quanto tá o dólar?" ou "quanto tá a PETR4?" — cotação sim, recomendação de compra ou venda não 😆',
+  '',
+  '*Grupo*',
+  '• Boas-vindas: "dá boas-vindas a @pessoa" que eu mando a cartinha',
+  '• Continuar no PV: "continua no meu PV" e eu levo o fio pra lá',
+  '',
+  'No grupo é só chamar pelo nome; no PV, é só pedir. Pode chamar. 🙄'
+].join('\n');
+
+// Gatilhos do menu, texto ja normalizado e sem o nome do bot.
+// "ajuda com X" nao e menu: so o pedido seco.
+function ehPedidoMenu(t) {
+  const texto = String(t || '').trim().replace(/[?!.]+$/, '');
+  return /^(menu|funcoes|ajuda|comandos)$/.test(texto) ||
+    /^o que voce faz$/.test(texto) ||
+    /^(me )?(mostra|manda|mostrar|mandar) (o )?menu$/.test(texto) ||
+    /^quais (sao )?(as )?(suas|tuas) funcoes$/.test(texto);
+}
+
 module.exports = {
   DEBOCHE,
   EMOJI_PV,
@@ -47,5 +93,7 @@ module.exports = {
   PERGUNTA_RESUMO,
   AVISO_TRANSCRICAO_LETRA,
   JA_PORTUGUES_LETRA,
-  ACHEI_OPCOES_LETRA
+  ACHEI_OPCOES_LETRA,
+  MENU_FUNCOES,
+  ehPedidoMenu
 };

@@ -21,7 +21,7 @@ function tentarCarregar(caminho) {
 }
 
 const textoUtil = require('./texto'); // Normalizar/opiniao compartilhados
-const { QUER_CONTINUAR, ERRO_OUVIR_AUDIO } = require('./conversa/mensagens'); // Mensagens prontas num lugar so
+const { QUER_CONTINUAR, ERRO_OUVIR_AUDIO, MENU_FUNCOES, ehPedidoMenu } = require('./conversa/mensagens'); // Mensagens prontas num lugar so
 const luaresMod = require('./regras/luares'); // Luares (dona) x lua/luar (astro)
 const autoridade = require('./regras/autoridade'); // Recado da dona nao e autorizacao; interno barrado antes do LLM
 const identidade = require('./regras/identidade'); // Verdade sobre quem ele e; acusacao confere, nao se defende no automatico
@@ -458,6 +458,15 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
 
     if (await tratarDownload(ctx)) return;
 
+    // Aba MENU de funcoes: pronta deterministica, zero token.
+    // Grupo so chega aqui chamado (porta unica); PV normal.
+    if (ehPedidoMenu(textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), ''))) {
+      await enviarTextoUnico(sock, dados.chatId, MENU_FUNCOES, msgOriginal, dados);
+      salvarTrocaCurta(dados, '[menu de funcoes]');
+      await concluirAmpulheta();
+      return;
+    }
+
     // Leitura em audio (clube do livro) e resposta curta falada.
     // "Manda em audio: <pergunta>" segue pra conversa normal com a
     // pergunta limpa e a saida sai falada no finalizar.
@@ -508,6 +517,9 @@ function classificarTipoChamada(dados) {
 
     if (temPossivelComandoVozPara(dados)) return { tipo: 'comando voz', recusado: false };
     if (boasVindas.ehPedidoBoasVindas(texto, dados)) return { tipo: 'boas-vindas', recusado: false };
+    if (ehPedidoMenu(textoUtil.semNomeBot(textoUtil.normalizar(texto), ''))) {
+      return { tipo: 'menu', recusado: false };
+    }
     if (analisarPedidoLeitura(texto)) return { tipo: 'leitura-audio', recusado: false };
     if (audioMod && letraMod) {
       const infoLog = pegarMusicaIdentificada(dados);
