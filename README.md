@@ -50,7 +50,7 @@ de download.
 |---|---|
 | `index.js` (raiz) | Ponto de entrada fino: conecta, recebe mensagens, deduplica, enfileira e entrega ao orquestrador. |
 | `config/` | Leitura do `.env` (`config.js`) e dados da dona vindos do ambiente (`dona.js`). Sem segredo escrito no código. |
-| `core/` | Cérebro e decisão: orquestrador (fluxo de cada mensagem), contrato único (tipo/formato/orçamento), pistas (genérico/leve/factual), personalidade, cliente do LLM, `log-chamada.js` e `texto.js` (normalização/opinião compartilhadas). |
+| `core/` | Cérebro e decisão: orquestrador (fluxo de cada mensagem), contrato único (tipo/formato/orçamento), `calculadora.js` (conta local determinística, zero token), `completude.js` (saída completa e pipeline único), pistas (genérico/leve/factual), personalidade, cliente do LLM, `log-chamada.js` e `texto.js` (normalização/opinião compartilhadas). |
 | `core/regras/` | Travas e identidade: travas, invariantes, fora-de-escopo, autoridade/anti-burla, identidade, Luares x lua e reconhecimento da dona. |
 | `core/conversa/` | Conversa: continuar no PV (`pv.js`), cartinha de boas-vindas e refinador anti-alucinação. |
 | `whatsapp/` | Borda com o Baileys: conexão/QR, leitura da mensagem, envio/resposta, pessoas e marcações (nome, telefone e LID) e a classificação chamado x citado. |

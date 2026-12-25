@@ -84,9 +84,9 @@ test('emoji pontas: texto longo detalhado sempre abre e fecha com emoji', () => 
   assert.match(saida, /Resumo\./);
 });
 
-test('ordem final: pipeline unico do contrato porta -> invariantes -> posAjuste', () => {
+test('ordem final: pipeline unico da completude porta -> invariantes -> posAjuste', () => {
   const fs = require('fs');
-  const fonte = fs.readFileSync(require.resolve('../core/contrato'), 'utf8');
+  const fonte = fs.readFileSync(require.resolve('../core/completude'), 'utf8');
   const iPorta = fonte.indexOf('pistas.portaSaidaFactual(saida');
   const iInv = fonte.indexOf('opcoes.invariantes(saida)');
   const iPos = fonte.indexOf('opcoes.posAjuste(saida)');
