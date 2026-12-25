@@ -148,6 +148,16 @@ function converterTrechoLatex(trecho) {
   // Remove contrabarras de comandos LaTeX restantes sem mexer em quebras de linha
   t = t.replace(/\\([a-zA-Z]+)/g, '$1');
   t = t.replace(/:\./g, ':').replace(/\.:/g, ':');
+  // Formula inline SEM $ colada na palavra (print 19:04: "Derivax3",
+  // "Deriva2x", "derivada dex3+2x e3x2+2" com expoentes Unicode):
+  // restaura o espaco entre palavra e formula. So padroes de formula
+  // (x com expoente, coeficiente+x, f(x)); "ax3" de coeficiente e
+  // codigo protegido nao sao tocados.
+  const SUP = '[\u00b2\u00b3\u00b9\u2070\u2074-\u2079\u207a\u207b\u207f]';
+  t = t.replace(new RegExp('([A-Za-z\u00c0-\u00ff]{3,})(x' + SUP + ')', 'g'), '$1 $2');
+  t = t.replace(/\b(de|para|com|em|\u00e9)(x[\u00b2\u00b3\u00b9\u2070\u2074-\u2079\u207a\u207b\u207f])/g, '$1 $2');
+  t = t.replace(/([A-Za-z\u00c0-\u00ff]{2,}|[\u00c0-\u00ff])([0-9]+x(?=[\u00b2\u00b3\u00b9\u2070\u2074-\u2079\u207a\u207b\u207f+\-=:,.):;\s]|$))/g, '$1 $2');
+  t = t.replace(/([A-Za-z\u00c0-\u00ff]{2,})(f\()/g, '$1 $2');
   t = t.replace(/[ \t]{2,}/g, ' ');
   t = t.replace(/\n{3,}/g, '\n\n');
 

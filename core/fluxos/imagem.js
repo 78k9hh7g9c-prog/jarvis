@@ -71,7 +71,7 @@ function criarFluxoImagem(deps) {
         formulaImagem.pegarUltimaFormula(dados.chatId);
       const imagem = latex ? formulaImagem.renderizarFormula(latex) : null;
       if (imagem) {
-        await sock.sendMessage(dados.chatId,
+        await require('../../whatsapp/responder').enviarMidia(sock, dados.chatId,
           { image: imagem.png, mimetype: 'image/png' },
           msgOriginal ? { quoted: msgOriginal } : undefined);
         salvarTrocaCurta(dados, '[formula em imagem]');
@@ -123,7 +123,7 @@ function criarFluxoImagem(deps) {
       }
       const { buffer, mimetype } = await gerar(prompt);
       const legenda = 'Aqui: ' + pedido.descricao.slice(0, 120) + ' 🎨';
-      await sock.sendMessage(dados.chatId,
+      await require('../../whatsapp/responder').enviarMidia(sock, dados.chatId,
         { image: buffer, caption: legenda, mimetype },
         { quoted: msgOriginal });
       salvarTrocaCurta(dados, '[imagem gerada: ' + pedido.descricao.slice(0, 120) + ']');

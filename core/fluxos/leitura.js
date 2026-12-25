@@ -134,9 +134,8 @@ function criarFluxoLeitura(deps) {
     // A voz gera MP3 e PTT e OGG/Opus: prepararAudioVoz converte
     // e declara o formato real (falhou: MP3 tocavel, sem PTT).
     const vozApi = require('../../apis/voz');
-    vozApi.garantirPastaTemporaria();
     const conteudo = await vozApi.prepararAudioVoz(buffer);
-    await sock.sendMessage(dados.chatId, conteudo,
+    await require('../../whatsapp/responder').enviarMidia(sock, dados.chatId, conteudo,
       msgOriginal ? { quoted: msgOriginal } : undefined);
   }
 

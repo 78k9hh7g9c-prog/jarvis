@@ -524,7 +524,7 @@ async function finalizarResposta(ctx) {
     // Falha aqui nao derruba a resposta: o texto ja foi.
     for (const imagem of imagensFormula) {
       try {
-        await sock.sendMessage(dados.chatId,
+        await require('../../whatsapp/responder').enviarMidia(sock, dados.chatId,
           { image: imagem.png, mimetype: 'image/png' },
           msgOriginal ? { quoted: msgOriginal } : undefined);
         console.log('[formula] imagem enviada');
@@ -534,7 +534,7 @@ async function finalizarResposta(ctx) {
         console.log('[formula] envio citando falhou, tentando sem citar:',
           (e && e.message) || e);
         try {
-          await sock.sendMessage(dados.chatId,
+          await require('../../whatsapp/responder').enviarMidia(sock, dados.chatId,
             { image: imagem.png, mimetype: 'image/png' });
           console.log('[formula] imagem enviada (sem citar)');
         } catch (e2) {

@@ -133,6 +133,17 @@ async function reagir(sock, dados, msgOriginal) {
   } catch {}
 }
 
+// PONTO UNICO de envio de midia: o Baileys grava temporario em
+// os.tmpdir() ao montar imagem/video/audio/documento (arquivos
+// image...-enc/-original); na hospedagem o TMPDIR aponta pra pasta
+// que nao existe e todo envio de midia estoura ENOENT (log 19:04,
+// formula). Criar a pasta aqui, antes de qualquer midia, pra
+// nenhum fluxo esquecer. Texto/reacao nao gravam temporario.
+async function enviarMidia(sock, destino, conteudo, opcoes) {
+  require('../apis/voz').garantirPastaTemporaria();
+  return sock.sendMessage(destino, conteudo, opcoes);
+}
+
 // Envia uma mensagem de texto, citando a mensagem original quando informado.
 // Toda saida de texto passa pela preparacao de mencoes: "@Nome" de pessoa
 // conhecida vira mencao de verdade (mentions) e identificador cru do LLM
@@ -156,7 +167,6 @@ async function enviarAudioUnico(sock, destino, audio, msgOriginal) {
   // Baileys grava temporario no TMPDIR ao montar o PTT; na
   // hospedagem a pasta nao existe e estoura ENOENT.
   const vozApi = require('../apis/voz');
-  vozApi.garantirPastaTemporaria();
   let conteudo; // Payload de áudio para o Baileys
   if (typeof audio === 'string' && fs.existsSync(audio)) {
     conteudo = await vozApi.prepararAudioVoz(fs.readFileSync(audio));
@@ -169,11 +179,8 @@ async function enviarAudioUnico(sock, destino, audio, msgOriginal) {
   } else {
     return false; // Retorna falso se o formato de áudio não for suportado
   }
-  if (msgOriginal) {
-    await sock.sendMessage(destino, conteudo, { quoted: msgOriginal }); // Envia áudio citando mensagem original
-  } else {
-    await sock.sendMessage(destino, conteudo); // Envia áudio sem citação
-  }
+  await enviarMidia(sock, destino, conteudo,
+    msgOriginal ? { quoted: msgOriginal } : undefined); // Audio pelo ponto unico
   return true; // Confirma envio do áudio
 }
 
@@ -302,6 +309,7 @@ module.exports = {
   responder,
   continuarResposta,
   enviarTextoUnico,
+  enviarMidia,
   devePararContinuacao,
   ehCorrecao,
   extrairCorrecao,

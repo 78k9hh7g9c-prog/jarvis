@@ -105,7 +105,7 @@ async function enviarMidiasBaixadas(sock, dados, resDl, msgOriginal) {
           conteudo.caption = legendaPreparada.texto;
           if (legendaPreparada.mentions.length) conteudo.mentions = legendaPreparada.mentions;
         }
-        await sock.sendMessage(dados.chatId, conteudo, opcoes);
+        await require('../../whatsapp/responder').enviarMidia(sock, dados.chatId, conteudo, opcoes);
         enviados++;
       } catch (e) {
         ultimoErro = e; // Um item falhar nao impede os outros do album
