@@ -87,9 +87,10 @@ test('citada de terceiro sem chamar ele e so contexto da janela', () => {
     }
   });
   assert.strictEqual(dados.foiChamado, false);
-  // Nome dele so no citado, conversa com o autor citado: reage 🙂.
-  assert.strictEqual(dados.soReagir, true);
-  assert.strictEqual(dados.reagirCom, '🙂');
+  // Nome dele so no citado, conversa com o autor citado: silencio
+  // total, nem reacao — so janela das 10 (decisao de 2026-12-25).
+  assert.strictEqual(dados.soReagir, false);
+  assert.ok(!dados.reagirCom);
 });
 
 test('chamado de verdade entra: vocativo, @ real e citada dele com pedido', () => {

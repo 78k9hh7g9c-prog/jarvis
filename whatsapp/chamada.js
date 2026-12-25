@@ -3,11 +3,13 @@
 // Classifica, de forma deterministica, a mensagem de grupo em tres
 // niveis (regra discutida e aprovada pela dona):
 //
-// 1. "terceira-pessoa": falam DELE, nao com ele ("o Jarvis mentiu",
-//    "chamou o Jarvis de mentiroso", nome so no texto citado com a
-//    mensagem atual dirigida a outra pessoa). Nao responde texto;
-//    reage 🙂 na mensagem. So entra na janela das 10, nao salva troca
-//    na curta, nao vira fato.
+// 1. "terceira-pessoa": falam DELE no texto atual, nao com ele
+//    ("o Jarvis mentiu", "chamou o Jarvis de mentiroso"). Nao
+//    responde texto; reage 🙂 na mensagem. So entra na janela das
+//    10, nao salva troca na curta, nao vira fato. Nome so dentro do
+//    texto citado NAO e terceira pessoa: citar mensagem que fala
+//    dele nao e falar com ele nem dele — silencio total, sem reacao,
+//    so janela das 10 (decisao da dona, 2026-12-25).
 // 2. "nao-e-pra-ele": disseram explicitamente que nao e pra ele
 //    ("a msg nao e pra vc", "nao te chamei"), mesmo com vocativo.
 //    Silencio total: sem texto, sem reacao, sem oferecer ajuda.
@@ -228,8 +230,9 @@ function classificarChamada(entrada = {}) {
 
   if (!nomeNoTexto) {
     // Nome so dentro do texto citado: a conversa e com o autor citado,
-    // nao com ele. Sem nome em lugar nenhum, nao foi chamado.
-    if (nomeNoCitado && citadoT) return resultado('terceira-pessoa', 'nome-so-no-citado');
+    // nao com ele nem sobre ele no texto atual. Silencio total, sem
+    // reacao, so janela das 10. Sem nome em lugar nenhum, idem.
+    if (nomeNoCitado && citadoT) return resultado('sem-chamada', 'nome-so-no-citado');
     return resultado('sem-chamada', 'sem-nome');
   }
   if (terceira) return resultado('terceira-pessoa', 'terceira-pessoa');

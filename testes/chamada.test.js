@@ -33,14 +33,37 @@ test('terceira pessoa clara: citado, reage, nao responde texto', () => {
     assert.strictEqual(r.chamado, false, frase);
     assert.strictEqual(r.reagir, true, frase);
   }
-  // Nome so dentro do texto citado, mensagem atual pra outra pessoa.
-  const citado = classificarChamada({
-    texto: 'Fulano, olha isso aqui',
+  // Terceira pessoa no texto atual continua reagindo (decisao mantida).
+  const reacao = classificarChamada({
+    texto: 'Melhor foi a reacao do Jarves: 🙂',
+    ehGrupo: true
+  });
+  assert.strictEqual(reacao.nivel, 'terceira-pessoa');
+  assert.strictEqual(reacao.reagir, true);
+});
+
+test('nome so no citado: silencio total, sem reacao (caso Falou tudo)', () => {
+  // Caso real: responder citando mensagem de terceiro que menciona o
+  // Jarves, sem nome dele no texto atual, nao e falar com ele nem dele.
+  for (const entrada of [
+    { texto: 'Falou tudo 👏', textoCitado: 'Seu codigo nao ta disponivel, Jarves. E ai?' },
+    { texto: 'Fulano, olha isso aqui', textoCitado: 'o Jarvis mentiu na resposta' },
+    { texto: 'concordo com isso', textoCitado: 'o Jarvis fez aquilo ontem' }
+  ]) {
+    const r = classificarChamada({ ...entrada, ehGrupo: true });
+    assert.strictEqual(r.nivel, 'sem-chamada', entrada.texto);
+    assert.strictEqual(r.motivo, 'nome-so-no-citado', entrada.texto);
+    assert.strictEqual(r.chamado, false, entrada.texto);
+    assert.strictEqual(r.reagir, false, entrada.texto);
+  }
+  // Nome no texto atual + citada continua chamado (responde a citada).
+  const nomeCitada = classificarChamada({
+    texto: 'Jarves, olha isso aqui',
     textoCitado: 'o Jarvis mentiu na resposta',
     ehGrupo: true
   });
-  assert.strictEqual(citado.nivel, 'terceira-pessoa');
-  assert.strictEqual(citado.reagir, true);
+  assert.strictEqual(nomeCitada.nivel, 'chamado');
+  assert.strictEqual(nomeCitada.chamado, true);
 });
 
 test('nao e pra ele: silencio total, sem reacao', () => {
@@ -198,12 +221,14 @@ test('ponta a ponta: reacao, silencio, resposta e classificacao quebrada', async
   assert.strictEqual(textos(e1.enviadas).length, 0);
   assert.strictEqual(trocasSalvas, 0, 'citado nao salva troca na curta');
 
-  // Nome so no citado, resposta pra outra pessoa: idem.
-  const e1b = await processar('Fulano, olha isso aqui', 'c1b', {
-    citado: { participant: OUTRO, texto: 'o Jarvis mentiu na resposta' }
+  // Nome so no citado, resposta pra outra pessoa (caso "Falou tudo"):
+  // silencio total, nem reacao, so janela das 10.
+  const e1b = await processar('Falou tudo 👏', 'c1b', {
+    citado: { participant: OUTRO, texto: 'Seu codigo nao ta disponivel, Jarves. E ai?' }
   });
-  assert.deepStrictEqual(reacoes(e1b.enviadas), ['🙂']);
-  assert.strictEqual(textos(e1b.enviadas).length, 0);
+  assert.strictEqual(e1b.dados.nivelChamada, 'sem-chamada');
+  assert.strictEqual(e1b.dados.soReagir, false);
+  assert.strictEqual(e1b.enviadas.length, 0, 'nome so no citado nao reage nem responde');
   assert.strictEqual(trocasSalvas, 0);
 
   // 2) Nao e pra ele: silencio total, nem reacao.
