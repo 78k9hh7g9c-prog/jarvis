@@ -31,6 +31,8 @@ test('menu e topico por topico com bullet, sem agenda/detetive', () => {
   assert.match(MENU_FUNCOES, /ler livro em áudio/i);
   assert.match(MENU_FUNCOES, /cotação/i);
   assert.doesNotMatch(MENU_FUNCOES, /agenda|detetive/i);
+  assert.doesNotMatch(MENU_FUNCOES, /código/i);
+  assert.match(MENU_FUNCOES, /Explicar assunto/);
   assert.match(MENU_FUNCOES, /Boas-vindas a quem chegou \(se pedirem\)/);
   assert.strictEqual(linhas[linhas.length - 1], '(Tudo isso também faço no PV)');
   assert.match(linhas[linhas.length - 2], /Pode chamar/);
