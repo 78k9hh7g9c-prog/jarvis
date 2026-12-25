@@ -21,18 +21,64 @@ function ehPedidoFotoFormula(textoNorm) {
 // descreve a foto em prompt enxuto, a mudanca pedida entra junto
 // e o FLUX recria parecido (nao e edicao pixel a pixel).
 function analisarPedidoRefazerFoto(textoNorm) {
-  const t = String(textoNorm || '').trim();
+  let t = String(textoNorm || '').trim();
   if (!t || /^(como|por que|porque|o que|qual|quando|onde|quem)\b/.test(t)) return null;
   const limpar = (resto) => String(resto || '').trim()
     .replace(/^(ele|ela|isso|essa foto|esta foto|a foto|na foto|nela|nele)\s+/, '').trim();
-  let m = t.match(/^(?:me )?(?:faz|fazer|gera|gerar|cria|criar|manda|mandar)(?: uma)? versao(?: dessa| desta| da foto| disso| dela| dele)?\s*(.*)$/);
+
+  // "sem mexer em nada mais, so coloca X" / "..., so o chapeu nele":
+  // o resto depois da virgula e o pedido; sem resto, nao inventa.
+  let m = t.match(/^sem (?:mexer|mudar) em (?:nada mais|mais nada|nada|outra coisa)\b[,\s]+(.+)$/);
+  if (m) {
+    const resto = m[1].trim();
+    return analisarPedidoRefazerFoto(resto) ||
+      (/^(?:so|somente|apenas)\s+.+/.test(resto)
+        ? { mudanca: 'adiciona ' + resto.replace(/^(?:so|somente|apenas)\s+/, '') }
+        : null);
+  }
+
+  // "so o chapeu de Papai Noel nele" / "so o chapeu, sem mexer em
+  // nada mais": so X na foto e pedido de edicao, nao descricao.
+  m = t.match(/^(?:so|somente|apenas)\s+(.+?)(?:\s+(?:nele|nela|nesse|nessa|neste|nesta)(?:\s+(?:foto|imagem|boneco|boneca|robo|personagem))?)?\s*(?:,?\s*sem (?:mexer|mudar) em (?:nada mais|mais nada|nada|outra coisa))?$/);
+  if (m && (/\b(?:nele|nela|nesse|nessa|neste|nesta)\b/.test(t) ||
+      /sem (?:mexer|mudar) em/.test(t)) &&
+      !/^(?:coloca|bota|poe|adiciona|acrescenta|troca|tira|remove|deixa)\b/.test(m[1])) {
+    return { mudanca: 'adiciona ' + m[1].trim() };
+  }
+
+  // "so coloca..." (print 19:35): o "so" nao pode esconder o verbo.
+  const soPrefixo = /^(?:so|somente|apenas)\s+/.test(t);
+  if (soPrefixo) t = t.replace(/^(?:so|somente|apenas)\s+/, '');
+
+  m = t.match(/^(?:me )?(?:faz|fazer|gera|gerar|cria|criar|manda|mandar)(?: uma)? versao(?: dessa| desta| da foto| disso| dela| dele)?\s*(.*)$/);
   if (m) return { mudanca: limpar(m[1]) };
   m = t.match(/^(?:me )?(?:refaz|refazer|recria|recriar|edita|editar|muda|mudar|altera|alterar|transforma|transformar|reproduz|reproduzir)\s+(?:essa|esta|a|o)?\s*(?:foto|imagem|desenho|isso|ele|ela)?\s*(.*)$/);
   if (m) return { mudanca: limpar(m[1]) };
   m = t.match(/^(?:me )?(?:faz|fazer|gera|gerar|cria|criar|desenha|desenhar)\s+(?:ele|ela|isso)\s+((?:com|sem|de|vestido|vestida|usando)\s+.+)$/);
   if (m) return { mudanca: m[1].trim() };
-  m = t.match(/^(?:coloca|poe|adiciona|troca|tira|remove|deixa)\s+.+$/);
-  if (m) return { mudanca: t };
+
+  // "coloca/bota/poe/adiciona X nesse boneco sem mexer em nada
+  // mais" (print 19:35): verbo de por + alvo na foto. A mudanca
+  // sai limpa (verbo + objeto), sem o alvo nem o "sem mexer".
+  m = t.match(/^(?:me )?(coloca|bota|poe|adiciona|acrescenta|troca|tira|remove|deixa)\s+(.+)$/);
+  if (m) {
+    const verbo = m[1];
+    let objeto = m[2].trim()
+      .replace(/\s*,?\s*sem (?:mexer|mudar) em (?:nada mais|mais nada|nada|outra coisa)\s*$/, '')
+      .replace(/\s+(?:nesse|nessa|neste|nesta)\s+(?:foto|imagem|boneco|boneca|robo|personagem|ele|ela)\b.*$/, '')
+      .replace(/\s+(?:na|no)\s+(?:foto|imagem|boneco|boneca|robo)\b.*$/, '')
+      .replace(/\s+(?:nele|nela)\b.*$/, '')
+      .trim();
+    if (!objeto) return null;
+    // "bota vermelha" e legenda descritiva, nao ordem: bota so
+    // vira verbo com artigo, alvo na foto ou "so" na frente.
+    if (verbo === 'bota' && !soPrefixo &&
+        !/^(?:um|uma|o|a|os|as)\b/.test(objeto) &&
+        !/\b(?:nele|nela|nesse|nessa|neste|nesta|na foto|na imagem|no boneco|na boneca|no robo)\b/.test(t)) {
+      return null;
+    }
+    return { mudanca: verbo + ' ' + objeto };
+  }
   return null;
 }
 
@@ -41,9 +87,16 @@ function analisarPedidoRefazerFoto(textoNorm) {
 // servicos/foto.js nao colar instrucao de descricao por cima.
 function montarPerguntaVisaoRefazer(mudanca) {
   return 'PROMPT-IMAGEM: Describe this image as one short vivid English ' +
-    'image-generation prompt (max 60 words): subject, style, colors, ' +
-    'composition, background. Keep it as close to the image as possible' +
-    (mudanca ? ', but apply this change: "' + mudanca + '"' : '') +
+    'image-generation prompt (max 80 words): subject, style, colors, ' +
+    'composition, background. Preserve the image exactly: read any ' +
+    'text, logo or letters visible (on the chest, clothing, signs or ' +
+    'anywhere) and quote them exactly in the prompt, letter for ' +
+    'letter; never replace, translate or invent text or a logo, and ' +
+    'add no new text. Keep the same face, eyes and expression, the ' +
+    'same clothing, pose, composition, colors, style and background' +
+    (mudanca
+      ? '. Apply ONLY this change and nothing else: "' + mudanca + '"'
+      : ', changing nothing') +
     '. Reply with the prompt only, no explanation.';
 }
 
@@ -58,6 +111,21 @@ function removerSugestaoFerramentaExterna(texto) {
   return String(texto || '').split(/\n\s*\n/).filter((paragrafo) =>
     !falsoNaoConsigo.test(paragrafo) &&
     !(ferramenta.test(paragrafo) && imperativo.test(paragrafo))).join('\n\n').trim();
+}
+
+// Trava: placeholder de imagem fingida ("[imagem gerada: ...]",
+// print 19:35) nunca sai como se fosse foto. Se o modelo cair na
+// conversa e fingir, o placeholder vira aviso honesto de que
+// nenhuma imagem foi gerada ali e como pedir de verdade.
+const AVISO_IMAGEM_NAO_GERADA = 'Não gerei imagem nenhuma aqui — manda a foto com "refaz com..." ou pede "desenha..." que eu gero de verdade. 🙄';
+function removerImagemFingida(texto) {
+  const original = String(texto || '');
+  const placeholder = /\[\s*(?:imagem|foto|desenho|ilustracao|arte)\s+(?:gerada|gerado|criada|criado|editada|editado|refeita|refeito)\b[^\]]*\]|\[\s*(?:imagem|foto)\s*:[^\]]*\]/gi;
+  if (!placeholder.test(original)) return original;
+  return original.replace(placeholder, AVISO_IMAGEM_NAO_GERADA)
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 const COOLDOWN_MS = 15000; // Uma imagem por vez por chat + respiro curto
@@ -213,4 +281,4 @@ function criarFluxoImagem(deps) {
   return { tratarImagem };
 }
 
-module.exports = { criarFluxoImagem, analisarPedidoImagem, analisarPedidoRefazerFoto, montarPerguntaVisaoRefazer, removerSugestaoFerramentaExterna, ehPedidoFotoFormula, COOLDOWN_MS, SYSTEM_TRADUCAO };
+module.exports = { criarFluxoImagem, analisarPedidoImagem, analisarPedidoRefazerFoto, montarPerguntaVisaoRefazer, removerSugestaoFerramentaExterna, removerImagemFingida, ehPedidoFotoFormula, COOLDOWN_MS, SYSTEM_TRADUCAO };

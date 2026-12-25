@@ -352,3 +352,80 @@ test('refaz foto citada gera; grupo sem chamar em silencio', async () => {
     { key: { remoteJid: 'grupo@g.us' } });
   assert.strictEqual(grupo.length, 0);
 });
+
+test('print 19:35: "so coloca o chapeu nesse boneco sem mexer em nada mais" gera', async () => {
+  const { analisarPedidoRefazerFoto, montarPerguntaVisaoRefazer, removerImagemFingida } =
+    require('../core/fluxos/imagem');
+  // Frase exata do print e variantes de por/adicionar com alvo.
+  assert.deepStrictEqual(
+    analisarPedidoRefazerFoto(norm('Só coloca o chapéu de Papai Noel nesse boneco sem mexer em nada mais')),
+    { mudanca: 'coloca o chapeu de papai noel' });
+  for (const sim of [
+    'bota um chapéu de Papai Noel nesse boneco',
+    'põe óculos de sol nele',
+    'adiciona um chapéu nessa foto',
+    'coloca um chapéu nessa imagem sem mexer em nada mais',
+    'sem mexer em nada mais, só coloca o chapéu nele',
+    'sem mexer em nada mais, só o chapéu de Papai Noel nele',
+    'só o chapéu de Papai Noel nele',
+    'só o chapéu de Papai Noel, sem mexer em nada mais'
+  ]) {
+    assert.ok(analisarPedidoRefazerFoto(norm(sim)), sim);
+  }
+  // Foto sem pedido continua sem gerar: legenda descritiva e
+  // pergunta nao viram edicao.
+  for (const nao of ['', 'um robô meditando', 'bota vermelha do robô',
+    'só um robô meditando', 'o que tem nessa foto?', 'descreve essa foto',
+    'sem mexer em nada mais']) {
+    assert.strictEqual(analisarPedidoRefazerFoto(norm(nao)), null, nao);
+  }
+
+  // Prompt da visao preserva logo/texto exato, rosto/olhos, roupa,
+  // pose e fundo; so a mudanca pedida, sem texto novo (OM nao
+  // pode virar NASA).
+  const pergunta = montarPerguntaVisaoRefazer('coloca o chapeu de papai noel');
+  assert.match(pergunta, /quote them exactly/);
+  assert.match(pergunta, /never replace, translate or invent text or a logo/);
+  assert.match(pergunta, /add no new text/);
+  assert.match(pergunta, /same face, eyes and expression/);
+  assert.match(pergunta, /same clothing, pose, composition, colors, style and background/);
+  assert.match(pergunta, /Apply ONLY this change and nothing else: "coloca o chapeu de papai noel"/);
+
+  // Placeholder fingido nunca sai: vira aviso honesto, resto fica.
+  const fingido = '💡 [imagem gerada: boneco com chapéu de Papai Noel]\n\nFeliz Natal! ✨';
+  const limpo = removerImagemFingida(fingido);
+  assert.doesNotMatch(limpo, /\[imagem gerada/);
+  assert.match(limpo, /Não gerei imagem nenhuma aqui/);
+  assert.match(limpo, /Feliz Natal/);
+  assert.doesNotMatch(removerImagemFingida('[foto gerada: um gato]'), /\[foto gerada/);
+  assert.strictEqual(removerImagemFingida('Um robô meditando.'), 'Um robô meditando.');
+
+  // Fluxo ponta a ponta com a legenda do print: gera foto nova.
+  const enviados = [];
+  const visoes = [];
+  const { tratarImagem } = criarFluxoImagem({
+    textoUtil, responder: async () => {}, salvarTrocaCurta: () => {},
+    gerarImagem: async () => ({ buffer: Buffer.from([4]), mimetype: 'image/jpeg' }),
+    descreverFotoPrompt: async (s, msg, mudanca) => {
+      visoes.push(mudanca);
+      return 'chibi robot meditating, cream hoodie with exact chest logo text "OM", ' +
+        'smiling arc eyes, blue rings background, wearing a red Santa hat';
+    }
+  });
+  const sock = { sendMessage: async (d, c) => enviados.push(c) };
+  assert.strictEqual(await tratarImagem({
+    sock, msgOriginal: { key: { id: 'foto3' } }, concluirAmpulheta: async () => {},
+    dados: { chatId: 'pv-so-coloca', ehGrupo: false, temFoto: true,
+      texto: 'Só coloca o chapéu de Papai Noel nesse boneco sem mexer em nada mais' }
+  }), true);
+  assert.deepStrictEqual(visoes, ['coloca o chapeu de papai noel']);
+  assert.strictEqual(enviados.length, 1);
+  assert.match(enviados[0].caption, /Refiz parecido: coloca o chapeu de papai noel/);
+  // Foto sem pedido: nao gera aqui.
+  assert.strictEqual(await tratarImagem({
+    sock, msgOriginal: { key: { id: 'foto4' } }, concluirAmpulheta: async () => {},
+    dados: { chatId: 'pv-so-coloca2', ehGrupo: false, temFoto: true,
+      texto: 'um robô meditando' }
+  }), false);
+  assert.strictEqual(enviados.length, 1);
+});

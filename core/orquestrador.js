@@ -199,10 +199,11 @@ const { analisarPedidoLeitura, tratarLeitura, falarTextoCurto } = criarFluxoLeit
 
 const { tratarImagem } = criarFluxoImagem({
   textoUtil, responder, salvarTrocaCurta, pegarMsgFotoCitada,
-  // Refazer foto: visao devolve prompt enxuto (120 tokens) ja
-  // com a mudanca; quem gera e o FLUX, nunca ferramenta externa.
+  // Refazer foto: visao devolve prompt enxuto (160 tokens, cabe
+  // logo/texto exato + preservacao) ja com a mudanca; quem gera
+  // e o FLUX, nunca ferramenta externa.
   descreverFotoPrompt: (sock, msg, mudanca) => fotoServico.processarFoto(
-    sock, msg, montarPerguntaVisaoRefazer(mudanca), { maxTokens: 120 }),
+    sock, msg, montarPerguntaVisaoRefazer(mudanca), { maxTokens: 160 }),
   // FLUX entende melhor em ingles: traducao curta com o modelo,
   // gasto pequeno; falha cai na descricao original.
   // System curto + descricao crua: sem personalidade/data/contexto.

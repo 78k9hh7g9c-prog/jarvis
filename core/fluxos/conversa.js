@@ -2,7 +2,7 @@
 // Conversa principal e pipeline unico de saida (porta factual, invariantes, pos-ajuste/emoji).
 const { RECUSA_FONTE } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
 const formulaImagem = require('../../servicos/formula-imagem'); // Formula complicada desenhada em PNG
-const { removerSugestaoFerramentaExterna } = require('./imagem'); // Ele mesmo gera imagem: nada de mandar pra fora
+const { removerSugestaoFerramentaExterna, removerImagemFingida } = require('./imagem'); // Ele mesmo gera imagem: nada de mandar pra fora nem fingir foto em texto
 
 function criarFluxoConversa(deps) {
   const { pistas, contratoMod, pegarMsgFotoCitada, fotoServico, obraMod, pegarUltimaObra, responderSinopseObra, montarContextoMemoria, assuntosMod, baseOficialPara, llm, busca, ehPedidoVerificarLink, prepararBaseFactual, ehPedidoResumoEstudo, memoriaSegura, curta, pegarMsgDocumentoCitada, pegarDocumentoRecente, resolverAlvoResumo, refinadorMod, resumoEstudoMod, baixarBufferDocumento, errosMod, logChamada, gerarComCompletude, enriquecerConsultaComContexto, financeiro, fatos, extrairCandidatoFato, montarEvidencia, temaSugeridoPara, sincronizarTemas, avisarDonaPV, temas, travas, identidade, invariantesMod, aplicarEmojiReserva, salvarTrocaCurta, registrarFioPV, extrairAssuntoPacote, pvMod, registrarOfertaPV, responder, definirPendente, apagarPendente, pendentes, falarTextoCurto } = deps;
@@ -82,7 +82,7 @@ async function tratarConversaPrincipal(ctx) {
               'Responda juntando a foto lida com o contexto da fala/conversa.\n\n' +
               contextoFotoFala + oficialFoto.bloco + oficialFoto.instrucao +
               (fotoServico.INSTRUCAO_ATRIBUICAO_FOTO || '') +
-              '\nVoce mesmo gera imagem aqui no WhatsApp: nunca sugira DALL-E, Stable Diffusion, Midjourney, Canva ou Photoshop, nem diga que nao consegue editar/gerar imagem.' +
+              '\nVoce mesmo gera imagem aqui no WhatsApp: nunca sugira DALL-E, Stable Diffusion, Midjourney, Canva ou Photoshop, nem diga que nao consegue editar/gerar imagem. Nunca finja uma foto em texto com placeholder tipo "[imagem gerada: ...]": imagem de verdade sai pelo fluxo de imagem, nao nesta resposta.' +
               instrucaoLinguagem,
               dados.textoCitado
             );
@@ -373,6 +373,9 @@ async function finalizarResposta(ctx) {
     if (travas && travas.limparFinal) {
       textoResposta = travas.limparFinal(textoResposta);
     }
+    // Placeholder de imagem fingida ("[imagem gerada: ...]") nunca
+    // sai: vira aviso honesto de que foto nenhuma foi gerada ali.
+    textoResposta = removerImagemFingida(textoResposta);
     // Sugestao de DALL-E/Stable/Midjourney/Canva e falso "nao
     // consigo editar" nunca saem: ele mesmo gera a imagem aqui.
     textoResposta = removerSugestaoFerramentaExterna(textoResposta) ||
