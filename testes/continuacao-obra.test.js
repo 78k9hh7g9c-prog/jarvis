@@ -102,7 +102,8 @@ test('prompt de continuacao: so fonte, elemento ausente nao confirma', () => {
 
 test('orquestrador: continuacao nao escapa pra conversa comum e emoji fica', () => {
   const orq = fs.readFileSync(path.join(__dirname, '..', 'core', 'orquestrador.js'), 'utf8') +
-    fs.readFileSync(path.join(__dirname, '..', 'core', 'fluxos', 'obra.js'), 'utf8');
+    fs.readFileSync(path.join(__dirname, '..', 'core', 'fluxos', 'obra.js'), 'utf8') +
+    fs.readFileSync(path.join(__dirname, '..', 'core', 'fluxos', 'conversa.js'), 'utf8');
   assert.match(orq, /ehContinuacaoObra\(dados\.texto, pegarUltimaObra\(dados\), dados\.textoCitado\)/);
   assert.match(orq, /ehPerguntaObraDireta\(dados\.texto\)/);
   assert.match(orq, /baseGuardada: continuacao \? ultima : null/);

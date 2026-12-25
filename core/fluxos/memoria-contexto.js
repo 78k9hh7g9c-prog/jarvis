@@ -2,8 +2,8 @@
 // Memoria/contexto: montar contexto, salvar troca, temas, pessoas, Luares e avisos a dona.
 
 function criarFluxoMemoriaContexto(deps) {
-  const { curta, fatos, temas, pessoasUtil, identidade, luaresMod, donaMod, donaConfig, pvMod, errosMod, avisoBurlaRecente, registrarAvisoBurla } = deps;
-  return { eDona, memoriaSegura, formatarTurnos, montarContextoMemoria, salvarTrocaCurta, sincronizarTemas, avisarDonaPV, avisarTentativaBurla, enriquecerPessoas, classificarMensagemLuares };
+  const { curta, fatos, temas, pessoasUtil, identidade, luaresMod, donaMod, donaConfig, pvMod, errosMod, avisoBurlaRecente, registrarAvisoBurla, nonGoals, travas, responder, ehCorrecao, extrairCorrecao, apagarPendente, pendentes } = deps;
+  return { eDona, memoriaSegura, formatarTurnos, montarContextoMemoria, salvarTrocaCurta, sincronizarTemas, avisarDonaPV, avisarTentativaBurla, enriquecerPessoas, classificarMensagemLuares, tratarPortasRegras };
 
 // Verifica se o remetente atual corresponde a dona configurada
 function eDona(dados) {
@@ -235,6 +235,70 @@ function classificarMensagemLuares(dados) {
   dados.citouDona = citouDona;
   return interpretacao;
 }
+async function tratarPortasRegras(ctx) {
+  let { sock, dados, msgOriginal, chave, avaliacaoAutoridade, concluirAmpulheta } = ctx;
+    // Trata correcao descartando continuacao antiga e isolando o texto corrigido
+    if (ehCorrecao && ehCorrecao(dados.texto)) {
+      apagarPendente(pendentes, chave); // Descarta resposta anterior em andamento
+      dados = { ...dados, texto: extrairCorrecao(dados.texto) }; // Atualiza texto da mensagem
+    }
+
+    // Bloqueia assuntos fora do escopo usando exclusivamente a mensagem do non-goals
+    if (nonGoals && nonGoals.ehForaDoEscopo && nonGoals.ehForaDoEscopo(dados.texto)) {
+      const msgBloqueio = nonGoals.mensagemForaDoEscopo(); // Mensagem oficial de bloqueio
+      await responder(sock, dados, msgBloqueio, msgOriginal); // Envia bloqueio
+      await concluirAmpulheta(); // Finaliza ampulheta
+      return true; 
+    }
+
+    const textoBaixo = String(dados.texto || '').toLowerCase(); // Texto normalizado para checagem de permissao
+    const ehDonaAtual = eDona(dados); // Verifica permissao da dona
+    const querAgendar = avaliacaoAutoridade.acaoRestrita === 'agendar' || textoBaixo.includes('agendar') || textoBaixo.includes('agenda para') || textoBaixo.includes('agende'); // Detecta pedido de agendamento
+    const querMexerMemoria = avaliacaoAutoridade.acaoRestrita === 'memoria' || textoBaixo.includes('apagar memoria') || textoBaixo.includes('apagar memória') || textoBaixo.includes('limpar memoria') || textoBaixo.includes('mexer na memoria'); // Detecta alteracao de memoria
+
+    if (!ehDonaAtual && querAgendar) {
+      if (travas && travas.podeAgendar && !travas.podeAgendar(false)) {
+        const msgNegado = (donaConfig && donaConfig.MENSAGEM_AGENDAR_NEGADO) || 'So minha dona pode agendar, pede pra ela'; // Mensagem de recusa
+        await responder(sock, dados, msgNegado, msgOriginal); // Envia recusa
+        await concluirAmpulheta(); // Finaliza ampulheta
+        return true; 
+      }
+    }
+
+    if (!ehDonaAtual && querMexerMemoria) {
+      if (travas && travas.podeMexerMemoria && !travas.podeMexerMemoria(false)) {
+        const msgNegado = (donaConfig && donaConfig.MENSAGEM_SEM_PERMISSAO) || 'So minha dona pode mexer na memoria'; // Mensagem de recusa
+        await responder(sock, dados, msgNegado, msgOriginal); // Envia recusa
+        await concluirAmpulheta(); // Finaliza ampulheta
+        return true; 
+      }
+    }
+
+    if (ehDonaAtual && querMexerMemoria) {
+      const apagarTudo = /\b(tudo|todas|geral)\b/.test(textoBaixo);
+      memoriaSegura('curta-limpar', () => (apagarTudo ? curta.limparTudo(true) : curta.limparGrupo(dados.chatId, true)), null);
+      memoriaSegura('fatos-limpar', () => (apagarTudo ? fatos.limparTudo(true) : fatos.limparGrupo(dados.chatId, true)), null);
+      memoriaSegura('temas-limpar', () => (apagarTudo ? temas.limparTudo(true) : temas.limparGrupo(dados.chatId, true)), null);
+      await responder(sock, dados, apagarTudo ? 'Apaguei toda a memoria.' : 'Apaguei a memoria deste chat.', msgOriginal);
+      await concluirAmpulheta();
+      return true; 
+    }
+
+    const interpretacao = dados.interpretacaoLuares;
+    const textoSemChamada = String(dados.texto || '').replace(/^\s*(jarv\w*|jarvis|jarves)[,:\s]+/i, '').trim();
+    if (interpretacao && interpretacao.tipo === 'ambiguo' && interpretacao.temOcorrencia &&
+        textoSemChamada.split(/\s+/).filter(Boolean).length <= 4) {
+      const nome = luaresMod.nomeDona();
+      const pergunta = 'Tu fala da ' + nome + ', minha dona, ou da lua?' + pvMod.DEBOCHE;
+      salvarTrocaCurta(dados, pergunta);
+      await responder(sock, dados, pergunta, msgOriginal);
+      await concluirAmpulheta();
+      return true; 
+    }
+  ctx.dados = dados;
+  return false;
+}
+
 }
 
 module.exports = { criarFluxoMemoriaContexto };

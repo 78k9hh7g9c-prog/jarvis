@@ -92,7 +92,8 @@ test('ordem final: pipeline unico da completude porta -> invariantes -> posAjust
   const iPos = fonte.indexOf('opcoes.posAjuste(saida)');
   assert.ok(iPorta > 0 && iInv > iPorta && iPos > iInv,
     `ordem errada: porta=${iPorta} invariantes=${iInv} posAjuste=${iPos}`);
-  const orq = fs.readFileSync(require.resolve('../core/orquestrador'), 'utf8');
+  const orq = fs.readFileSync(require.resolve('../core/orquestrador'), 'utf8') +
+    fs.readFileSync(require.resolve('../core/fluxos/conversa'), 'utf8');
   assert.ok(orq.includes('contratoMod.aplicarContratoSaida(textoResposta'),
     'orquestrador usa o pipeline unico');
 });

@@ -4,7 +4,7 @@
 const crypto = require('crypto'); // Hash da chave de dedupe do aviso de burla (sem guardar JID)
 
 function criarFluxoPendentes(deps) {
-  const { pendenteExpirou, textoUtil } = deps;
+  const { pendenteExpirou, textoUtil, continuarResposta, responder, pvMod, errosMod, devePararContinuacao } = deps;
   const pendentes = new Map(); // Respostas longas aguardando continuacao por chat+remetente
   const pendentesDownload = new Map(); // Opcoes de download ou escolha de formato aguardando resposta
   const pendentesPV = new Map(); // Ofertas de continuar no PV aguardando aceite, por chat+remetente
@@ -55,7 +55,7 @@ function criarFluxoPendentes(deps) {
   } catch (e) {
     console.error('[autoridade] avisos de burla nao carregaram:', e.message);
   }
-  return { pendentes, pendentesDownload, pendentesPV, pendentesFinanceiro, ultimosPV, fiosPV, EXPIRACAO_DOWNLOAD_MS, salvarPendentes, avisoBurlaRecente, registrarAvisoBurla, definirPendente, apagarPendente, chavePendente, pendenteDownloadExpirou, interpretarEscolhaFormato, eSoNumero, temEsclarecimentoFinanceiroPara };
+  return { pendentes, pendentesDownload, pendentesPV, pendentesFinanceiro, ultimosPV, fiosPV, EXPIRACAO_DOWNLOAD_MS, salvarPendentes, avisoBurlaRecente, registrarAvisoBurla, definirPendente, apagarPendente, chavePendente, pendenteDownloadExpirou, interpretarEscolhaFormato, eSoNumero, temEsclarecimentoFinanceiroPara, tratarContinuacaoPendente };
 
 function salvarPendentes() {
   if (!armazemPendentes) return;
@@ -164,6 +164,33 @@ function temEsclarecimentoFinanceiroPara(dados) {
   return /^(sim|isso|esse|essa|pode|confirmo|nao|nunca|errado)$/.test(t) ||
     /^\s*[A-Za-z]{4}\d{1,2}\s*$/.test(String(dados.texto || ''));
 }
+async function tratarContinuacaoPendente(ctx) {
+  let { sock, dados, msgOriginal, chave, pendente, concluirAmpulheta } = ctx;
+    // Continua resposta longa anterior quando solicitado
+    if (pendente && (dados.querContinuar || dados.mandaNoPV || dados.texto === '')) {
+      try {
+        const r = await continuarResposta(sock, dados, pendente, msgOriginal); // Avanca continuacao
+        if (r.fim || r.expirado || r.parado || r.semPendente) apagarPendente(pendentes, chave); // Encerra pendente concluido
+        else if (r.pendenteAtualizado) definirPendente(pendentes, chave, r.pendenteAtualizado); // Atualiza estado da continuacao
+      } catch (e) {
+        // PV sem destino/falha: avisa no grupo e pede pra chamar no PV.
+        // Nunca cola a continuacao no grupo nem confirma envio falso.
+        if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-continuacao-pv', e, { fatal: true });
+        await responder(sock, dados, pvMod.MENSAGENS.falhaGrupo, msgOriginal);
+      }
+      await concluirAmpulheta(); // Finaliza ampulheta
+      return true; 
+    }
+
+    // Interrompe continuacao pendente se o usuario pedir para parar
+    if (devePararContinuacao && devePararContinuacao(dados.texto)) {
+      apagarPendente(pendentes, chave); // Remove pendente ativo
+      await concluirAmpulheta(); // Finaliza ampulheta
+      return true; 
+    }
+  return false;
+}
+
 }
 
 module.exports = { criarFluxoPendentes };

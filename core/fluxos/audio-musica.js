@@ -2,10 +2,10 @@
 // Audio/musica: letra, identificada, Shazam no fluxo e pacote de audio.
 
 function criarFluxoAudioMusica(deps) {
-  const { busca, letraMod, audioMod, fotoServico, errosMod, downloads, logChamada, llm, responder, enviarMidiasBaixadas, enviarTextoEmPartes, salvarTrocaCurta, definirPendente, pendentesDownload, chavePendente, textoUtil, pendenteDownloadExpirou } = deps;
+  const { busca, letraMod, audioMod, fotoServico, errosMod, downloads, logChamada, llm, responder, enviarMidiasBaixadas, enviarTextoEmPartes, salvarTrocaCurta, definirPendente, pendentesDownload, chavePendente, textoUtil, pendenteDownloadExpirou, identificarMod } = deps;
   const musicasIdentificadas = new Map();
   const EXPIRACAO_MUSICA_IDENTIFICADA_MS = 5 * 60 * 60 * 1000;
-  return { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento, pegarMsgAudioAlvo, baixarBufferDocumento, resolverNomeMusicaDaFoto, buscarOpcoesMidiaPorNome, enviarLetra, registrarMusicaIdentificada, pegarMusicaIdentificada, temPossivelComandoVozPara, baixarETranscreverAudio, amostraTranscricao, enviarLetraDaIdentificada, baixarIdentificada, tratarPedidoAudio, temPendenteDownloadPara };
+  return { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento, pegarMsgAudioAlvo, baixarBufferDocumento, resolverNomeMusicaDaFoto, buscarOpcoesMidiaPorNome, enviarLetra, registrarMusicaIdentificada, pegarMusicaIdentificada, temPossivelComandoVozPara, baixarETranscreverAudio, amostraTranscricao, enviarLetraDaIdentificada, baixarIdentificada, tratarPedidoAudio, temPendenteDownloadPara, tratarIdentificarMusica, tratarLetraPorNome };
 
 // Extrai mensagem de foto citada caso o usuario tenha respondido a uma imagem
 function pegarMsgFotoCitada(msgOriginal) {
@@ -430,6 +430,169 @@ function temPendenteDownloadPara(dados) {
   }
   return false;
 }
+async function tratarIdentificarMusica(ctx) {
+  let { sock, dados, msgOriginal, chave, explicitoForaModulo, concluirAmpulheta } = ctx;
+    // "Que musica e essa?" citando audio/MP3 ou na legenda: Shazam
+    // reconhece pela melodia; nao achou, tenta pela letra transcrita.
+    try {
+      if (!explicitoForaModulo && identificarMod && identificarMod.ehPedidoIdentificar(dados.texto)) {
+        const alvoAudio = pegarMsgAudioAlvo(msgOriginal);
+        if (!alvoAudio) {
+          await responder(sock, dados,
+            'Manda o áudio ou responde marcando ele que eu identifico a música. 🤨', msgOriginal);
+          await concluirAmpulheta();
+          return true; 
+        }
+        let bufferAudio = null;
+        try { bufferAudio = await baixarBufferDocumento(sock, alvoAudio.msg); } catch (e) {
+          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-identificar-download', e, { fatal: true });
+        }
+        if (!bufferAudio || !bufferAudio.length) {
+          logChamada.marcarErroFatal('nao consegui baixar o audio pra identificar');
+          await responder(sock, dados,
+            'Não consegui baixar esse áudio pra identificar. Manda de novo. 🤨', msgOriginal);
+          await concluirAmpulheta();
+          return true; 
+        }
+        const identificado = await identificarMod.identificarPorAudio(bufferAudio, {
+          mimetype: alvoAudio.mimetype,
+          nomeArquivo: alvoAudio.nomeArquivo
+        });
+        if (identificado && identificado.ok) {
+          registrarMusicaIdentificada(dados, {
+            titulo: identificado.titulo, artista: identificado.artista || '', alvoAudio
+          });
+          const respostaId = 'É *' + identificado.titulo + '*' +
+            (identificado.artista ? ' — ' + identificado.artista : '') + ' 🤨';
+          salvarTrocaCurta(dados, respostaId);
+          bufferAudio = null;
+          await responder(sock, dados, respostaId, msgOriginal);
+          await concluirAmpulheta();
+          return true; 
+        }
+        // Fallback pela letra: transcreve e busca o trecho ouvido.
+        let trechoOuvido = '';
+        let provavel = null;
+        try {
+          if (letraMod && typeof letraMod.transcreverAudio === 'function' &&
+              busca && typeof busca.buscarMusica === 'function') {
+            const transcricao = await letraMod.transcreverAudio(bufferAudio, alvoAudio.nomeArquivo);
+            trechoOuvido = identificarMod.extrairTrechoLetra(transcricao && transcricao.texto);
+            if (trechoOuvido) {
+              const achada = await busca.buscarMusica(trechoOuvido);
+              const opcoes = (achada && Array.isArray(achada.opcoes)) ? achada.opcoes : [];
+              if (achada && achada.certeza && achada.escolhida) provavel = achada.escolhida;
+              else if (opcoes.length && !opcoes[0].penalidadeForte && Number(opcoes[0].pontos) >= 15) {
+                provavel = opcoes[0];
+              }
+            }
+          }
+        } catch (e) {
+          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-identificar-letra', e, {});
+        }
+        bufferAudio = null; // bruto nao fica guardado
+        logChamada.marcarErroFatal('nao identifiquei a musica: ' +
+          ((identificado && identificado.motivo) || 'sem-match'));
+        let respostaFalha;
+        if (provavel) {
+          registrarMusicaIdentificada(dados, {
+            titulo: provavel.titulo, artista: provavel.canal || '', alvoAudio
+          });
+          respostaFalha = 'Não reconheci direto, mas pela letra que ouvi ("' + trechoOuvido +
+            '") parece ser: *' + provavel.titulo + '*' +
+            (provavel.canal ? ' — ' + provavel.canal : '') + ' 🤨';
+        } else if (identificado && identificado.motivo === 'sem-assinatura') {
+          respostaFalha = 'O reconhecimento de música não está ativo: falta assinar o plano ' +
+            'grátis da Shazam na RapidAPI. Pede pra minha dona. 🤨';
+        } else if (trechoOuvido) {
+          respostaFalha = 'Não consegui identificar essa. O que ouvi foi: "' + trechoOuvido + '" 🤨';
+        } else {
+          respostaFalha = 'Não consegui identificar essa música. Tenta um trecho mais longo ou com a parte cantada. 🤨';
+        }
+        salvarTrocaCurta(dados, respostaFalha);
+        await responder(sock, dados, respostaFalha, msgOriginal);
+        await concluirAmpulheta();
+        return true; 
+      }
+    } catch (e) {
+      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-identificar', e, { chatId: dados.chatId, fatal: true });
+      await responder(sock, dados, 'Não consegui identificar essa música agora. Tenta de novo daqui a pouco. 🤨', msgOriginal);
+      await concluirAmpulheta();
+      return true; 
+    }
+  return false;
+}
+
+async function tratarLetraPorNome(ctx) {
+  let { sock, dados, msgOriginal, chave, explicitoForaModulo, concluirAmpulheta } = ctx;
+    // Letra por nome antes do download/LLM: mesmo esquema de busca,
+    // certeza e opcoes do MP3, mas o usuario recebe so o texto.
+    try {
+      const pedidoLetra = !explicitoForaModulo && letraMod && typeof letraMod.analisarPedidoLetra === 'function'
+        ? letraMod.analisarPedidoLetra(dados.texto)
+        : null;
+      if (pedidoLetra) {
+        let nomeLetra = letraMod.extrairNomeLetra(dados.texto, busca && busca.limparNome);
+        if (!nomeLetra) {
+          const daFoto = await resolverNomeMusicaDaFoto(sock, dados, msgOriginal);
+          nomeLetra = daFoto.nome;
+          if (!nomeLetra) {
+            // Resposta de falha com foto: [FIM] erro, nao ok.
+            if (daFoto.tinhaFoto) logChamada.marcarErroFatal('nao consegui ler o nome da musica na foto');
+            await responder(sock, dados, daFoto.tinhaFoto
+              ? 'Não consegui ler o nome da música nessa foto. Manda o nome certinho, com o artista se souber. ☺️🎶'
+              : 'Manda o nome da música que eu busco a letra. ☺️🎶', msgOriginal);
+            await concluirAmpulheta();
+            return true; 
+          }
+        }
+        const resultadoLetra = await buscarOpcoesMidiaPorNome(nomeLetra, 'musica');
+        if (resultadoLetra.erroBusca) {
+          await responder(sock, dados, resultadoLetra.erro ||
+            'A busca de musica falhou agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
+          await concluirAmpulheta();
+          return true; 
+        }
+        if (resultadoLetra.certeza && resultadoLetra.escolhida) {
+          await responder(sock, dados, 'Achei: ' + resultadoLetra.escolhida.titulo + ' ☺️🎶', msgOriginal);
+          await enviarLetra(sock, dados, msgOriginal, resultadoLetra.escolhida,
+            Boolean(pedidoLetra.querTraducao), chave);
+          await concluirAmpulheta();
+          return true; 
+        }
+        const opcoesLetra = Array.isArray(resultadoLetra.opcoes) ? resultadoLetra.opcoes.slice(0, 3) : [];
+        if (!opcoesLetra.length) {
+          await responder(sock, dados,
+            'Não achei por esse nome. Manda o nome certinho, com o artista se souber. ☺️🎶', msgOriginal);
+          await concluirAmpulheta();
+          return true; 
+        }
+        definirPendente(pendentesDownload, chave, {
+          opcoes: opcoesLetra,
+          tipo: 'musica',
+          intencao: 'letra',
+          querTraducao: Boolean(pedidoLetra.querTraducao),
+          criadoEm: Date.now()
+        });
+        const listaLetra = opcoesLetra.map((o, i) => {
+          const extras = [o.canal, o.duracaoTexto].filter(Boolean).join(' · ');
+          return (i + 1) + '. ' + o.titulo + (extras ? ' — ' + extras : '');
+        }).join('\n');
+        await responder(sock, dados,
+          'Achei essas. Qual tu quer? ☺️🎶\n' + listaLetra + '\nResponde só o número.', msgOriginal);
+        await concluirAmpulheta();
+        return true; 
+      }
+    } catch (e) {
+      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra', e, { chatId: dados.chatId, fatal: true });
+      await responder(sock, dados, 'Não consegui pegar a letra agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
+      await concluirAmpulheta();
+      return true; 
+    }
+  return false;
+}
+
+
 }
 
 module.exports = { criarFluxoAudioMusica };

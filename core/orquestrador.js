@@ -42,6 +42,9 @@ const { criarFluxoDisputa } = require('./fluxos/disputa');
 const { criarFluxoBoasVindas } = require('./fluxos/boas-vindas');
 const { criarFluxoPV } = require('./fluxos/pv');
 const { criarFluxoPendentes } = require('./fluxos/pendentes');
+const { criarFluxoFinanceiro } = require('./fluxos/financeiro');
+const { criarFluxoConversa } = require('./fluxos/conversa');
+const { criarFluxoDownloads } = require('./fluxos/downloads');
 const cacheAssunto = pistas.criarCacheAssunto(); // Base factual por chat+remetente (horas) // Obra/fontes/contexto: foto citada + fala, TVMaze/AniList/TMDB, base factual
 
 const travas = tentarCarregar('./regras/travas'); // Limpeza e travas de permissao/formato
@@ -80,8 +83,11 @@ const { pendentes, pendentesDownload, pendentesPV, pendentesFinanceiro,
   ultimosPV, fiosPV, EXPIRACAO_DOWNLOAD_MS, salvarPendentes, avisoBurlaRecente,
   registrarAvisoBurla, definirPendente, apagarPendente, chavePendente,
   pendenteDownloadExpirou, interpretarEscolhaFormato, eSoNumero,
-  temEsclarecimentoFinanceiroPara } =
-  criarFluxoPendentes({ pendenteExpirou, textoUtil });
+  temEsclarecimentoFinanceiroPara, tratarContinuacaoPendente } =
+  criarFluxoPendentes({
+    pendenteExpirou, textoUtil, continuarResposta, responder, pvMod,
+    errosMod, devePararContinuacao
+  });
 
 const { aplicarEmojiReserva, reagirMensagem, enviarMidiasBaixadas, enviarTextoEmPartes } =
   criarFluxoEnvio({ pessoasUtil, errosMod, downloads, dividirTexto, enviarTextoUnico });
@@ -98,9 +104,11 @@ const { extrairTextoRecenteCurta, enriquecerConsultaComContexto,
 
 const { eDona, memoriaSegura, formatarTurnos, montarContextoMemoria,
   salvarTrocaCurta, sincronizarTemas, avisarDonaPV, avisarTentativaBurla,
-  enriquecerPessoas, classificarMensagemLuares } = criarFluxoMemoriaContexto({
+  enriquecerPessoas, classificarMensagemLuares, tratarPortasRegras } = criarFluxoMemoriaContexto({
   curta, fatos, temas, pessoasUtil, identidade, luaresMod, donaMod, donaConfig,
-  pvMod, errosMod, avisoBurlaRecente, registrarAvisoBurla
+  pvMod, errosMod, avisoBurlaRecente, registrarAvisoBurla,
+  nonGoals, travas, donaConfig, responder, ehCorrecao, extrairCorrecao,
+  apagarPendente, pendentes
 });
 
 const { registrarUltimaObra, pegarUltimaObra, registrarConsultaFinanceira,
@@ -110,16 +118,31 @@ const { registrarUltimaObra, pegarUltimaObra, registrarConsultaFinanceira,
   prepararBaseFactual, montarContextoMemoria
 });
 
+const { tratarFinanceiro } = criarFluxoFinanceiro({
+  financeiro, pendentesFinanceiro, definirPendente, apagarPendente,
+  pendenteExpirou, textoUtil, memoriaSegura, curta, pvMod, salvarTrocaCurta,
+  responder, registrarConsultaFinanceira, ehPerguntaDatasFontes,
+  responderDatasFontesCitada
+});
+
 const { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento,
   pegarMsgAudioAlvo, baixarBufferDocumento, resolverNomeMusicaDaFoto,
   buscarOpcoesMidiaPorNome, enviarLetra, registrarMusicaIdentificada,
   pegarMusicaIdentificada, temPossivelComandoVozPara, baixarETranscreverAudio,
   amostraTranscricao, enviarLetraDaIdentificada, baixarIdentificada,
-  tratarPedidoAudio, temPendenteDownloadPara } = criarFluxoAudioMusica({
+  tratarPedidoAudio, temPendenteDownloadPara,
+  tratarIdentificarMusica, tratarLetraPorNome } = criarFluxoAudioMusica({
   busca, letraMod, audioMod, fotoServico, errosMod, downloads, logChamada, llm,
   responder, enviarMidiasBaixadas, enviarTextoEmPartes, salvarTrocaCurta,
   definirPendente, pendentesDownload, chavePendente, textoUtil,
-  pendenteDownloadExpirou
+  pendenteDownloadExpirou, identificarMod
+});
+
+const { tratarPendentesDownload, tratarDownload } = criarFluxoDownloads({
+  textoUtil, letraMod, enviarTextoEmPartes, salvarTrocaCurta, responder,
+  downloads, enviarMidiasBaixadas, errosMod, busca, enviarLetra,
+  definirPendente, apagarPendente, pendentesDownload, interpretarEscolhaFormato,
+  eSoNumero, resolverNomeMusicaDaFoto, buscarOpcoesMidiaPorNome
 });
 
 const { montarEvidencia, extrairCandidatoFato, temaSugeridoPara,
@@ -138,6 +161,19 @@ const { pendentePVValido, temOfertaPVPara, extrairAssuntoPacote, pacotePV,
   chavePendente, pendenteExpirou, pvMod, pessoasUtil, contratoMod,
   baseOficialPara, gerarComCompletude, pistas, dividirTexto, enviarTextoUnico,
   salvarTrocaCurta, responder, continuarResposta, errosMod
+});
+
+const { tratarConversaPrincipal, finalizarResposta } = criarFluxoConversa({
+  pistas, contratoMod, pegarMsgFotoCitada, fotoServico, obraMod, pegarUltimaObra,
+  responderSinopseObra, montarContextoMemoria, assuntosMod, baseOficialPara, llm,
+  busca, ehPedidoVerificarLink, prepararBaseFactual, ehPedidoResumoEstudo,
+  memoriaSegura, curta, pegarMsgDocumentoCitada, pegarDocumentoRecente,
+  resolverAlvoResumo, refinadorMod, resumoEstudoMod, baixarBufferDocumento,
+  errosMod, logChamada, gerarComCompletude, enriquecerConsultaComContexto,
+  financeiro, fatos, extrairCandidatoFato, montarEvidencia, temaSugeridoPara,
+  sincronizarTemas, avisarDonaPV, temas, travas, identidade, invariantesMod,
+  aplicarEmojiReserva, salvarTrocaCurta, registrarFioPV, extrairAssuntoPacote,
+  pvMod, registrarOfertaPV, responder, definirPendente, apagarPendente, pendentes
 });
 
 // Gera com o orcamento do contrato e valida completude: truncou
@@ -265,6 +301,16 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     linksPermitidos: []
   }; // Metadados de validacao repassados ao modulo de invariantes
 
+  // Contexto unico das portas: cada fluxo recebe o mesmo ctx, trata ou
+  // devolve false, e o roteador segue na ordem abaixo.
+  const ctx = {
+    sock, dados, msgOriginal, chave, pendente, pendDl, avaliacaoAutoridade,
+    inicioResposta, concluirAmpulheta, contextoInvariantes,
+    contratoAtual: null, explicitoForaModulo: false,
+    classificacaoFinanceira: null, consultaFinanceira: null,
+    contextoLinguagem: null, instrucaoLinguagem: '', textoResposta: ''
+  };
+
   try {
     // Burla por recado da dona / pedido de interno / acao so-da-dona:
     // recusa curta e deterministica, sem LLM, sem salvar fato ou troca.
@@ -284,136 +330,12 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     // Continuar no PV: aceite/recusa de oferta ou pedido direto.
     if (await tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, concluirAmpulheta)) return;
 
-    // Oferta de traducao da letra: "sim" traduz a letra ja transcrita,
-    // sem re-buscar nem re-transcrever. Recusa descarta.
-    if (pendDl && pendDl.aguardandoTraducaoLetra) {
-      const tCurto = textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim();
-      const aceitou = /^(sim|quero|manda|pode|traduz)$/.test(tCurto) || /\btraduz/.test(tCurto);
-      const recusou = /^(nao|não|deixa)$/.test(tCurto);
-      if (aceitou || recusou) {
-        const pendLetra = pendDl;
-        apagarPendente(pendentesDownload, chave);
-        if (recusou) {
-          await responder(sock, dados, 'Beleza, fica a original. ☺️🎶', msgOriginal);
-          await concluirAmpulheta();
-          return;
-        }
-        try {
-          const traducao = await letraMod.traduzirParaPortugues(pendLetra.texto, pendLetra.titulo);
-          const tituloTraduzido = (traducao && traducao.titulo) || pendLetra.titulo;
-          const textoTraduzido = typeof traducao === 'string' ? traducao : traducao.texto;
-          await enviarTextoEmPartes(sock, dados,
-            '*' + tituloTraduzido + '* (traduzida pra português) ☺️🎶\n\n' + textoTraduzido, msgOriginal);
-          salvarTrocaCurta(dados, 'Letra traduzida de ' + pendLetra.titulo);
-        } catch (e) {
-          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra-traducao-oferta', e, { fatal: true });
-          await responder(sock, dados, 'Não consegui traduzir agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
-        }
-        await concluirAmpulheta();
-        return;
-      }
-      // Assunto mudou: nao prende a conversa na oferta.
-      apagarPendente(pendentesDownload, chave);
-      pendDl = null;
-    }
+    // Pendentes de download/letra: oferta de traducao, formato e escolha.
+    if (await tratarPendentesDownload(ctx)) return;
+    pendDl = ctx.pendDl;
 
-    // Escolha de formato ('musica' ou 'video') apos pergunta de formato de um link pendente
-    if (pendDl && pendDl.aguardandoFormato && pendDl.link) {
-      const formatoEscolhido = interpretarEscolhaFormato(dados.texto); // Identifica 'musica' ou 'video'
-      if (formatoEscolhido) {
-        const linkAlvo = pendDl.link; // Guarda link antes de limpar pendente
-        apagarPendente(pendentesDownload, chave); // Consome pendente de formato
-        try {
-          const textoParaBaixar = 'baixa ' + formatoEscolhido + ' ' + linkAlvo; // Monta comando com formato definido
-          const resDl = downloads ? await downloads.processarDownload(textoParaBaixar, '') : null; // Executa download
-          if (resDl && resDl.caminho) {
-            await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal); // Envia cada arquivo no tipo certo (album inteiro)
-            await concluirAmpulheta(); // Finaliza ampulheta
-            return;
-          }
-          await responder(sock, dados, (resDl && resDl.erro) || 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal); // Informa falha no download
-          await concluirAmpulheta(); // Finaliza ampulheta
-          return;
-        } catch (e) {
-          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-download-formato', e, { chatId: dados.chatId, fatal: true }); // Registra erro no log
-          await responder(sock, dados, 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal); // Responde erro amigavel
-          await concluirAmpulheta(); // Finaliza ampulheta
-          return;
-        }
-      }
-    }
-
-    // Escolha de download pendente: 1/2/3, primeira/segunda ou nenhuma.
-    // Pendente e por chat+remetente: outra pessoa nao rouba a escolha.
-    if (pendDl && Array.isArray(pendDl.opcoes) && pendDl.opcoes.length) {
-      const textoCurto = String(dados.texto || '').trim().split(/\s+/).filter(Boolean).length <= 4;
-      const interpretada = textoCurto && busca && typeof busca.escolherOpcao === 'function'
-        ? busca.escolherOpcao(pendDl.opcoes, dados.texto, true)
-        : null;
-      if (interpretada && interpretada.precisaNovaBusca) {
-        apagarPendente(pendentesDownload, chave);
-        await responder(sock, dados, 'Beleza. Manda o nome certinho, com o artista se souber. ' + (pendDl.intencao === 'letra' ? '☺️🎶' : (pendDl.tipo || 'musica') === 'musica' ? '🤨' : '🙄'), msgOriginal);
-        await concluirAmpulheta();
-        return;
-      }
-      const escolhida = interpretada && interpretada.escolha;
-      if (escolhida || eSoNumero(dados.texto)) {
-        apagarPendente(pendentesDownload, chave);
-        if (!escolhida) {
-          await responder(sock, dados, 'Nao achei essa opcao. Manda de novo o nome que eu busco. ' + (pendDl.intencao === 'letra' ? '☺️🎶' : (pendDl.tipo || 'musica') === 'musica' ? '🤨' : '🙄'), msgOriginal);
-          await concluirAmpulheta();
-          return;
-        }
-        try {
-          const tipo = pendDl.tipo || 'musica';
-          // Intencao letra: so texto, audio so interno pra transcrever.
-          if (pendDl.intencao === 'letra') {
-            await enviarLetra(sock, dados, msgOriginal, escolhida, Boolean(pendDl.querTraducao), chave);
-            await concluirAmpulheta();
-            return;
-          }
-          // Mesmo canal de sempre: musica vai pra API MP3 do env.
-          const textoParaBaixar = 'baixa ' + tipo + ' ' + escolhida.link;
-          const resDl = downloads ? await downloads.processarDownload(textoParaBaixar, '') : null;
-          if (resDl && resDl.caminho) {
-            await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal);
-            await concluirAmpulheta();
-            return;
-          }
-          await responder(sock, dados, (resDl && resDl.erro) || 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal);
-          await concluirAmpulheta();
-          return;
-        } catch (e) {
-          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-download-escolha', e, { chatId: dados.chatId, fatal: true });
-          await responder(sock, dados, 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal);
-          await concluirAmpulheta();
-          return;
-        }
-      }
-    }
-
-    // Continua resposta longa anterior quando solicitado
-    if (pendente && (dados.querContinuar || dados.mandaNoPV || dados.texto === '')) {
-      try {
-        const r = await continuarResposta(sock, dados, pendente, msgOriginal); // Avanca continuacao
-        if (r.fim || r.expirado || r.parado || r.semPendente) apagarPendente(pendentes, chave); // Encerra pendente concluido
-        else if (r.pendenteAtualizado) definirPendente(pendentes, chave, r.pendenteAtualizado); // Atualiza estado da continuacao
-      } catch (e) {
-        // PV sem destino/falha: avisa no grupo e pede pra chamar no PV.
-        // Nunca cola a continuacao no grupo nem confirma envio falso.
-        if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-continuacao-pv', e, { fatal: true });
-        await responder(sock, dados, pvMod.MENSAGENS.falhaGrupo, msgOriginal);
-      }
-      await concluirAmpulheta(); // Finaliza ampulheta
-      return;
-    }
-
-    // Interrompe continuacao pendente se o usuario pedir para parar
-    if (devePararContinuacao && devePararContinuacao(dados.texto)) {
-      apagarPendente(pendentes, chave); // Remove pendente ativo
-      await concluirAmpulheta(); // Finaliza ampulheta
-      return;
-    }
+    // Continuacao de resposta longa / parar.
+    if (await tratarContinuacaoPendente(ctx)) return;
 
     // Continuacao de disputa de fato vem antes do fluxo normal
     try {
@@ -422,64 +344,9 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       console.error('[memoria] disputa falhou, seguindo fluxo normal:', e.message);
     }
 
-    // Trata correcao descartando continuacao antiga e isolando o texto corrigido
-    if (ehCorrecao && ehCorrecao(dados.texto)) {
-      apagarPendente(pendentes, chave); // Descarta resposta anterior em andamento
-      dados = { ...dados, texto: extrairCorrecao(dados.texto) }; // Atualiza texto da mensagem
-    }
-
-    // Bloqueia assuntos fora do escopo usando exclusivamente a mensagem do non-goals
-    if (nonGoals && nonGoals.ehForaDoEscopo && nonGoals.ehForaDoEscopo(dados.texto)) {
-      const msgBloqueio = nonGoals.mensagemForaDoEscopo(); // Mensagem oficial de bloqueio
-      await responder(sock, dados, msgBloqueio, msgOriginal); // Envia bloqueio
-      await concluirAmpulheta(); // Finaliza ampulheta
-      return;
-    }
-
-    const textoBaixo = String(dados.texto || '').toLowerCase(); // Texto normalizado para checagem de permissao
-    const ehDonaAtual = eDona(dados); // Verifica permissao da dona
-    const querAgendar = avaliacaoAutoridade.acaoRestrita === 'agendar' || textoBaixo.includes('agendar') || textoBaixo.includes('agenda para') || textoBaixo.includes('agende'); // Detecta pedido de agendamento
-    const querMexerMemoria = avaliacaoAutoridade.acaoRestrita === 'memoria' || textoBaixo.includes('apagar memoria') || textoBaixo.includes('apagar memória') || textoBaixo.includes('limpar memoria') || textoBaixo.includes('mexer na memoria'); // Detecta alteracao de memoria
-
-    if (!ehDonaAtual && querAgendar) {
-      if (travas && travas.podeAgendar && !travas.podeAgendar(false)) {
-        const msgNegado = (donaConfig && donaConfig.MENSAGEM_AGENDAR_NEGADO) || 'So minha dona pode agendar, pede pra ela'; // Mensagem de recusa
-        await responder(sock, dados, msgNegado, msgOriginal); // Envia recusa
-        await concluirAmpulheta(); // Finaliza ampulheta
-        return;
-      }
-    }
-
-    if (!ehDonaAtual && querMexerMemoria) {
-      if (travas && travas.podeMexerMemoria && !travas.podeMexerMemoria(false)) {
-        const msgNegado = (donaConfig && donaConfig.MENSAGEM_SEM_PERMISSAO) || 'So minha dona pode mexer na memoria'; // Mensagem de recusa
-        await responder(sock, dados, msgNegado, msgOriginal); // Envia recusa
-        await concluirAmpulheta(); // Finaliza ampulheta
-        return;
-      }
-    }
-
-    if (ehDonaAtual && querMexerMemoria) {
-      const apagarTudo = /\b(tudo|todas|geral)\b/.test(textoBaixo);
-      memoriaSegura('curta-limpar', () => (apagarTudo ? curta.limparTudo(true) : curta.limparGrupo(dados.chatId, true)), null);
-      memoriaSegura('fatos-limpar', () => (apagarTudo ? fatos.limparTudo(true) : fatos.limparGrupo(dados.chatId, true)), null);
-      memoriaSegura('temas-limpar', () => (apagarTudo ? temas.limparTudo(true) : temas.limparGrupo(dados.chatId, true)), null);
-      await responder(sock, dados, apagarTudo ? 'Apaguei toda a memoria.' : 'Apaguei a memoria deste chat.', msgOriginal);
-      await concluirAmpulheta();
-      return;
-    }
-
-    const interpretacao = dados.interpretacaoLuares;
-    const textoSemChamada = String(dados.texto || '').replace(/^\s*(jarv\w*|jarvis|jarves)[,:\s]+/i, '').trim();
-    if (interpretacao && interpretacao.tipo === 'ambiguo' && interpretacao.temOcorrencia &&
-        textoSemChamada.split(/\s+/).filter(Boolean).length <= 4) {
-      const nome = luaresMod.nomeDona();
-      const pergunta = 'Tu fala da ' + nome + ', minha dona, ou da lua?' + pvMod.DEBOCHE;
-      salvarTrocaCurta(dados, pergunta);
-      await responder(sock, dados, pergunta, msgOriginal);
-      await concluirAmpulheta();
-      return;
-    }
+    // Correcao, fora de escopo, permissoes e Luares ambiguo.
+    if (await tratarPortasRegras(ctx)) return;
+    dados = ctx.dados;
 
     // Contrato unico decidido ANTES de qualquer modulo: intencao
     // explicita atual vence contexto ativo (financeiro/obra/assunto).
@@ -503,122 +370,13 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     dados.pista = contratoAtual.pista;
     const explicitoForaModulo = contratoAtual.explicito &&
       ['matematica', 'codigo', 'conceito', 'leve', 'generico', 'memoria', 'continuacao'].includes(contratoAtual.tipo);
+    ctx.contratoAtual = contratoAtual;
+    ctx.explicitoForaModulo = explicitoForaModulo;
 
-    // Financeiro hibrido: keyword levanta candidato, intencao pelo contexto
-    // da frase + janela das 10 decide chamar API; numero vem da fonte.
-    // Conta/codigo/conceito explicito NUNCA cai aqui (sequestro do DIA).
-    let classificacaoFinanceira = null;
-    let consultaFinanceira = null;
-    const pendFinPrevio = pendentesFinanceiro.get(chave);
-    const respostaEsclarecimento = pendFinPrevio && !pendenteExpirou(pendFinPrevio) &&
-      /^(sim|nao|isso|esse|essa|pode|confirmo|nunca|errado)$/.test(
-        textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim());
-    if (financeiro && !dados.temFoto && !dados.temAudio &&
-        (!explicitoForaModulo || respostaEsclarecimento)) {
-      try {
-        const janelaFin = memoriaSegura('janela-financeiro', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
-          .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
-        classificacaoFinanceira = financeiro.classificar(dados.texto, {
-          contextoRecente: [dados.textoCitado || '', ...janelaFin.map((m) => m.texto)].join(' ')
-        });
-      } catch (e) {
-        console.error('[financeiro] classificacao falhou:', e.message);
-        classificacaoFinanceira = null;
-      }
-    }
-    // Resposta ao esclarecimento de ticker ("sim", "nao", codigo certo).
-    const pendFin = pendentesFinanceiro.get(chave);
-    if (pendFin && financeiro && !pendenteExpirou(pendFin) &&
-        (!explicitoForaModulo || respostaEsclarecimento)) {
-      const respostaCurta = textoUtil.normalizar(dados.texto).replace(/\bjarv\w*\b/g, '').trim();
-      const codigoResposta = (String(dados.texto || '').match(/\b([A-Za-z]{4}\d{1,2})\b/) || [])[1];
-      if (/^(sim|isso|esse|essa|pode|confirmo)$/.test(respostaCurta) && pendFin.sugestao) {
-        apagarPendente(pendentesFinanceiro, chave);
-        classificacaoFinanceira = {
-          financeiro: true, escopoCompraVenda: false,
-          ativos: [{ tipo: 'b3', simbolo: pendFin.sugestao, nome: pendFin.sugestao }],
-          periodo: pendFin.periodo || null, querContexto: false, querAnalise: false,
-          intencao: 'cotacao', motivo: 'ticker confirmado apos esclarecimento'
-        };
-      } else if (/^(nao|nunca|errado)$/.test(respostaCurta)) {
-        definirPendente(pendentesFinanceiro, chave, { ...pendFin, sugestao: '', criadoEm: Date.now() });
-        const pergunta = 'Beleza, qual é o código certo?' + pvMod.DEBOCHE;
-        salvarTrocaCurta(dados, pergunta);
-        await responder(sock, dados, pergunta, msgOriginal);
-        await concluirAmpulheta();
-        return;
-      } else if (codigoResposta && !financeiro.detectarTickerComTypo(dados.texto)) {
-        apagarPendente(pendentesFinanceiro, chave);
-        classificacaoFinanceira = {
-          financeiro: true, escopoCompraVenda: false,
-          ativos: [{ tipo: 'b3', simbolo: codigoResposta.toUpperCase(), nome: codigoResposta.toUpperCase() }],
-          periodo: pendFin.periodo || null, querContexto: false, querAnalise: false,
-          intencao: 'cotacao', motivo: 'codigo corrigido apos esclarecimento'
-        };
-      } else if (classificacaoFinanceira && classificacaoFinanceira.esclarecimento) {
-        // Novo typo: atualiza o pendente abaixo.
-      } else {
-        apagarPendente(pendentesFinanceiro, chave); // Assunto mudou: nao prende a conversa
-      }
-    }
-    if (classificacaoFinanceira && classificacaoFinanceira.esclarecimento) {
-      definirPendente(pendentesFinanceiro, chave, {
-        token: classificacaoFinanceira.esclarecimento.token,
-        sugestao: classificacaoFinanceira.esclarecimento.sugestao,
-        periodo: classificacaoFinanceira.periodo || null,
-        criadoEm: Date.now()
-      });
-      const pergunta = classificacaoFinanceira.esclarecimento.pergunta;
-      salvarTrocaCurta(dados, pergunta);
-      await responder(sock, dados, pergunta, msgOriginal);
-      await concluirAmpulheta();
-      return;
-    }
-    if (classificacaoFinanceira && classificacaoFinanceira.escopoCompraVenda) {
-      let textoEscopo = financeiro.FRASE_ESCOPO;
-      if (classificacaoFinanceira.ativos.length) {
-        try {
-          consultaFinanceira = await financeiro.consultar(classificacaoFinanceira);
-          registrarConsultaFinanceira(dados, consultaFinanceira);
-          if (consultaFinanceira.resultados.length) {
-            textoEscopo += '\n' + financeiro.formatarResposta(consultaFinanceira);
-          }
-        } catch (e) {
-          console.error('[financeiro] consulta do escopo falhou:', e.message);
-        }
-      }
-      textoEscopo += '\nPosso mostrar preço, variação e analisar os dados e riscos.';
-      salvarTrocaCurta(dados, textoEscopo);
-      await responder(sock, dados, textoEscopo, msgOriginal);
-      await concluirAmpulheta();
-      return;
-    }
-    if (classificacaoFinanceira && classificacaoFinanceira.financeiro) {
-      try {
-        consultaFinanceira = await financeiro.consultar(classificacaoFinanceira);
-          registrarConsultaFinanceira(dados, consultaFinanceira);
-      } catch (e) {
-        console.error('[financeiro] consulta falhou:', e.message);
-        consultaFinanceira = { resultados: [], falhas: [], agora: new Date() };
-      }
-      // Cotacao direta: resposta deterministica, LLM nao toca no numero.
-      // Analise/noticia/comparacao segue para o LLM com evidencia estruturada.
-      if (!classificacaoFinanceira.querContexto && !classificacaoFinanceira.querAnalise) {
-        const textoFin = financeiro.formatarResposta(consultaFinanceira);
-        salvarTrocaCurta(dados, textoFin);
-        await responder(sock, dados, textoFin, msgOriginal);
-        await concluirAmpulheta();
-        return;
-      }
-    }
-
-    if (ehPerguntaDatasFontes(dados)) {
-      const textoDatas = await responderDatasFontesCitada(dados);
-      salvarTrocaCurta(dados, textoDatas);
-      await responder(sock, dados, textoDatas, msgOriginal);
-      await concluirAmpulheta();
-      return;
-    }
+    // Financeiro + datas/fontes citadas.
+    if (await tratarFinanceiro(ctx)) return;
+    const classificacaoFinanceira = ctx.classificacaoFinanceira;
+    const consultaFinanceira = ctx.consultaFinanceira;
 
     let contextoLinguagem = resolverContextoLinguagemComCitado(dados); // Resolve estilo/idioma da resposta
     // Formato do contrato manda no dominio: codigo/conceito-codigo e
@@ -657,690 +415,22 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       return;
     }
 
-    // "Que musica e essa?" citando audio/MP3 ou na legenda: Shazam
-    // reconhece pela melodia; nao achou, tenta pela letra transcrita.
-    try {
-      if (!explicitoForaModulo && identificarMod && identificarMod.ehPedidoIdentificar(dados.texto)) {
-        const alvoAudio = pegarMsgAudioAlvo(msgOriginal);
-        if (!alvoAudio) {
-          await responder(sock, dados,
-            'Manda o áudio ou responde marcando ele que eu identifico a música. 🤨', msgOriginal);
-          await concluirAmpulheta();
-          return;
-        }
-        let bufferAudio = null;
-        try { bufferAudio = await baixarBufferDocumento(sock, alvoAudio.msg); } catch (e) {
-          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-identificar-download', e, { fatal: true });
-        }
-        if (!bufferAudio || !bufferAudio.length) {
-          logChamada.marcarErroFatal('nao consegui baixar o audio pra identificar');
-          await responder(sock, dados,
-            'Não consegui baixar esse áudio pra identificar. Manda de novo. 🤨', msgOriginal);
-          await concluirAmpulheta();
-          return;
-        }
-        const identificado = await identificarMod.identificarPorAudio(bufferAudio, {
-          mimetype: alvoAudio.mimetype,
-          nomeArquivo: alvoAudio.nomeArquivo
-        });
-        if (identificado && identificado.ok) {
-          registrarMusicaIdentificada(dados, {
-            titulo: identificado.titulo, artista: identificado.artista || '', alvoAudio
-          });
-          const respostaId = 'É *' + identificado.titulo + '*' +
-            (identificado.artista ? ' — ' + identificado.artista : '') + ' 🤨';
-          salvarTrocaCurta(dados, respostaId);
-          bufferAudio = null;
-          await responder(sock, dados, respostaId, msgOriginal);
-          await concluirAmpulheta();
-          return;
-        }
-        // Fallback pela letra: transcreve e busca o trecho ouvido.
-        let trechoOuvido = '';
-        let provavel = null;
-        try {
-          if (letraMod && typeof letraMod.transcreverAudio === 'function' &&
-              busca && typeof busca.buscarMusica === 'function') {
-            const transcricao = await letraMod.transcreverAudio(bufferAudio, alvoAudio.nomeArquivo);
-            trechoOuvido = identificarMod.extrairTrechoLetra(transcricao && transcricao.texto);
-            if (trechoOuvido) {
-              const achada = await busca.buscarMusica(trechoOuvido);
-              const opcoes = (achada && Array.isArray(achada.opcoes)) ? achada.opcoes : [];
-              if (achada && achada.certeza && achada.escolhida) provavel = achada.escolhida;
-              else if (opcoes.length && !opcoes[0].penalidadeForte && Number(opcoes[0].pontos) >= 15) {
-                provavel = opcoes[0];
-              }
-            }
-          }
-        } catch (e) {
-          if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-identificar-letra', e, {});
-        }
-        bufferAudio = null; // bruto nao fica guardado
-        logChamada.marcarErroFatal('nao identifiquei a musica: ' +
-          ((identificado && identificado.motivo) || 'sem-match'));
-        let respostaFalha;
-        if (provavel) {
-          registrarMusicaIdentificada(dados, {
-            titulo: provavel.titulo, artista: provavel.canal || '', alvoAudio
-          });
-          respostaFalha = 'Não reconheci direto, mas pela letra que ouvi ("' + trechoOuvido +
-            '") parece ser: *' + provavel.titulo + '*' +
-            (provavel.canal ? ' — ' + provavel.canal : '') + ' 🤨';
-        } else if (identificado && identificado.motivo === 'sem-assinatura') {
-          respostaFalha = 'O reconhecimento de música não está ativo: falta assinar o plano ' +
-            'grátis da Shazam na RapidAPI. Pede pra minha dona. 🤨';
-        } else if (trechoOuvido) {
-          respostaFalha = 'Não consegui identificar essa. O que ouvi foi: "' + trechoOuvido + '" 🤨';
-        } else {
-          respostaFalha = 'Não consegui identificar essa música. Tenta um trecho mais longo ou com a parte cantada. 🤨';
-        }
-        salvarTrocaCurta(dados, respostaFalha);
-        await responder(sock, dados, respostaFalha, msgOriginal);
-        await concluirAmpulheta();
-        return;
-      }
-    } catch (e) {
-      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-identificar', e, { chatId: dados.chatId, fatal: true });
-      await responder(sock, dados, 'Não consegui identificar essa música agora. Tenta de novo daqui a pouco. 🤨', msgOriginal);
-      await concluirAmpulheta();
-      return;
-    }
+    if (await tratarIdentificarMusica(ctx)) return;
 
-    // Letra por nome antes do download/LLM: mesmo esquema de busca,
-    // certeza e opcoes do MP3, mas o usuario recebe so o texto.
-    try {
-      const pedidoLetra = !explicitoForaModulo && letraMod && typeof letraMod.analisarPedidoLetra === 'function'
-        ? letraMod.analisarPedidoLetra(dados.texto)
-        : null;
-      if (pedidoLetra) {
-        let nomeLetra = letraMod.extrairNomeLetra(dados.texto, busca && busca.limparNome);
-        if (!nomeLetra) {
-          const daFoto = await resolverNomeMusicaDaFoto(sock, dados, msgOriginal);
-          nomeLetra = daFoto.nome;
-          if (!nomeLetra) {
-            // Resposta de falha com foto: [FIM] erro, nao ok.
-            if (daFoto.tinhaFoto) logChamada.marcarErroFatal('nao consegui ler o nome da musica na foto');
-            await responder(sock, dados, daFoto.tinhaFoto
-              ? 'Não consegui ler o nome da música nessa foto. Manda o nome certinho, com o artista se souber. ☺️🎶'
-              : 'Manda o nome da música que eu busco a letra. ☺️🎶', msgOriginal);
-            await concluirAmpulheta();
-            return;
-          }
-        }
-        const resultadoLetra = await buscarOpcoesMidiaPorNome(nomeLetra, 'musica');
-        if (resultadoLetra.erroBusca) {
-          await responder(sock, dados, resultadoLetra.erro ||
-            'A busca de musica falhou agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
-          await concluirAmpulheta();
-          return;
-        }
-        if (resultadoLetra.certeza && resultadoLetra.escolhida) {
-          await responder(sock, dados, 'Achei: ' + resultadoLetra.escolhida.titulo + ' ☺️🎶', msgOriginal);
-          await enviarLetra(sock, dados, msgOriginal, resultadoLetra.escolhida,
-            Boolean(pedidoLetra.querTraducao), chave);
-          await concluirAmpulheta();
-          return;
-        }
-        const opcoesLetra = Array.isArray(resultadoLetra.opcoes) ? resultadoLetra.opcoes.slice(0, 3) : [];
-        if (!opcoesLetra.length) {
-          await responder(sock, dados,
-            'Não achei por esse nome. Manda o nome certinho, com o artista se souber. ☺️🎶', msgOriginal);
-          await concluirAmpulheta();
-          return;
-        }
-        definirPendente(pendentesDownload, chave, {
-          opcoes: opcoesLetra,
-          tipo: 'musica',
-          intencao: 'letra',
-          querTraducao: Boolean(pedidoLetra.querTraducao),
-          criadoEm: Date.now()
-        });
-        const listaLetra = opcoesLetra.map((o, i) => {
-          const extras = [o.canal, o.duracaoTexto].filter(Boolean).join(' · ');
-          return (i + 1) + '. ' + o.titulo + (extras ? ' — ' + extras : '');
-        }).join('\n');
-        await responder(sock, dados,
-          'Achei essas. Qual tu quer? ☺️🎶\n' + listaLetra + '\nResponde só o número.', msgOriginal);
-        await concluirAmpulheta();
-        return;
-      }
-    } catch (e) {
-      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra', e, { chatId: dados.chatId, fatal: true });
-      await responder(sock, dados, 'Não consegui pegar a letra agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
-      await concluirAmpulheta();
-      return;
-    }
+    if (await tratarLetraPorNome(ctx)) return;
 
-    // Fluxo dedicado de downloads antes do LLM
-    try {
-      if (!explicitoForaModulo && downloads && downloads.ehPedidoDownload && downloads.ehPedidoDownload(dados.texto, dados.textoCitado)) {
-        const linkDireto = busca && typeof busca.extrairLink === 'function'
-          ? busca.extrairLink(dados.texto + ' ' + (dados.textoCitado || ''))
-          : ''; // Checa link direto no pedido ou citado
+    if (await tratarDownload(ctx)) return;
 
-        if (linkDireto) {
-          const resDl = await downloads.processarDownload(dados.texto, dados.textoCitado); // Baixa diretamente pelo link
-          if (resDl.precisaEscolha) {
-            definirPendente(pendentesDownload, chave, { link: resDl.link || linkDireto, aguardandoFormato: true, criadoEm: Date.now() }); // Salva link aguardando escolha de musica/video
-            await responder(sock, dados, 'Quer como musica ou como video? Responde musica ou video que eu baixo.', msgOriginal); // Pede formato quando ambiguo
-            await concluirAmpulheta(); // Finaliza ampulheta
-            return;
-          }
-          if (resDl.erro) {
-            await responder(sock, dados, resDl.erro, msgOriginal); // Informa erro de download
-            await concluirAmpulheta(); // Finaliza ampulheta
-            return;
-          }
-          if (resDl.caminho) {
-            await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal); // Envia cada arquivo no tipo certo (album inteiro)
-            await concluirAmpulheta(); // Finaliza ampulheta
-            return;
-          }
-        } else {
-          let nome = busca && typeof busca.limparNome === 'function'
-            ? busca.limparNome(dados.texto)
-            : String(dados.texto || '').trim();
-          const tipo = downloads.ehPedidoMusicaPorNome && downloads.ehPedidoMusicaPorNome(dados.texto)
-            ? 'musica'
-            : (busca && typeof busca.decidirTipoPorTexto === 'function'
-              ? busca.decidirTipoPorTexto(dados.texto, '')
-              : 'video');
+    // Conversa principal: foto, verificar link, resumo, obra, memoria,
+    // leve/conceito/codigo e factual com base.
+    ctx.instrucaoLinguagem = instrucaoLinguagem;
+    ctx.contextoLinguagem = contextoLinguagem;
+    await tratarConversaPrincipal(ctx);
+    textoResposta = ctx.textoResposta;
+    contextoInvariantes = ctx.contextoInvariantes;
+    dados = ctx.dados;
 
-          if (tipo === 'ambiguo') {
-            await responder(sock, dados, 'Quer como musica ou como video? Responde musica ou video que eu baixo.', msgOriginal);
-            await concluirAmpulheta();
-            return;
-          }
-          if (!nome && tipo === 'musica') {
-            const daFoto = await resolverNomeMusicaDaFoto(sock, dados, msgOriginal);
-            nome = daFoto.nome;
-            if (!nome && daFoto.tinhaFoto) {
-              await responder(sock, dados,
-                'Não consegui ler o nome da música nessa foto. Manda o nome certinho, com o artista se souber. 🤨', msgOriginal);
-              await concluirAmpulheta();
-              return;
-            }
-          }
-          if (!nome) {
-            await responder(sock, dados, tipo === 'musica'
-              ? 'Manda o nome da música que eu busco. 🤨'
-              : 'Manda o nome da musica ou do video que eu busco.', msgOriginal);
-            await concluirAmpulheta();
-            return;
-          }
-
-          const resultadoBusca = await buscarOpcoesMidiaPorNome(nome, tipo);
-          if (resultadoBusca.erroBusca) {
-            await responder(sock, dados, resultadoBusca.erro || 'A busca de musica falhou agora. Tenta de novo daqui a pouco. 🤨', msgOriginal);
-            await concluirAmpulheta();
-            return;
-          }
-
-          // Certeza: baixa direto pelo mesmo canal MP3 de sempre.
-          if (resultadoBusca.certeza && resultadoBusca.escolhida) {
-            const escolhida = resultadoBusca.escolhida;
-            await responder(sock, dados, 'Achei: ' + escolhida.titulo + ' 🤨', msgOriginal);
-            const resDl = await downloads.processarDownload('baixa ' + tipo + ' ' + escolhida.link, '');
-            if (resDl && resDl.caminho) {
-              await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal);
-            } else {
-              await responder(sock, dados, (resDl && resDl.erro) || 'Nao consegui baixar essa. Pede para minha dona checar o que houve.', msgOriginal);
-            }
-            await concluirAmpulheta();
-            return;
-          }
-
-          const opcoesEncontradas = Array.isArray(resultadoBusca.opcoes) ? resultadoBusca.opcoes : [];
-          if (!opcoesEncontradas.length) {
-            await responder(sock, dados, tipo === 'musica'
-              ? 'Não achei por esse nome. Manda o nome certinho, com o artista se souber. 🤨'
-              : 'Nao achei por esse nome. Manda o nome certinho ou manda o link.', msgOriginal);
-            await concluirAmpulheta();
-            return;
-          }
-
-          // Sem certeza: mostra ate 3 opcoes e espera o numero.
-          const tresOpcoes = opcoesEncontradas.slice(0, 3);
-          definirPendente(pendentesDownload, chave, { opcoes: tresOpcoes, tipo, criadoEm: Date.now() });
-          const lista = tresOpcoes.map((o, i) => {
-            const extras = [o.canal, o.duracaoTexto].filter(Boolean).join(' · ');
-            return (i + 1) + '. ' + o.titulo + (extras ? ' — ' + extras : '');
-          }).join('\n');
-          await responder(sock, dados, 'Achei essas. Qual tu quer? ' + (tipo === 'musica' ? '🤨' : '🙄') + '\n' + lista + '\nResponde só o número.', msgOriginal);
-          await concluirAmpulheta();
-          return;
-        }
-      }
-    } catch (e) {
-      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-downloads', e, { chatId: dados.chatId }); // Registra falha de download
-    }
-
-    // Contrato ja decidido antes dos modulos (contratoAtual): tipo,
-    // formato e orcamento num lugar so. Aqui so executa o ramo dele.
-
-    // Fluxo principal de foto, resumo de estudo ou conversa/busca via LLM
-    try {
-      const msgFotoCitada = !dados.temFoto ? pegarMsgFotoCitada(msgOriginal) : null; // Verifica foto citada
-      const temFotoReal = !!(dados.temFoto || dados.temFotoCitada || msgFotoCitada); // Confirma presenca de imagem
-
-      if (contratoAtual.tipo === 'generico' && !temFotoReal && !dados.temAudio) {
-        textoResposta = pistas.respostaGenerica(dados.texto, { ehGrupo: dados.ehGrupo, seed: chave });
-        dados.semBase = false; dados.comBase = false;
-      } else if (contratoAtual.tipo === 'matematica' && contratoAtual.matematicaDeterministica &&
-          !temFotoReal && !dados.temAudio) {
-        // Conta pura: deterministica no codigo, zero token, sem herdar
-        // contexto financeiro/obra nenhum.
-        textoResposta = contratoMod.respostaMatematica(contratoAtual.conta);
-        dados.semBase = false; dados.comBase = false;
-        contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
-      } else if (temFotoReal && (msgOriginal || msgFotoCitada)) {
-        if (fotoServico && fotoServico.processarFoto) {
-          const msgParaFoto = dados.temFoto ? msgOriginal : msgFotoCitada; // Seleciona mensagem com imagem
-          const pedeSinopse = obraMod.ehPedidoSinopseObra(dados.texto, { temFoto: true }) || obraMod.ehPerguntaObra(dados.texto);
-          const descricao = await fotoServico.processarFoto(sock, msgParaFoto,
-            pedeSinopse
-              ? 'Leia o titulo da obra escrito nesta foto exatamente como aparece (poster/capa/print) e descreva a foto de forma literal e direta, sem inventar detalhe.'
-              : dados.texto); // Descreve imagem via Groq Vision
-          if (pedeSinopse) {
-            // Foto citada manda no titulo ("feliz" + poster Happy! = Happy!);
-            // elenco/trama/datas so com base da busca factual.
-            const ultimaFoto = pegarUltimaObra(dados);
-            const sinopse = await responderSinopseObra({
-              dados, texto: dados.texto, descricaoFoto: descricao, instrucaoLinguagem,
-              tituloContexto: ultimaFoto ? ultimaFoto.titulo : '',
-              tipoContexto: ultimaFoto ? ultimaFoto.tipo : '',
-              baseGuardada: ultimaFoto, continuacao: Boolean(ultimaFoto)
-            });
-            textoResposta = sinopse.textoResposta;
-            contextoInvariantes = { ...sinopse.contextoInvariantes, pista: 'factual',
-              base: (sinopse.contextoInvariantes && sinopse.contextoInvariantes.base) || '',
-              pergunta: dados.texto, citada: dados.textoCitado || '' };
-            dados.comBase = true; dados.semBase = false;
-          } else {
-            dados.semBase = true; dados.comBase = false;
-            // Foto lida + contexto da fala (citada, janela, legenda/audio
-            // transcrito no texto) juntos: pedido curto nao anda isolado.
-            const contextoFotoFala = obraMod.montarContextoFotoFala({
-              descricaoFoto: descricao,
-              texto: dados.texto || 'o que tem aqui?',
-              textoCitado: dados.textoCitado,
-              contextoConversa: montarContextoMemoria(dados).contexto
-            });
-            // Roteamento com foto/contexto: se a foto/fala cai numa
-            // pasta de assunto, confere a fonte principal dela.
-            const fonteFoto = contratoAtual.fonteOficial ||
-              assuntosMod.detectarAssunto(dados.texto, {
-                citada: [dados.textoCitado || '', descricao || ''].join('\n'),
-                assunto: (dados.fioPV && dados.fioPV.assunto) || ''
-              });
-            const oficialFoto = await baseOficialPara(fonteFoto);
-            if (oficialFoto.temBase) {
-              dados.semBase = false; dados.comBase = true;
-              contextoInvariantes = {
-                semBase: false, contradicoes: oficialFoto.base.contradicoes,
-                linksPermitidos: oficialFoto.base.linksPermitidos,
-                pista: 'factual', base: oficialFoto.base.blocoRefinado,
-                pergunta: dados.texto, citada: dados.textoCitado || ''
-              };
-            }
-            textoResposta = await llm.responder(
-              'Responda juntando a foto lida com o contexto da fala/conversa.\n\n' +
-              contextoFotoFala + oficialFoto.bloco + oficialFoto.instrucao +
-              instrucaoLinguagem,
-              dados.textoCitado
-            );
-          }
-        } else if (obraMod.ehPedidoSinopseObra(dados.texto, { temFoto: true })) {
-          textoResposta = obraMod.respostaSemBaseObra('');
-        } else {
-          textoResposta = await llm.responder((dados.texto || 'Descreva essa foto') + instrucaoLinguagem, dados.textoCitado); // Fallback direto no LLM
-        }
-      } else if (ehPedidoVerificarLink(dados) && busca && typeof busca.verificarLink === 'function') {
-        const linkVerificar = busca.extrairLink(dados.texto + ' ' + (dados.textoCitado || ''));
-        const leitura = await busca.verificarLink(linkVerificar);
-        if (!leitura.ok) {
-          // Aviso honesto ja diz tudo: sem semBase pra nao duplicar.
-          contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [linkVerificar] };
-          textoResposta = 'Nao consegui abrir esse link pra conferir (' + leitura.motivo + '), entao nao vou afirmar se e verdade sem ler. Cola o texto aqui que eu confiro. 🙄';
-        } else {
-          const afirmacao = String(dados.texto || '').replace(/https?:\/\/[^\s]+/gi, ' ').trim();
-          const trechos = await prepararBaseFactual(afirmacao || leitura.texto.slice(0, 200));
-          contextoInvariantes = {
-            semBase: false,
-            contradicoes: trechos.contradicoes,
-            linksPermitidos: [linkVerificar, leitura.urlFinal, ...trechos.linksPermitidos].filter(Boolean)
-          };
-          textoResposta = await llm.responder(
-            'A pessoa perguntou se isso e verdade e mandou um link. Confira usando SOMENTE o conteudo lido do link e os trechos de busca abaixo. Diga o que o link afirma, se a busca confirma, contradiz ou nao confirma, sem inventar.' +
-            '\n\nPergunta: ' + dados.texto +
-            '\n\nConteudo lido do link (' + leitura.tipo + '):\n' + leitura.texto.slice(0, 6000) +
-            (trechos.blocoRefinado ? '\n\nTrechos de busca:\n' + trechos.blocoRefinado : '\n\nBusca nao trouxe trecho util pra confirmar por fora.') +
-            instrucaoLinguagem,
-            dados.textoCitado
-          );
-        }
-      } else if (ehPedidoResumoEstudo(dados)) {
-        const janelaResumo = memoriaSegura('janela-resumo', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
-          .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
-        // Documento PDF na mensagem ou citado: resume o arquivo mesmo.
-        const msgDocCitada = !dados.temDocumento ? pegarMsgDocumentoCitada(msgOriginal) : null;
-        // Prioridade do alvo: documento na msg > citado > documento
-        // recente da mesma pessoa > link citado/janela (resolverAlvo).
-        const msgDocumento = dados.temDocumento ? msgOriginal
-          : (msgDocCitada || pegarDocumentoRecente(dados));
-        const alvoResumo = msgDocumento ? { entrada: 'documento' } : resolverAlvoResumo(dados, janelaResumo);
-        if (alvoResumo.ambiguo) {
-          contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [] };
-          textoResposta = alvoResumo.pergunta;
-        } else {
-        const entradaEstudo = alvoResumo.entrada;
-        const gerarResumoEstudo = async (promptEstrito, meta) => {
-            let baseFinal = promptEstrito; // Prompt estrito padrao
-            // PDF/documento ja vem com base estruturada e teto pequeno:
-            // refinador duplicaria a base e estouraria token (413).
-            const ehPdfResumo = /pdf|documento/.test(String(meta.origem || ''));
-            if (!ehPdfResumo && refinadorMod && typeof refinadorMod.refinarTrechos === 'function' && Array.isArray(meta.trechosBase)) {
-              const refinado = await refinadorMod.refinarTrechos(entradaEstudo, meta.trechosBase); // Refina base quando refinador existir
-              contextoInvariantes.semBase = Boolean(refinado && refinado.semBase); // Registra falta de base se houver
-              contextoInvariantes.contradicoes = Array.isArray(refinado && refinado.contradicoes) ? refinado.contradicoes : []; // Registra contradicoes se houver
-              contextoInvariantes.linksPermitidos = Array.isArray(refinado && refinado.trechos)
-                ? refinado.trechos.map((t) => t && t.link).filter(Boolean)
-                : []; // Registra links do material
-              if (refinado && refinado.texto) {
-                baseFinal = promptEstrito + '\n\nNotas refinadas:\n' + refinado.texto; // Acrescenta refinamento sem perder trava estrita
-              }
-            }
-            if (ehPdfResumo) {
-              // PDF: payload minimo (sem personalidade/linguagem/contexto)
-              // e saida curta, pra caber no teto por minuto sem 413.
-              return llm.responder(baseFinal, '', { maxTokens: 450, semPersonalidade: true });
-            }
-            return llm.responder(baseFinal + instrucaoLinguagem, '', { maxTokens: 900 }); // Resumo curto, sem citado duplicado
-          };
-        let resEstudo;
-        if (msgDocumento && typeof resumoEstudoMod.resumirBuffer === 'function') {
-          const docMeta = (msgDocumento.message && msgDocumento.message.documentMessage) || msgDocumento.documento || {};
-          let bufferDoc = null;
-          try { bufferDoc = await baixarBufferDocumento(sock, msgDocumento); } catch (e) {
-            if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-documento', e, { fatal: true });
-          }
-          resEstudo = bufferDoc
-            ? await resumoEstudoMod.resumirBuffer(bufferDoc, {
-                mimetype: docMeta.mimetype || 'application/pdf',
-                nomeArquivo: docMeta.fileName || 'documento.pdf',
-                gerarResumo: gerarResumoEstudo
-              })
-            : { ok: false, aviso: 'Nao consegui baixar esse documento pra resumir. Manda de novo ou cola o texto. 🙄' };
-          bufferDoc = null; // bruto apagado, so o resumo fica
-        } else {
-          resEstudo = await resumoEstudoMod.lerEResumirEstudo(entradaEstudo, { gerarResumo: gerarResumoEstudo });
-        }
-
-        // Limpeza: texto bruto extraido nao fica guardado, so o resumo
-        // vai pra conversa/memoria curta.
-        if (resEstudo) { resEstudo.trechosBase = []; resEstudo.promptEstrito = ''; }
-        if (!resEstudo || !resEstudo.ok) {
-          logChamada.marcarErroFatal('resumo falhou: ' + ((resEstudo && resEstudo.motivo) || 'sem conteudo'));
-          // Aviso honesto ja diz tudo: sem semBase, senao a trava final
-          // cola um segundo aviso ("nao ha base suficiente...").
-          contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [] };
-          textoResposta = (resEstudo && resEstudo.aviso) || 'Nao consegui ler o conteudo do estudo para resumir sem inventar. 🙄';
-        } else {
-          textoResposta = resEstudo.aviso
-            ? (resEstudo.aviso + '\n\n' + resEstudo.resumo).trim()
-            : resEstudo.resumo;
-        }
-        }
-      } else if ((!explicitoForaModulo || contratoAtual.tipo === 'continuacao') && (obraMod.ehPedidoSinopseObra(dados.texto) ||
-          obraMod.ehPerguntaObraDireta(dados.texto) ||
-          obraMod.ehContinuacaoObra(dados.texto, pegarUltimaObra(dados), dados.textoCitado))) {
-        // Continuacao/pergunta sobre a obra conhecida NAO cai na conversa
-        // comum: volta pra fonte (ou base completa guardada) sempre.
-        const ultima = pegarUltimaObra(dados);
-        const continuacao = Boolean(ultima) &&
-          obraMod.ehContinuacaoObra(dados.texto, ultima, dados.textoCitado);
-        const sinopse = await responderSinopseObra({
-          dados,
-          texto: obraMod.ehFalaMais(dados.texto) && ultima
-            ? ('fala mais sobre ' + (ultima.titulo || ultima.consulta))
-            : dados.texto,
-          tituloContexto: continuacao ? ultima.titulo : '',
-          tipoContexto: continuacao ? ultima.tipo : '',
-          baseGuardada: continuacao ? ultima : null,
-          continuacao,
-          instrucaoLinguagem
-        });
-        textoResposta = sinopse.textoResposta;
-        contextoInvariantes = { ...sinopse.contextoInvariantes, pista: 'factual',
-          base: (sinopse.contextoInvariantes && sinopse.contextoInvariantes.base) || '',
-          pergunta: dados.texto, citada: dados.textoCitado || '' };
-        dados.comBase = true; dados.semBase = false;
-      } else if (dados.temAudio && !dados.texto) {
-        textoResposta = 'Recebi teu áudio. Se é música, pergunta "que música é essa?" marcando ele; se quer o texto, pede "transcreve esse áudio". 🙄'; // Audio sem pedido claro
-      } else if (contratoAtual.respostaPronta) {
-        // Formula/conceito estavel conhecido: pronta conferida, sem fonte.
-        textoResposta = contratoAtual.respostaPronta;
-        dados.semBase = false; dados.comBase = false;
-        contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
-      } else if (contratoAtual.tipo === 'memoria') {
-        // Meta-conversa: a fonte e a memoria interna (curta/janela
-        // das 10/fatos/temas via montarContextoMemoria completo),
-        // sem busca web e sem recusa de fonte. Sem troca guardada,
-        // honestidade deterministica com a retencao real (24h/10).
-        const trocasMemoria = memoriaSegura('curta-memoria',
-          () => (curta ? curta.buscar(dados.chatId) : []), []);
-        const janelaMemoria = memoriaSegura('janela-memoria',
-          () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
-          .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
-        contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
-        if (!trocasMemoria.length && !janelaMemoria.length) {
-          textoResposta = contratoMod.RESPOSTA_MEMORIA_VAZIA;
-          dados.semBase = false; dados.comBase = false;
-        } else {
-          dados.semBase = false; dados.comBase = Boolean(trocasMemoria.length);
-          const promptMemoria = dados.texto +
-            montarContextoMemoria(dados, contratoAtual).contexto +
-            instrucaoLinguagem; // ja traz instrucaoContrato(memoria)
-          textoResposta = await gerarComCompletude(promptMemoria, dados, contratoAtual);
-        }
-      } else if (['leve', 'conceito', 'codigo', 'matematica', 'continuacao'].includes(contratoAtual.tipo)) {
-        // Leve/conceito/codigo/matematica: sem memoria despejada (so
-        // citada/trecho relevante). Assunto com pasta (tecnologia/
-        // conscienciologia) confere a fonte principal oficial antes
-        // do modelo; sem base, conceito geral sem detalhe exato.
-        dados.semBase = contratoAtual.tipo === 'leve';
-        dados.comBase = contratoAtual.tipo === 'continuacao';
-        contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
-        const oficial = await baseOficialPara(contratoAtual.fonteOficial);
-        if (contratoAtual.fonteOficial) {
-          dados.comBase = oficial.temBase;
-          dados.semBase = !oficial.temBase;
-          if (oficial.temBase) {
-            contextoInvariantes = {
-              semBase: false, contradicoes: oficial.base.contradicoes,
-              linksPermitidos: oficial.base.linksPermitidos,
-              pista: 'factual', base: oficial.base.blocoRefinado,
-              pergunta: dados.texto, citada: dados.textoCitado || ''
-            };
-          }
-        }
-        const promptContrato = dados.texto +
-          montarContextoMemoria(dados, contratoAtual).contexto +
-          oficial.bloco + oficial.instrucao +
-          instrucaoLinguagem;
-        textoResposta = await gerarComCompletude(promptContrato, dados, contratoAtual);
-      } else {
-        const memoria = montarContextoMemoria(dados, contratoAtual); // Factual: janela + trocas + fatos + temas
-        let contextoExtra = memoria.contexto;
-        const historicoCurto = memoria.historicoCurto;
-
-        const consultaBusca = enriquecerConsultaComContexto(dados.texto, dados, historicoCurto);
-        // Assunto com pasta: fonte principal oficial primeiro; sem
-        // pasta ou sem base oficial, cascata factual geral (busca.js).
-        const baseFactual = await prepararBaseFactual(consultaBusca, chave,
-          { fontePreferida: contratoAtual.fonteOficial || null });
-        const temBase = Boolean(baseFactual.blocoRefinado) && !baseFactual.semBase;
-        dados.comBase = temBase; dados.semBase = !temBase;
-        contextoInvariantes = {
-          semBase: false,
-          contradicoes: baseFactual.contradicoes,
-          linksPermitidos: baseFactual.linksPermitidos,
-          pista: 'factual',
-          base: baseFactual.blocoRefinado || '',
-          pergunta: dados.texto,
-          citada: dados.textoCitado || ''
-        };
-        if (baseFactual.blocoRefinado) {
-          contextoExtra += '\n\nMaterial refinado da busca:\n' + baseFactual.blocoRefinado;
-        }
-        if (consultaFinanceira) {
-          contextoExtra += '\n\n' + financeiro.montarEvidencia(consultaFinanceira);
-          dados.comBase = true; dados.semBase = false;
-        }
-
-        let perguntaDisputa = '';
-        const candidato = fatos && !(classificacaoFinanceira && classificacaoFinanceira.financeiro)
-          ? extrairCandidatoFato(dados) : null;
-        if (candidato) {
-          const evidencia = montarEvidencia(candidato.texto, dados.texto, baseFactual);
-          const resultadoFato = memoriaSegura('fatos-salvar', () => fatos.salvarFato(dados.chatId, candidato.texto, {
-            quemFalou: dados.nomeRemetente || 'participante',
-            temaSugerido: temaSugeridoPara(dados.chatId, candidato.texto),
-            evidencia
-          }), null);
-          if (resultadoFato && resultadoFato.precisaPerguntarAgora) {
-            perguntaDisputa = resultadoFato.pergunta;
-          } else if (resultadoFato && resultadoFato.resolvido) {
-            sincronizarTemas(dados.chatId);
-            await avisarDonaPV(sock, resultadoFato.avisoParaDona);
-          } else if (resultadoFato && resultadoFato.ok && resultadoFato.fato && temas) {
-            memoriaSegura('temas-registrar', () => temas.registrarFatoAprovado(dados.chatId, resultadoFato.fato), null);
-          }
-        }
-
-        if (perguntaDisputa) {
-          textoResposta = perguntaDisputa;
-        } else if (!temBase && !consultaFinanceira) {
-          // Factual sem base (ou estourou ~8s buscando): recusa honesta
-          // em vez de completar de cabeca.
-          if (Date.now() - inicioResposta > 8000) console.log('[pistas] factual sem base apos 8s, recusa honesta');
-          textoResposta = 'Não confirmei isso na fonte agora, então não vou inventar. 🙄';
-        } else {
-          const textoComContexto = dados.texto + contextoExtra + instrucaoLinguagem;
-          textoResposta = await gerarComCompletude(textoComContexto, dados, contratoAtual);
-        }
-      }
-    } catch (e) {
-      if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-orquestrar', e, { chatId: dados.chatId, fatal: true }); // Registra falha geral
-      else console.error('[ERRO] orquestrador | ' + logChamada.sanitizarMotivoErro(e)); // Loga no console caso servico de erro nao exista
-      if (String((e && e.message) || '').includes('429')) {
-        textoResposta = 'Eis, acabou o token agora. Espera um pouco que eu volto a responder.'; // Aviso de limite de tokens
-      } else {
-        textoResposta = 'Aconteceu um erro, fala para minha dona checar o que houve.'; // Mensagem padrao de erro
-      }
-    }
-
-    // Pipeline unico de saida do contrato, nesta ordem e so nesta:
-    // normalizar cercas -> porta factual -> invariantes -> posAjuste
-    // linguagens/emoji UMA vez. Codigo/LaTeX protegido em todas.
-    if (travas && travas.limparFinal) {
-      textoResposta = travas.limparFinal(textoResposta);
-    }
-    const prontaIntacta = textoResposta === identidade.respostaIdentidade() ||
-      contratoAtual.tipo === 'generico' ||
-      (contratoAtual.tipo === 'matematica' && contratoAtual.matematicaDeterministica);
-    let emojiAplicado = prontaIntacta;
-    const saidaContrato = contratoMod.aplicarContratoSaida(textoResposta, {
-      exigeFonte: Boolean(contextoInvariantes && contextoInvariantes.pista === 'factual' &&
-        contextoInvariantes.base),
-      base: contextoInvariantes && contextoInvariantes.base,
-      pergunta: (contextoInvariantes && contextoInvariantes.pergunta) || dados.texto,
-      citada: (contextoInvariantes && contextoInvariantes.citada) || dados.textoCitado || '',
-      invariantes: (invariantesMod && typeof invariantesMod.aplicarTravasContexto === 'function')
-        ? (texto) => {
-            try {
-              return invariantesMod.aplicarTravasContexto(texto,
-                { ...contextoInvariantes, pergunta: dados.texto });
-            } catch (e) {
-              console.log('[invariantes] travas falharam:', e.message);
-              return texto;
-            }
-          }
-        : null,
-      prontaFinal: (texto) => texto === identidade.respostaIdentidade(),
-      posAjuste: (!prontaIntacta && contextoLinguagem &&
-          typeof contextoLinguagem.posAjuste === 'function')
-        ? (texto) => {
-            try {
-              const ajustado = contextoLinguagem.posAjuste(texto);
-              emojiAplicado = true;
-              return ajustado;
-            } catch (e) {
-              console.log('[emoji] posAjuste falhou, usando reserva:', e.message);
-              return texto;
-            }
-          }
-        : null
-    });
-    textoResposta = saidaContrato.texto;
-    if (saidaContrato.porta && saidaContrato.porta.recusou) {
-      dados.semBase = true; dados.comBase = false;
-    }
-    if (contextoInvariantes && contextoInvariantes.obra) {
-      textoResposta = obraMod.aplicarEmojiObra(textoResposta);
-      emojiAplicado = true;
-    }
-    // Garantia deterministica: texto longo/detalhado sempre com emoji
-    // nas DUAS pontas, mesmo se posAjuste falhar/devolver sem emoji.
-    const textoLongoFinal = textoResposta.length > 600 ||
-      textoResposta.split(/\n\s*\n/).filter((x) => x.trim()).length >= 2;
-    const temEmojiPontas = /^\p{Extended_Pictographic}/u.test(textoResposta.trim()) &&
-      /\p{Extended_Pictographic}(?:\uFE0F)?$/u.test(textoResposta.trim());
-    const prontaFinalAgora = prontaIntacta ||
-      textoResposta === identidade.respostaIdentidade();
-    if (!prontaFinalAgora && (!emojiAplicado || (textoLongoFinal && !temEmojiPontas))) {
-      console.log('[emoji] aplicando reserva nas pontas (longo/detalhado ou modulo fora)');
-      textoResposta = aplicarEmojiReserva(textoResposta, dados.texto);
-    }
-
-    // Trava final de identidade: afirmacao falsa de modelo/empresa em
-    // primeira pessoa vira a resposta pronta, com o deboche no lugar.
-    if (identidade.afirmacaoFalsaIdentidade(textoResposta)) {
-      textoResposta = identidade.respostaIdentidade();
-    }
-
-    salvarTrocaCurta(dados, textoResposta); // Guarda so a troca em que o bot participou
-    if (!dados.ehGrupo && contratoAtual.tipo === 'continuacao') {
-      const fioAtual = dados.fioPV || {};
-      registrarFioPV(dados.chatId, dados, {
-        assunto: fioAtual.assunto || extrairAssuntoPacote(dados.textoCitado || dados.texto),
-        citada: fioAtual.citada || String(dados.textoCitado || dados.texto || ''),
-        pedido: fioAtual.pedido || dados.texto
-      }, textoResposta);
-    }
-
-    // Oferta de PV vinda do LLM: registra o pendente antes de enviar, para
-    // a oferta nunca ser promessa que ele nao cumpre.
-    if (dados.ehGrupo && pvMod.ofertaPVnoTexto(textoResposta)) {
-      registrarOfertaPV(dados, '', '', {
-        citada: String(textoResposta).slice(0, 3000), pedido: dados.texto
-      });
-    }
-
-    const resultado = await responder(sock, dados, textoResposta, msgOriginal); // Envia resposta ao WhatsApp
-    if (resultado && resultado.respostaPendente) {
-      definirPendente(pendentes, chave, resultado.respostaPendente); // Guarda continuacao caso resposta tenha sido dividida
-      // Resposta longa em grupo sai com oferta de PV: registra a oferta com
-      // o resto, no mesmo fluxo (fila por conversa garante que o aceite so
-      // e processado depois disto).
-      if (dados.ehGrupo && resultado.precisaEscolhaGrupo) {
-        registrarOfertaPV(dados, '', resultado.respostaPendente.resto, { pedido: dados.texto });
-      }
-    } else if (pendente) {
-      apagarPendente(pendentes, chave); // Limpa pendente anterior quando concluido
-    }
-
-    await concluirAmpulheta(); // Finaliza ampulheta
+    await finalizarResposta(ctx);
   } catch (e) {
     await concluirAmpulheta(); // Garante saida da ampulheta mesmo em excecao nao tratada
     throw e; // Propaga erro para camada superior

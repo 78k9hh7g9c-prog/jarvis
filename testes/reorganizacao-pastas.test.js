@@ -31,7 +31,9 @@ test('estrutura: pastas novas existem, antigas nao', () => {
     'core/fluxos/obra.js', 'core/fluxos/factual.js',
     'core/fluxos/memoria-contexto.js', 'core/fluxos/audio-musica.js',
     'core/fluxos/disputa.js', 'core/fluxos/boas-vindas.js',
-    'core/fluxos/pv.js', 'core/fluxos/pendentes.js'
+    'core/fluxos/pv.js', 'core/fluxos/pendentes.js',
+    'core/fluxos/financeiro.js', 'core/fluxos/downloads.js',
+    'core/fluxos/conversa.js'
   ]) assert.ok(existe(p), 'falta ' + p);
   for (const p of [
     'ferramentas', 'entretenimento', 'apis/busca.js', 'apis/midia.js',
