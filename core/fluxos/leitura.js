@@ -1,32 +1,51 @@
 // core/fluxos/leitura.js
-// Leitura em audio (clube do livro): "le o capitulo um", "continua a
-// leitura", "onde a gente parou?", "manda em audio". Marcador por
-// chat persistido em memoria/leitura.json (base JSON compartilhada);
-// o texto do livro fica so pra leitura daquele chat e sai ao trocar
-// de livro ou no comando de apagar. Grupo so chega aqui chamado
-// (porta unica do orquestrador); PV normal. Zero token na leitura.
+// Leitura em audio (clube do livro), com a logica do modelo antigo
+// da Lu (servicos/pdf.js) no desenho atual: paginas inteiras por
+// audio ate 10min/1400 palavras (nunca corta pagina no meio; pagina
+// gigante >2800 palavras divide), pergunta antes de comecar a
+// sequencia, lote de 10 com "parei na pagina Y, falta N, continuo
+// aqui ou mando no seu PV?", pagina pedida com validacao, transcreve
+// pagina/capitulo, "analisa comigo" critico citando a pagina.
+// Marcador por chat em memoria/leitura.json; guarda so o trecho
+// atual (partes saem ao terminar/cancelar), pendente fixa de 5h,
+// correcao apaga a versao errada. Grupo so chega aqui chamado
+// (porta unica do orquestrador); PV normal. Zero token na leitura
+// (token so no "analisa comigo", que e resumo).
 
 const leituraAudio = require('../../servicos/leitura-audio');
 const { criarArmazemJson, caminhoMemoria } = require('../../memoria/base');
 
-// Modelo da Lu: lote sequencial de ate 10 audios por vez (gera um,
-// manda, legenda embaixo, apaga o buffer, anota onde parou, proximo).
 const PARTES_POR_CHAMADA = 10;
-const CHECKPOINT_MS = 5 * 60 * 60 * 1000; // checkpoint de erro: 5h
+const PENDENTE_MS = 5 * 60 * 60 * 1000; // pendente fixa: 5h, sem renovar
 const ERRO_AUDIO = 'Não consegui gerar o áudio. Pede para minha dona checar o que houve. 🙄';
 
 function criarFluxoLeitura(deps) {
   const { textoUtil, responder, enviarTextoUnico, salvarTrocaCurta,
     pegarMsgDocumentoCitada, pegarDocumentoRecente, baixarBufferDocumento,
-    logChamada, ehCorrecao, extrairCorrecao } = deps;
+    logChamada, ehCorrecao, extrairCorrecao, pessoasUtil, gerarAnalise } = deps;
   const armazem = deps.armazemLeitura ||
     criarArmazemJson(caminhoMemoria('leitura.json'));
   const sintetizar = deps.sintetizar; // gancho de teste; producao: voz do Edge
   return { analisarPedidoLeitura, tratarLeitura, falarTextoCurto };
 
+  function normalizarPedido(texto) {
+    return textoUtil.semNomeBot(textoUtil.normalizar(String(texto || '')), '').trim();
+  }
+
+  // Estado antigo (partes como strings) vira objetos com paginas
+  // estimadas, sem perder o marcador.
+  function normalizarEstado(estado) {
+    if (!estado) return null;
+    if (estado.livro) leituraAudio.garantirPaginas(estado.livro);
+    estado.partes = (estado.partes || []).map((parte) => typeof parte === 'string'
+      ? { texto: parte, paginaInicio: 1, paginaFim: 1, estimada: true }
+      : parte);
+    estado.parte = estado.parte || 0;
+    return estado;
+  }
   function estadoDoChat(chatId) {
     const dados = armazem.carregar();
-    return dados[chatId] || null;
+    return normalizarEstado(dados[chatId] || null);
   }
   function salvarEstado(chatId, estado) {
     const dados = armazem.carregar();
@@ -35,23 +54,48 @@ function criarFluxoLeitura(deps) {
     armazem.salvar(dados);
   }
 
+  function paginaPedida(t) {
+    const m = t.match(/\bpagina\s+(\d{1,4})\b/);
+    return m ? parseInt(m[1], 10) : 0;
+  }
+
   // Detector estrito: so comando de leitura claro entra. "le" solto,
-  // conversa sobre livro e resumo nao caem aqui.
+  // conversa sobre livro e resumo nao caem aqui. Cancelar so com
+  // frase completa (nada de "para" solto, perigoso no grupo).
   function analisarPedidoLeitura(texto) {
-    const t = textoUtil.semNomeBot(textoUtil.normalizar(String(texto || '')), '').trim();
+    const t = normalizarPedido(texto);
     if (!t) return null;
     if (/\bonde (a gente |nos |eu )?(parou|paramos|estamos|parei)\b/.test(t) &&
         /\b(leitura|livro|capitulo|lendo)\b/.test(t)) return { acao: 'onde-parou' };
     if (/^(pode parar|cancela|cancelar|para tudo|para de ler|para a leitura|nao precisa mais|deixa pra la|deixa para la)\b/.test(t)) {
       return { acao: 'parar' };
     }
+    // devePararContinuacao do modelo da Lu: so vale com pendente de
+    // continuacao aberta (quem trata confere; sem pendente, segue a
+    // conversa normal). Continua/manda no PV/tenta de novo NAO param.
+    if (/^(obrigado|obrigada|valeu|ja entendi|entendi|chega|ta bom|ta otimo)\b/.test(t) &&
+        t.split(/\s+/).length <= 4) return { acao: 'parar-continuacao' };
     if (/^(tenta|tente|tentar)( de novo| novamente| outra vez)?\b/.test(t) ||
         /^(gera|manda|faz|faca)( de novo| novamente| outra vez)\b/.test(t) ||
         /^repete\b/.test(t)) return { acao: 'tentar-de-novo' };
+    if (/\bmanda(r)? o resto no (meu |seu )?pv\b/.test(t)) return { acao: 'mandar-pv' };
     if (/^(continua|continuar|segue|seguir)( a| com a)? leitura\b/.test(t) ||
         /\bcontinua(r)? (lendo|a leitura)\b/.test(t)) return { acao: 'continuar' };
     if (/\b(apaga|esquece|limpa|remove|troca|trocar)( o| esse| este)? livro\b/.test(t)) {
       return { acao: 'apagar-livro' };
+    }
+    // ehAnaliseComigo: resumo critico da pagina.
+    if (/\banalisa(r)? comigo\b/.test(t)) {
+      return { acao: 'analisar', pagina: paginaPedida(t) };
+    }
+    // ehLeitura transcrevendo: texto da pagina/capitulo, sem audio.
+    if (/\btranscreve(r)?\b/.test(t) && /\b(pagina|capitulo|secao|parte|livro)\b/.test(t)) {
+      return { acao: 'transcrever', pagina: paginaPedida(t) };
+    }
+    // Pagina especifica: "le a pagina 12", "vai pra pagina 12".
+    const pagina = paginaPedida(t);
+    if (pagina && /\b(le|ler|leia|vai|ir|volta|pula|abre|comeca|continua)\b/.test(t)) {
+      return { acao: 'ler-pagina', pagina };
     }
     // Resposta curta falada: "manda em audio", "responde falando",
     // "le isso" (citado) ou "manda em audio: <pergunta>".
@@ -61,9 +105,10 @@ function criarFluxoLeitura(deps) {
       const resto = curto ? String(curto[4] || '').trim() : '';
       return { acao: 'audio-curto', pergunta: resto.length >= 8 ? resto : '' };
     }
-    // Ler livro/capitulo: verbo de leitura + objeto claro.
+    // ehLeitura: verbo de leitura + objeto claro. "Leia esse livro
+    // pra mim/pra gente" entra aqui e comeca pelo capitulo um.
     if (/\b(le|ler|leia|lendo)\b/.test(t) &&
-        /\b(capitulo|secao|parte|livro|pdf|documento|pra gente|para gente|em voz alta|clube)\b/.test(t)) {
+        /\b(capitulo|secao|parte|livro|pdf|documento|pagina|pra gente|para gente|pra mim|para mim|em voz alta|clube)\b/.test(t)) {
       return { acao: 'ler' };
     }
     return null;
@@ -98,20 +143,19 @@ function criarFluxoLeitura(deps) {
     }
   }
 
-  // Paginas estimadas da parte i (deslocamento na fatia + inicio).
-  function paginasDaParte(estado, i) {
-    let desloc = estado.inicioFatia || 0;
-    for (let j = 0; j < i; j++) desloc += estado.partes[j].length;
-    const de = leituraAudio.paginaDoDeslocamento(estado.livro, desloc);
-    const ate = leituraAudio.paginaDoDeslocamento(
-      estado.livro, desloc + estado.partes[i].length);
-    return { de, ate };
+  function legendaPaginas(parte) {
+    const til = parte.estimada ? '~' : '';
+    const faixa = parte.paginaInicio === parte.paginaFim
+      ? 'página ' + til + parte.paginaInicio
+      : 'páginas ' + til + parte.paginaInicio + ' a ' + til + parte.paginaFim;
+    return faixa + (parte.estimada ? ' (estimadas)' : '');
   }
 
   // Lote sequencial (modelo da Lu): gera um audio, manda, escreve
-  // embaixo "Audio N, paginas X a Y. Parei na pagina Y.", apaga o
-  // buffer, anota onde parou e vai pro proximo, ate 10 por chamada.
-  // Erro no meio: para os proximos e guarda checkpoint por 5h.
+  // embaixo onde parou, apaga o buffer, anota e vai pro proximo,
+  // ate 10 por chamada. Erro no meio: para os proximos e guarda
+  // checkpoint por 5h. Fim de lote com resto: pergunta se continua
+  // (no grupo, aqui ou no PV).
   async function mandarPartes(sock, dados, msgOriginal, estado, concluirAmpulheta, loteMax) {
     const vozApi = require('../../apis/voz');
     const total = estado.partes.length;
@@ -122,9 +166,7 @@ function criarFluxoLeitura(deps) {
       await concluirAmpulheta();
       return true;
     }
-    // Anuncio diz o capitulo quando e capitulo (print da Lu: ela
-    // pediu o primeiro capitulo e o anuncio nao dizia qual parte).
-    const artigo = /^(seção|parte|unidade)\b/.test(estado.rotulo || '') ? 'a ' : 'o ';
+    const artigo = /^(seção|parte|unidade|página)\b/.test(estado.rotulo || '') ? 'a ' : 'o ';
     await enviarTextoUnico(sock, dados.chatId,
       '📚 *' + estado.livro.nome + '*' +
       (estado.titulo ? ' — ' + estado.titulo : '') +
@@ -135,17 +177,17 @@ function criarFluxoLeitura(deps) {
     const limite = Math.min(total, estado.parte + (loteMax || PARTES_POR_CHAMADA));
     while (estado.parte < limite) {
       const i = estado.parte;
+      const parte = estado.partes[i];
       let audio = null;
       try {
-        audio = await leituraAudio.gerarAudioDaParte(estado.partes[i],
+        audio = await leituraAudio.gerarAudioDaParte(parte.texto,
           { sintetizar, voz: vozApi.vozLivro() });
         await enviarAudio(sock, dados, audio, null);
       } catch (e) {
         audio = null; // temporario apagado
-        const pag = paginasDaParte(estado, i);
         estado.checkpoint = {
-          livro: estado.livro.nome, pagina: pag.de, indice: i,
-          textoFalhou: estado.partes[i],
+          livro: estado.livro.nome, pagina: parte.paginaInicio, indice: i,
+          textoFalhou: parte.texto,
           restamNoLote: limite - i, criadoEm: Date.now()
         };
         estado.atualizadoEm = Date.now();
@@ -154,49 +196,247 @@ function criarFluxoLeitura(deps) {
           logChamada.marcarErroFatal('voz fora do ar: ' + String(e && e.message || e).slice(0, 80));
         }
         await responder(sock, dados, ERRO_AUDIO +
-          ' Guardei onde parei (parte ' + (i + 1) + ', página ' + pag.de +
+          ' Guardei onde parei (parte ' + (i + 1) + ', ' + legendaPaginas(parte) +
           '): pede "tenta de novo" que eu retomo daí.', null);
         await concluirAmpulheta();
         return true;
       }
       audio = null; // arquivo temporario apagado apos enviar
-      const pag = paginasDaParte(estado, i);
       estado.parte = i + 1;
+      estado.paginaAtual = parte.paginaFim;
       estado.atualizadoEm = Date.now();
       delete estado.checkpoint;
       salvarEstado(dados.chatId, estado); // anota onde parou a cada audio
       enviados++;
       await enviarTextoUnico(sock, dados.chatId,
-        'Áudio ' + (i + 1) + ', páginas ' + pag.de + ' a ' + pag.ate +
-        '. Parei na página ' + pag.ate + '.', null, dados);
+        'Áudio ' + (i + 1) + ', ' + legendaPaginas(parte) +
+        '. Parei na página ' + (parte.estimada ? '~' : '') + parte.paginaFim + '.',
+        null, dados);
     }
     const resto = total - estado.parte;
-    await enviarTextoUnico(sock, dados.chatId,
-      resto > 0
-        ? 'Parei na parte ' + estado.parte + ' de ' + total + '. Chama "continua a leitura" que eu sigo. 📚'
-        : 'Fim de ' + (estado.rotulo || 'essa leitura') + '. 📚',
-      null, dados);
+    const ultima = estado.partes[estado.parte - 1];
+    if (resto > 0) {
+      estado.aguardando = {
+        tipo: dados.ehGrupo ? 'continuar-ou-pv' : 'continuar',
+        criadoEm: Date.now()
+      };
+      salvarEstado(dados.chatId, estado);
+      await enviarTextoUnico(sock, dados.chatId,
+        'Mandei ' + enviados + ' áudio(s). Parei na página ' +
+        (ultima.estimada ? '~' : '') + ultima.paginaFim +
+        '. Falta ' + resto + ' áudio(s). ' +
+        (dados.ehGrupo
+          ? 'Quer que eu continue aqui ou mando o resto no seu PV? 📚'
+          : 'Continue mandando o resto? 📚'),
+        null, dados);
+    } else {
+      // Guardar so o trecho atual: terminou, as partes saem e fica
+      // so o marcador de onde terminou.
+      estado.terminou = { rotulo: estado.rotulo, pagina: ultima.paginaFim };
+      estado.partes = [];
+      estado.parte = 0;
+      delete estado.aguardando;
+      salvarEstado(dados.chatId, estado);
+      await enviarTextoUnico(sock, dados.chatId,
+        'Fim de ' + (estado.rotulo || 'essa leitura') + '. 📚', null, dados);
+    }
     salvarTrocaCurta(dados, '[leitura em audio] ' + estado.livro.nome +
       ' partes ate ' + estado.parte + '/' + total);
     await concluirAmpulheta();
     return true;
   }
 
+  // Perguntar antes de comecar sequencia (modelo da Lu): so comeca
+  // se confirmar. Audio unico e pagina especifica leem direto.
+  async function comecarSequencia(sock, dados, msgOriginal, estado, concluirAmpulheta, direto) {
+    const total = estado.partes.length;
+    if (!total) {
+      await responder(sock, dados,
+        'Essa parte não tem texto legível pra ler em voz alta. 🙄', msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+    if (total >= 2 && !direto) {
+      estado.aguardando = { tipo: 'inicio', criadoEm: Date.now() };
+      salvarEstado(dados.chatId, estado);
+      const primeira = estado.partes[0];
+      const ultima = estado.partes[total - 1];
+      await responder(sock, dados,
+        'Vou começar uma sequência de ' + total + ' áudios de *' + estado.livro.nome + '*' +
+        (estado.rotulo ? ' (' + estado.rotulo + ')' : '') +
+        ', ' + legendaPaginas({ paginaInicio: primeira.paginaInicio, paginaFim: ultima.paginaFim, estimada: primeira.estimada }) +
+        '. Mando de 10 em 10 e te falo onde parei. OK?', msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+    salvarEstado(dados.chatId, estado);
+    return mandarPartes(sock, dados, msgOriginal, estado, concluirAmpulheta);
+  }
+
+  function offsetsPagina(livro, numero) {
+    let offset = 0;
+    for (const pagina of livro.paginasTexto || []) {
+      if (pagina.numero === numero) {
+        return { inicio: offset, fim: offset + pagina.texto.length, texto: pagina.texto };
+      }
+      offset += pagina.texto.length + 1;
+    }
+    return null;
+  }
+
+  // Livro do chat: documento na mensagem/citado/recente vira o livro
+  // (troca apaga o anterior); sem documento, o guardado.
+  async function obterEstadoComLivro(sock, dados, msgOriginal) {
+    const msgDocCitada = !dados.temDocumento ? pegarMsgDocumentoCitada(msgOriginal) : null;
+    const msgDocumento = dados.temDocumento ? msgOriginal
+      : (msgDocCitada || pegarDocumentoRecente(dados));
+    let estado = estadoDoChat(dados.chatId);
+    if (msgDocumento) {
+      let buffer = null;
+      try { buffer = await baixarBufferDocumento(sock, msgDocumento); } catch {}
+      const docMeta = (msgDocumento.message && msgDocumento.message.documentMessage) ||
+        msgDocumento.documento || {};
+      const livro = buffer ? leituraAudio.extrairLivro(buffer, {
+        mimetype: docMeta.mimetype, nomeArquivo: docMeta.fileName
+      }) : { ok: false, motivo: 'sem_buffer' };
+      buffer = null;
+      if (!livro.ok) return { erro: livro.motivo };
+      estado = { livro, titulo: '', rotulo: '', partes: [], parte: 0, atualizadoEm: Date.now() };
+      if (livro.linhasPuladas > 0) estado.avisoPuladas = livro.linhasPuladas;
+      salvarEstado(dados.chatId, estado);
+    }
+    return { estado };
+  }
+
+  async function avisarSemLivro(sock, dados, msgOriginal, concluirAmpulheta, erro) {
+    await responder(sock, dados, erro
+      ? 'Não consegui ler esse documento pra virar audiolivro (' + erro + '). ' +
+        'Manda o PDF do livro de novo, ou cola o texto do capítulo. 🙄'
+      : 'Manda o PDF do livro aqui (ou cita ele) e pede "Jarves, lê o capítulo um" que eu leio pro clube. 📚',
+      msgOriginal);
+    await concluirAmpulheta();
+    return true;
+  }
+
+  async function avisarPuladas(sock, dados, estado) {
+    if (!estado.avisoPuladas) return;
+    await enviarTextoUnico(sock, dados.chatId,
+      'Aviso: ' + estado.avisoPuladas + ' linha(s) ilegível(is) do PDF foram puladas na leitura, sem inventar palavra. 📚',
+      null, dados);
+    delete estado.avisoPuladas;
+    salvarEstado(dados.chatId, estado);
+  }
+
+  // Monta as partes do trecho pedido e pergunta antes (ou le direto).
+  async function montarEComecar(sock, dados, msgOriginal, estado, concluirAmpulheta, fatia, direto) {
+    estado.titulo = fatia.titulo || '';
+    estado.rotulo = fatia.rotulo || '';
+    estado.partes = leituraAudio.agruparPaginasParaAudio(estado.livro, fatia.inicio, fatia.fim);
+    estado.parte = 0;
+    delete estado.checkpoint;
+    delete estado.aguardando;
+    delete estado.terminou;
+    estado.atualizadoEm = Date.now();
+    salvarEstado(dados.chatId, estado);
+    await avisarPuladas(sock, dados, estado);
+    return comecarSequencia(sock, dados, msgOriginal, estado, concluirAmpulheta, direto);
+  }
+
+  async function lerPaginaEspecifica(sock, dados, msgOriginal, estado, concluirAmpulheta, pagina) {
+    const total = (estado.livro.paginasTexto || []).length;
+    if (pagina < 1 || pagina > total) {
+      estado.aguardando = { tipo: 'ultima-pagina', paginaPedida: pagina, criadoEm: Date.now() };
+      salvarEstado(dados.chatId, estado);
+      await responder(sock, dados,
+        'Esse livro só tem ' + total + ' páginas, quer a última? 📚', msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+    const trecho = offsetsPagina(estado.livro, pagina);
+    return montarEComecar(sock, dados, msgOriginal, estado, concluirAmpulheta,
+      { titulo: '', rotulo: 'página ' + pagina, inicio: trecho.inicio, fim: trecho.fim }, true);
+  }
+
+  async function mandarRestoNoPV(sock, dados, msgOriginal, estado, concluirAmpulheta) {
+    const jidPV = pessoasUtil && pessoasUtil.resolverJidPV
+      ? await pessoasUtil.resolverJidPV(sock, dados) : '';
+    if (!jidPV) {
+      await responder(sock, dados,
+        'Não consegui achar teu PV daqui. Me chama no privado com "continua a leitura" que eu sigo de lá. 📚',
+        msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+    // O estado muda de chat junto: a continuacao segue do PV sem
+    // divergir o marcador do grupo.
+    delete estado.aguardando;
+    salvarEstado(jidPV, estado);
+    salvarEstado(dados.chatId, null);
+    await enviarTextoUnico(sock, dados.chatId, 'Mandei o resto no seu PV. 📚', msgOriginal, dados);
+    const dadosPV = { ...dados, chatId: jidPV, ehGrupo: false };
+    return mandarPartes(sock, dadosPV, null, estado, concluirAmpulheta);
+  }
+
   async function tratarLeitura(ctx) {
     const { sock, dados, msgOriginal, concluirAmpulheta } = ctx;
-    // Frase de correcao da Lu ("eu quis dizer...", "corrigindo...",
-    // "voce entendeu errado"): o trecho corrigido e o comando.
+    // extrairCorrecao da Lu: o trecho corrigido e o comando, e a
+    // versao errada (partes/pendente/checkpoint) sai antes.
     let textoPedido = dados.texto;
-    if (ehCorrecao && ehCorrecao(dados.texto)) {
-      textoPedido = extrairCorrecao(dados.texto);
-    }
+    const corrigindo = Boolean(ehCorrecao && ehCorrecao(dados.texto));
+    if (corrigindo) textoPedido = extrairCorrecao(dados.texto);
+    const t = normalizarPedido(textoPedido);
     const pedido = analisarPedidoLeitura(textoPedido);
+
+    // Pendente de confirmacao aberta: sim/nao curtos sao dela.
+    // Sem pendente, "ok"/"sim" nao sao sequestrados da conversa.
+    const estadoPendente = estadoDoChat(dados.chatId);
+    const aguardando = estadoPendente && estadoPendente.aguardando;
+    if (aguardando && !corrigindo) {
+      const confirmou = /^(sim|ok|beleza|pode|pode mandar|manda|comeca|vai|confirmo|quero|continua|continue|isso|aham|uhum)[.! ]*$/.test(t);
+      const negou = /^(nao|agora nao|deixa|depois|chega|para)[.! ]*$/.test(t);
+      const pediuPV = (pedido && pedido.acao === 'mandar-pv') ||
+        /\bmanda(r)? (isso |o resto )?no (meu |seu )?pv\b/.test(t);
+      if (confirmou || negou || (pedido && pedido.acao === 'parar-continuacao') || pediuPV) {
+        if (Date.now() - aguardando.criadoEm > PENDENTE_MS) {
+          delete estadoPendente.aguardando;
+          salvarEstado(dados.chatId, estadoPendente);
+          await responder(sock, dados,
+            'Essa confirmação expirou (mais de 5h). 🙄 Pede a leitura de novo que eu retomo.', msgOriginal);
+          await concluirAmpulheta();
+          return true;
+        }
+        if (pediuPV) {
+          return mandarRestoNoPV(sock, dados, msgOriginal, estadoPendente, concluirAmpulheta);
+        }
+        if (negou || (pedido && pedido.acao === 'parar-continuacao')) {
+          delete estadoPendente.aguardando;
+          salvarEstado(dados.chatId, estadoPendente);
+          await responder(sock, dados,
+            'Beleza, parei por aqui. O marcador ficou guardado; "continua a leitura" retoma quando quiser. 📚',
+            msgOriginal);
+          await concluirAmpulheta();
+          return true;
+        }
+        delete estadoPendente.aguardando;
+        salvarEstado(dados.chatId, estadoPendente);
+        if (aguardando.tipo === 'ultima-pagina') {
+          const total = (estadoPendente.livro.paginasTexto || []).length;
+          return lerPaginaEspecifica(sock, dados, msgOriginal, estadoPendente, concluirAmpulheta, total);
+        }
+        return mandarPartes(sock, dados, msgOriginal, estadoPendente, concluirAmpulheta);
+      }
+    }
+
     if (!pedido) return false;
+    if (pedido.acao === 'parar-continuacao') return false; // sem pendente, e conversa
 
     if (pedido.acao === 'parar') {
       const estado = estadoDoChat(dados.chatId);
       if (estado) {
         delete estado.checkpoint; // cancela tudo, temporario fora
+        delete estado.aguardando;
+        estado.partes = []; // guarda so o trecho atual: cancelou, sai
+        estado.parte = 0;
         estado.atualizadoEm = Date.now();
         salvarEstado(dados.chatId, estado);
       }
@@ -211,7 +451,7 @@ function criarFluxoLeitura(deps) {
       const estado = estadoDoChat(dados.chatId);
       const cp = estado && estado.checkpoint;
       if (!cp) return false; // sem checkpoint, nao e com a leitura
-      if (Date.now() - cp.criadoEm > CHECKPOINT_MS) {
+      if (Date.now() - cp.criadoEm > PENDENTE_MS) {
         delete estado.checkpoint;
         salvarEstado(dados.chatId, estado);
         await responder(sock, dados,
@@ -227,14 +467,22 @@ function criarFluxoLeitura(deps) {
 
     if (pedido.acao === 'onde-parou') {
       const estado = estadoDoChat(dados.chatId);
-      await responder(sock, dados, estado && estado.livro
-        ? 'A gente tá em *' + estado.livro.nome + '*' +
+      let texto;
+      if (estado && estado.livro && estado.partes.length) {
+        const atual = estado.partes[Math.min(estado.parte, estado.partes.length - 1)];
+        texto = 'A gente tá em *' + estado.livro.nome + '*' +
           (estado.titulo ? ', ' + estado.titulo : '') +
           ', parte ' + Math.min(estado.parte + 1, estado.partes.length) +
           ' de ' + estado.partes.length +
-          (estado.parte >= estado.partes.length ? ' (terminou)' : '') + '. 📚'
-        : 'Não tem leitura guardada neste chat ainda. Manda o PDF do livro e pede "Jarves, lê o capítulo um". 📚',
-        msgOriginal);
+          ', ' + legendaPaginas(atual) + '. 📚';
+      } else if (estado && estado.livro && estado.terminou) {
+        texto = 'A gente terminou ' + (estado.terminou.rotulo || 'a leitura') +
+          ' de *' + estado.livro.nome + '*, na página ' + estado.terminou.pagina +
+          '. Pede outro capítulo que eu leio. 📚';
+      } else {
+        texto = 'Não tem leitura guardada neste chat ainda. Manda o PDF do livro e pede "Jarves, lê o capítulo um". 📚';
+      }
+      await responder(sock, dados, texto, msgOriginal);
       await concluirAmpulheta();
       return true;
     }
@@ -250,8 +498,6 @@ function criarFluxoLeitura(deps) {
     }
 
     if (pedido.acao === 'audio-curto') {
-      // Com pergunta junto, quem responde e a conversa normal; o
-      // orquestrador marca pra saida sair falada (ver finalizar).
       if (pedido.pergunta && !dados.textoCitado) return false;
       const alvo = String(dados.textoCitado || '').trim();
       if (!alvo) {
@@ -266,83 +512,141 @@ function criarFluxoLeitura(deps) {
       return true;
     }
 
-    if (pedido.acao === 'continuar') {
+    if (pedido.acao === 'continuar' || pedido.acao === 'mandar-pv') {
       const estado = estadoDoChat(dados.chatId);
-      if (!estado || !estado.livro) {
-        await responder(sock, dados,
-          'Não tem leitura em andamento neste chat. Manda o PDF do livro e pede "Jarves, lê o capítulo um". 📚',
+      if (!estado || !estado.livro || !estado.partes.length) {
+        await responder(sock, dados, estado && estado.terminou
+          ? 'A gente já terminou ' + (estado.terminou.rotulo || 'essa leitura') +
+            ' de *' + estado.livro.nome + '*. Pede outro capítulo que eu leio. 📚'
+          : 'Não tem leitura em andamento neste chat. Manda o PDF do livro e pede "Jarves, lê o capítulo um". 📚',
           msgOriginal);
         await concluirAmpulheta();
         return true;
       }
+      delete estado.aguardando;
+      if (pedido.acao === 'mandar-pv' && dados.ehGrupo) {
+        return mandarRestoNoPV(sock, dados, msgOriginal, estado, concluirAmpulheta);
+      }
       return mandarPartes(sock, dados, msgOriginal, estado, concluirAmpulheta);
     }
 
-    // acao 'ler': documento na mensagem/citado/recente vira o livro
-    // deste chat (troca apaga o anterior); sem documento, usa o
-    // livro ja guardado e fatia o capitulo pedido.
-    const msgDocCitada = !dados.temDocumento ? pegarMsgDocumentoCitada(msgOriginal) : null;
-    const msgDocumento = dados.temDocumento ? msgOriginal
-      : (msgDocCitada || pegarDocumentoRecente(dados));
-    let estado = estadoDoChat(dados.chatId);
-    if (msgDocumento) {
-      let buffer = null;
-      try { buffer = await baixarBufferDocumento(sock, msgDocumento); } catch {}
-      const docMeta = (msgDocumento.message && msgDocumento.message.documentMessage) ||
-        msgDocumento.documento || {};
-      const livro = buffer ? leituraAudio.extrairLivro(buffer, {
-        mimetype: docMeta.mimetype, nomeArquivo: docMeta.fileName
-      }) : { ok: false, motivo: 'sem_buffer' };
-      buffer = null;
-      if (!livro.ok) {
-        await responder(sock, dados,
-          'Não consegui ler esse documento pra virar audiolivro (' + livro.motivo + '). ' +
-          'Manda o PDF do livro de novo, ou cola o texto do capítulo. 🙄', msgOriginal);
-        await concluirAmpulheta();
-        return true;
-      }
-      estado = { livro, titulo: '', rotulo: '', partes: [], parte: 0, atualizadoEm: Date.now() };
-      if (livro.linhasPuladas > 0) estado.avisoPuladas = livro.linhasPuladas;
+    // Daqui pra baixo precisa do livro (documento ou guardado).
+    const { estado, erro } = await obterEstadoComLivro(sock, dados, msgOriginal);
+    if (erro || !estado || !estado.livro) {
+      return avisarSemLivro(sock, dados, msgOriginal, concluirAmpulheta, erro);
     }
-    if (!estado || !estado.livro) {
-      await responder(sock, dados,
-        'Manda o PDF do livro aqui (ou cita ele) e pede "Jarves, lê o capítulo um" que eu leio pro clube. 📚',
-        msgOriginal);
+    if (corrigindo) {
+      // Correcao apaga a versao errada antes de montar a nova.
+      estado.partes = [];
+      estado.parte = 0;
+      delete estado.checkpoint;
+      delete estado.aguardando;
+    }
+
+    if (pedido.acao === 'ler-pagina') {
+      return lerPaginaEspecifica(sock, dados, msgOriginal, estado, concluirAmpulheta, pedido.pagina);
+    }
+
+    if (pedido.acao === 'transcrever') {
+      let texto = '';
+      let rotulo = '';
+      if (pedido.pagina) {
+        const total = (estado.livro.paginasTexto || []).length;
+        if (pedido.pagina > total) {
+          return lerPaginaEspecifica(sock, dados, msgOriginal, estado, concluirAmpulheta, pedido.pagina);
+        }
+        texto = offsetsPagina(estado.livro, pedido.pagina).texto;
+        rotulo = 'página ' + pedido.pagina;
+      } else {
+        const fatia = leituraAudio.fatiaParaLeitura(estado.livro, textoPedido);
+        if (fatia.naoLocalizado) {
+          await responder(sock, dados,
+            'Não localizei ' + fatia.rotulo + ' no material legível de *' +
+            estado.livro.nome + '*, então não vou transcrever o documento inteiro fingindo que é ele. 🙄',
+            msgOriginal);
+          await concluirAmpulheta();
+          return true;
+        }
+        texto = fatia.trecho;
+        rotulo = fatia.rotulo || ('página ' + (estado.paginaAtual || 1));
+        if (!fatia.rotulo) {
+          texto = offsetsPagina(estado.livro, estado.paginaAtual || 1).texto;
+        }
+      }
+      const pedacos = leituraAudio.quebrarEmPartes(texto, 3500);
+      await enviarTextoUnico(sock, dados.chatId,
+        '📚 *' + estado.livro.nome + '* — transcrição da ' + rotulo + ':', msgOriginal, dados);
+      for (const pedaco of pedacos.slice(0, 10)) {
+        await enviarTextoUnico(sock, dados.chatId, pedaco, null, dados);
+      }
+      if (pedacos.length > 10) {
+        await enviarTextoUnico(sock, dados.chatId,
+          'Parei a transcrição aqui pra não floodar; pede a próxima página que eu sigo. 📚', null, dados);
+      }
+      salvarTrocaCurta(dados, '[transcricao] ' + estado.livro.nome + ' ' + rotulo);
       await concluirAmpulheta();
       return true;
     }
-    const fatia = leituraAudio.fatiaParaLeitura(estado.livro, textoPedido);
-    if (!fatia || fatia.naoLocalizado) {
-      const artigoFatia = /^(seção|parte|unidade)\b/.test((fatia && fatia.rotulo) || '') ? 'a ' : 'o ';
+
+    if (pedido.acao === 'analisar') {
+      const total = (estado.livro.paginasTexto || []).length;
+      const pagina = pedido.pagina || estado.paginaAtual || 1;
+      if (pagina > total) {
+        return lerPaginaEspecifica(sock, dados, msgOriginal, estado, concluirAmpulheta, pagina);
+      }
+      const textoPagina = offsetsPagina(estado.livro, pagina).texto;
+      if (!gerarAnalise) {
+        await responder(sock, dados,
+          'Não consegui montar a análise agora. 🙄', msgOriginal);
+        await concluirAmpulheta();
+        return true;
+      }
+      const prompt = 'Analise criticamente a página ' + pagina + ' do livro "' +
+        estado.livro.nome + '" usando SOMENTE o texto abaixo, sem inventar nada fora dele. ' +
+        'Estruture em: ponto principal, argumento, exemplo (se houver na página; se não houver, diga que a página não traz exemplo) e ponto fraco. ' +
+        'Cite a página ' + pagina + ' na resposta.\n\n' + textoPagina.slice(0, 6000);
+      let analise = '';
+      try { analise = String(await gerarAnalise(prompt) || '').trim(); } catch {}
+      await responder(sock, dados, analise
+        ? '📚 *' + estado.livro.nome + '* — análise da página ' + pagina + ':\n\n' + analise
+        : 'Não consegui montar a análise da página ' + pagina + ' agora. 🙄', msgOriginal);
+      salvarTrocaCurta(dados, '[analise] ' + estado.livro.nome + ' pagina ' + pagina);
+      await concluirAmpulheta();
+      return true;
+    }
+
+    // acao 'ler'. Livro inteiro so se pedir inteiro/todo; sem
+    // capitulo/pagina ("leia esse livro pra mim"), comeca pelo
+    // capitulo um; sem capitulo um localizado, primeira pagina
+    // avisando.
+    const inteiro = /\b(livro|documento|pdf)\s+(inteiro|todo)\b/.test(t) ||
+      /\ble(r|ia)?\s+tudo\b/.test(t);
+    let fatia = leituraAudio.fatiaParaLeitura(estado.livro, textoPedido);
+    if (fatia.naoLocalizado) {
+      const artigoFatia = /^(seção|parte|unidade)\b/.test(fatia.rotulo || '') ? 'a ' : 'o ';
       await responder(sock, dados,
-        'Não localizei ' + (fatia && fatia.rotulo ? artigoFatia + fatia.rotulo : 'essa parte') +
+        'Não localizei ' + artigoFatia + fatia.rotulo +
         ' no material legível de *' + estado.livro.nome +
         '*, então não vou ler o documento inteiro fingindo que é ele. Pede outro capítulo. 🙄', msgOriginal);
       await concluirAmpulheta();
       return true;
     }
-    estado.inicioFatia = fatia.inicio || 0;
-    estado.titulo = fatia.titulo;
-    estado.rotulo = fatia.rotulo;
-    estado.partes = leituraAudio.quebrarEmPartes(fatia.trecho);
-    estado.parte = 0;
-    estado.atualizadoEm = Date.now();
-    if (!estado.partes.length) {
-      await responder(sock, dados,
-        'Essa parte não tem texto legível pra ler em voz alta. 🙄', msgOriginal);
-      await concluirAmpulheta();
-      return true;
+    if (!fatia.rotulo && !inteiro) {
+      const capituloUm = leituraAudio.fatiaParaLeitura(estado.livro, 'capítulo 1');
+      if (!capituloUm.naoLocalizado && capituloUm.trecho) {
+        fatia = capituloUm;
+      } else {
+        fatia = {
+          titulo: '', rotulo: 'início do livro',
+          inicio: 0, fim: estado.livro.texto.length
+        };
+        await enviarTextoUnico(sock, dados.chatId,
+          'Não localizei o capítulo 1 de *' + estado.livro.nome +
+          '*, então começo da primeira página. 📚', msgOriginal, dados);
+        msgOriginal = null;
+      }
     }
-    salvarEstado(dados.chatId, estado);
-    if (estado.avisoPuladas) {
-      await enviarTextoUnico(sock, dados.chatId,
-        'Aviso: ' + estado.avisoPuladas + ' linha(s) ilegível(is) do PDF foram puladas na leitura, sem inventar palavra. 📚',
-        msgOriginal, dados);
-      delete estado.avisoPuladas;
-      salvarEstado(dados.chatId, estado);
-      return mandarPartes(sock, dados, null, estado, concluirAmpulheta);
-    }
-    return mandarPartes(sock, dados, msgOriginal, estado, concluirAmpulheta);
+    return montarEComecar(sock, dados, msgOriginal, estado, concluirAmpulheta, fatia, false);
   }
 }
 

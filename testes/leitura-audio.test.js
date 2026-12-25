@@ -64,21 +64,29 @@ function montarFluxo(opcoes = {}) {
   const armazem = criarArmazemJson(path.join(dir, 'leitura.json'));
   const enviados = [];
   const vozesUsadas = [];
+  const textosSintetizados = [];
+  const promptsAnalise = [];
   let falharNaChamada = opcoes.falharNaChamada || 0;
   let chamadas = 0;
   const fluxo = criarFluxoLeitura({
     textoUtil,
     responder: async (sock, dados, texto) => { enviados.push({ tipo: 'texto', texto }); },
-    enviarTextoUnico: async (sock, destino, texto) => { enviados.push({ tipo: 'texto', texto }); },
+    enviarTextoUnico: async (sock, destino, texto) => { enviados.push({ tipo: 'texto', texto, destino }); },
     salvarTrocaCurta: () => {},
     pegarMsgDocumentoCitada: () => null,
     pegarDocumentoRecente: () => null,
     baixarBufferDocumento: async () => livroPdf(),
     logChamada: { marcarErroFatal: () => {} },
     ehCorrecao, extrairCorrecao,
+    pessoasUtil: { resolverJidPV: async () => 'pv-da-lu' },
+    gerarAnalise: async (prompt) => {
+      promptsAnalise.push(prompt);
+      return 'Ponto principal: a vila. Argumento: comeco. Exemplo: a praca. Ponto fraco: ritmo.';
+    },
     armazemLeitura: armazem,
     sintetizar: async (texto, opts) => {
       chamadas++;
+      textosSintetizados.push(texto);
       vozesUsadas.push(opts && opts.voz);
       if (falharNaChamada && chamadas === falharNaChamada) throw new Error('voz caiu');
       return Buffer.from('MP3:' + texto.slice(0, 20));
@@ -87,8 +95,8 @@ function montarFluxo(opcoes = {}) {
   const sock = {
     sendMessage: async (destino, conteudo) => {
       enviados.push(conteudo.audio
-        ? { tipo: 'audio', ptt: conteudo.ptt, mimetype: conteudo.mimetype }
-        : { tipo: 'texto', texto: conteudo.text });
+        ? { tipo: 'audio', ptt: conteudo.ptt, mimetype: conteudo.mimetype, destino }
+        : { tipo: 'texto', texto: conteudo.text, destino });
     }
   };
   const ctx = (texto, extras = {}) => ({
@@ -97,8 +105,16 @@ function montarFluxo(opcoes = {}) {
     msgOriginal: { key: { remoteJid: 'grupo-clube' } },
     concluirAmpulheta: async () => {}
   });
-  return { fluxo, enviados, vozesUsadas, ctx, armazem,
+  return { fluxo, enviados, vozesUsadas, textosSintetizados, promptsAnalise, ctx, armazem,
     setFalhar: (n) => { falharNaChamada = n; } };
+}
+
+async function confirmar(m) {
+  return m.fluxo.tratarLeitura(m.ctx('sim'));
+}
+function partesTexto(m) {
+  const estado = m.armazem.carregar()['grupo-clube'];
+  return (estado.partes || []).map((p) => p.texto).join('\n');
 }
 
 test('detector: comandos claros entram, conversa nao', () => {
@@ -115,23 +131,30 @@ test('detector: comandos claros entram, conversa nao', () => {
 
 test('capitulo um por extenso: lote com legenda de paginas, voz Francisca', async () => {
   const { fluxo, enviados, vozesUsadas, ctx } = montarFluxo();
+  const m = { fluxo, enviados, ctx };
   const tratou = await fluxo.tratarLeitura(ctx('Jarves, le o capitulo um pra gente',
     { temDocumento: true }));
   assert.strictEqual(tratou, true);
+  assert.match(enviados.map((e) => e.texto || '').join('\n'),
+    /Vou começar uma sequência de \d+ áudios[\s\S]*Mando de 10 em 10[\s\S]*OK\?/);
+  assert.strictEqual(enviados.filter((e) => e.tipo === 'audio').length, 0);
+  await confirmar(m);
   const audios = enviados.filter((e) => e.tipo === 'audio');
   assert.ok(audios.length >= 1 && audios.length <= 10);
   assert.ok(audios.every((a) => a.ptt && a.mimetype === 'audio/mpeg'));
   assert.ok(vozesUsadas.every((v) => v === 'pt-BR-FranciscaNeural'));
-  const legendas = enviados.filter((e) => /Áudio \d+, páginas \d+ a \d+\. Parei na página \d+\./.test(e.texto || ''));
+  const legendas = enviados.filter((e) => /Áudio \d+, página/.test(e.texto || ''));
   assert.strictEqual(legendas.length, audios.length);
 });
 
 test('continua do marcador e onde parou responde', async () => {
-  const { fluxo, enviados, ctx } = montarFluxo();
+  const m = montarFluxo();
+  const { fluxo, enviados, ctx } = m;
   await fluxo.tratarLeitura(ctx('le o capitulo um', { temDocumento: true }));
+  await confirmar(m);
   enviados.length = 0;
   await fluxo.tratarLeitura(ctx('onde a gente parou na leitura?'));
-  assert.match(enviados[0].texto, /parte \d+ de \d+/);
+  assert.match(enviados[0].texto, /terminou|parte \d+ de \d+/);
   enviados.length = 0;
   await fluxo.tratarLeitura(ctx('continua a leitura'));
   assert.ok(enviados.some((e) => e.tipo === 'audio') ||
@@ -141,6 +164,7 @@ test('continua do marcador e onde parou responde', async () => {
 test('erro no meio guarda checkpoint e tenta de novo retoma o lote', async () => {
   const m = montarFluxo({ falharNaChamada: 2 });
   await m.fluxo.tratarLeitura(m.ctx('le o capitulo um', { temDocumento: true }));
+  await confirmar(m);
   const erro = m.enviados.map((e) => e.texto || '').join('\n');
   assert.match(erro, /Não consegui gerar o áudio\. Pede para minha dona checar o que houve\. 🙄/);
   const estado = m.armazem.carregar()['grupo-clube'];
@@ -155,6 +179,7 @@ test('erro no meio guarda checkpoint e tenta de novo retoma o lote', async () =>
 test('parar cancela checkpoint; correcao vira comando', async () => {
   const m = montarFluxo({ falharNaChamada: 1 });
   await m.fluxo.tratarLeitura(m.ctx('le o capitulo um', { temDocumento: true }));
+  await confirmar(m);
   assert.ok(m.armazem.carregar()['grupo-clube'].checkpoint);
   await m.fluxo.tratarLeitura(m.ctx('eu quis dizer pode parar'));
   assert.strictEqual(m.armazem.carregar()['grupo-clube'].checkpoint, undefined);
@@ -181,10 +206,12 @@ test('primeiro capitulo (frase do print): le so o capitulo 1 e anuncia', async (
   await m.fluxo.tratarLeitura(m.ctx(
     'Eu quero que você leia o primeiro capítulo desse livro mandando em áudio',
     { temDocumento: true }));
+  assert.match(m.enviados.map((e) => e.texto || '').join('\n'),
+    /Vou começar uma sequência de \d+ áudios[\s\S]*capítulo 1/);
+  const lido = partesTexto(m);
+  await confirmar(m);
   const textos = m.enviados.map((e) => e.texto || '').join('\n');
   assert.match(textos, /Lendo o capítulo 1 em áudio, parte 1 de \d+\./);
-  const estado = m.armazem.carregar()['grupo-clube'];
-  const lido = estado.partes.join('\n');
   assert.match(lido, /MARCADOR-UM/);
   assert.ok(!lido.includes('MARCADOR-DOIS'), 'vazou capitulo 2');
   assert.ok(!lido.includes('MARCADOR-TRES'), 'vazou capitulo 3');
@@ -198,8 +225,9 @@ test('segundo capitulo e capitulo terceiro leem so a fatia pedida', async () => 
   ]) {
     const m = montarFluxo();
     await m.fluxo.tratarLeitura(m.ctx(pedido, { temDocumento: true }));
+    const lido = partesTexto(m);
+    await confirmar(m);
     assert.match(m.enviados.map((e) => e.texto || '').join('\n'), anuncio);
-    const lido = m.armazem.carregar()['grupo-clube'].partes.join('\n');
     assert.match(lido, new RegExp(marcador));
     for (const outro of ['MARCADOR-UM', 'MARCADOR-DOIS', 'MARCADOR-TRES']) {
       if (outro !== marcador) assert.ok(!lido.includes(outro), 'vazou ' + outro);
@@ -216,16 +244,23 @@ test('capitulo inexistente avisa honesto e nao le o documento inteiro', async ()
     /Não localizei o capítulo 10[\s\S]*não vou ler o documento inteiro fingindo/);
 });
 
-test('leitura geral inalterada: livro inteiro, anuncio sem capitulo', async () => {
+test('leia esse livro pra mim comeca pelo capitulo um; inteiro so explicito', async () => {
   const m = montarFluxo();
-  await m.fluxo.tratarLeitura(m.ctx('le esse livro pra gente',
+  await m.fluxo.tratarLeitura(m.ctx('leia esse livro pra mim',
     { temDocumento: true }));
   assert.match(m.enviados.map((e) => e.texto || '').join('\n'),
-    /Lendo em áudio, parte 1 de \d+\./);
-  const lido = m.armazem.carregar()['grupo-clube'].partes.join('\n');
+    /sequência de \d+ áudios[\s\S]*capítulo 1/);
+  const lido = partesTexto(m);
   assert.match(lido, /MARCADOR-UM/);
-  assert.match(lido, /MARCADOR-DOIS/);
-  assert.match(lido, /MARCADOR-TRES/);
+  assert.ok(!lido.includes('MARCADOR-DOIS'));
+
+  const m2 = montarFluxo();
+  await m2.fluxo.tratarLeitura(m2.ctx('le esse livro inteiro pra gente',
+    { temDocumento: true }));
+  const tudo = partesTexto(m2);
+  assert.match(tudo, /MARCADOR-UM/);
+  assert.match(tudo, /MARCADOR-DOIS/);
+  assert.match(tudo, /MARCADOR-TRES/);
 });
 
 test('grupo sem chamar: silencio total no orquestrador', async () => {
@@ -237,4 +272,152 @@ test('grupo sem chamar: silencio total no orquestrador', async () => {
     texto: 'le o capitulo um pra gente', remetente: 'x'
   }, { key: { remoteJid: 'grupo-clube' } });
   assert.strictEqual(enviados.length, 0);
+});
+
+// --- Modelo antigo da Lu (pdf.js) no desenho atual ---
+test('agrupa paginas inteiras ate 1400 palavras, nunca corta pagina', () => {
+  const pagina = (n, palavras) => ({
+    numero: n, texto: ('palavra' + n + ' ').repeat(palavras).trim() + '.'
+  });
+  const livro = {
+    nome: 'x', paginasReais: true,
+    paginasTexto: [pagina(1, 600), pagina(2, 600), pagina(3, 1000), pagina(4, 600)]
+  };
+  livro.texto = livro.paginasTexto.map((p) => p.texto).join('\n');
+  const partes = leituraAudio.agruparPaginasParaAudio(livro, 0, livro.texto.length);
+  // 1+2 cabem (1200); 3 nao cabe com 1+2 e 3+4 estoura (1600): sozinha
+  assert.deepStrictEqual(partes.map((p) => [p.paginaInicio, p.paginaFim]),
+    [[1, 2], [3, 3], [4, 4]]);
+  assert.ok(partes.every((p) => !p.estimada));
+});
+
+test('pagina gigante >2800 palavras divide; estimada marcada', () => {
+  const texto = ('frase longa da pagina gigante aqui. '.repeat(700)).trim();
+  const livro = {
+    nome: 'x', paginasReais: false, texto,
+    paginasTexto: [{ numero: 7, texto }]
+  };
+  const partes = leituraAudio.agruparPaginasParaAudio(livro, 0, texto.length);
+  assert.ok(partes.length >= 3);
+  assert.ok(partes.every((p) => p.paginaInicio === 7 && p.paginaFim === 7 && p.estimada));
+  assert.ok(partes.every((p) => p.palavras <= 1400));
+});
+
+test('extracao guarda paginas reais pela arvore do PDF', () => {
+  const stream = (conteudo) => {
+    const comp = zlib.deflateSync(Buffer.from(conteudo, 'latin1'));
+    return { comp, cab: '<</Length ' + comp.length + '/Filter/FlateDecode>>' };
+  };
+  const pagina = (texto) => 'BT /F1 12 Tf 72 720 Td (' + texto + ') Tj ET';
+  const s1 = stream(pagina('Primeira pagina do livro com texto suficiente pra leitura em voz alta aqui. '.repeat(3)));
+  const s2 = stream(pagina('Segunda pagina do livro tambem com texto suficiente pra leitura em voz alta. '.repeat(3)));
+  const pdf = Buffer.concat([
+    Buffer.from('%PDF-1.4\n' +
+      '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n' +
+      '2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>endobj\n' +
+      '3 0 obj<</Type/Page/Parent 2 0 R/Contents 5 0 R>>endobj\n' +
+      '4 0 obj<</Type/Page/Parent 2 0 R/Contents 6 0 R>>endobj\n' +
+      '5 0 obj' + s1.cab + 'stream\n', 'latin1'),
+    s1.comp,
+    Buffer.from('\nendstream endobj\n6 0 obj' + s2.cab + 'stream\n', 'latin1'),
+    s2.comp,
+    Buffer.from('\nendstream endobj\n%%EOF', 'latin1')
+  ]);
+  const livro = leituraAudio.extrairLivro(pdf, { nomeArquivo: 'livro.pdf' });
+  assert.strictEqual(livro.ok, true);
+  assert.strictEqual(livro.paginasReais, true);
+  assert.deepStrictEqual(livro.paginasTexto.map((p) => p.numero), [1, 2]);
+  assert.match(livro.paginasTexto[0].texto, /Primeira pagina/);
+  assert.match(livro.paginasTexto[1].texto, /Segunda pagina/);
+});
+
+test('confirmacao negada e obrigado param; sem pendente nao sequestra', async () => {
+  const m = montarFluxo();
+  await m.fluxo.tratarLeitura(m.ctx('le o capitulo um', { temDocumento: true }));
+  await m.fluxo.tratarLeitura(m.ctx('não'));
+  assert.strictEqual(m.enviados.filter((e) => e.tipo === 'audio').length, 0);
+  assert.strictEqual(m.armazem.carregar()['grupo-clube'].aguardando, undefined);
+  // sem pendente, obrigado e conversa normal
+  assert.strictEqual(await m.fluxo.tratarLeitura(m.ctx('obrigado')), false);
+  assert.strictEqual(await m.fluxo.tratarLeitura(m.ctx('ok')), false);
+
+  const m2 = montarFluxo();
+  await m2.fluxo.tratarLeitura(m2.ctx('le o capitulo um', { temDocumento: true }));
+  await m2.fluxo.tratarLeitura(m2.ctx('obrigado'));
+  assert.strictEqual(m2.enviados.filter((e) => e.tipo === 'audio').length, 0);
+});
+
+test('pendente de confirmacao expira em 5h fixas', async () => {
+  const m = montarFluxo();
+  await m.fluxo.tratarLeitura(m.ctx('le o capitulo um', { temDocumento: true }));
+  const dados = m.armazem.carregar();
+  dados['grupo-clube'].aguardando.criadoEm = Date.now() - 6 * 60 * 60 * 1000;
+  m.armazem.salvar(dados);
+  await confirmar(m);
+  assert.match(m.enviados.map((e) => e.texto || '').join('\n'), /expirou \(mais de 5h\)/);
+  assert.strictEqual(m.enviados.filter((e) => e.tipo === 'audio').length, 0);
+});
+
+test('fim de lote pergunta aqui ou PV; manda no PV move o estado', async () => {
+  const m = montarFluxo();
+  const partes = Array.from({ length: 12 }, (_, i) => ({
+    texto: 'Texto da parte ' + (i + 1) + ' com palavras suficientes.',
+    paginaInicio: i + 1, paginaFim: i + 1, estimada: false
+  }));
+  m.armazem.salvar({
+    'grupo-clube': {
+      livro: { nome: 'livro', texto: 'x'.repeat(300), paginasTexto: [{ numero: 1, texto: 'x'.repeat(300) }] },
+      titulo: '', rotulo: 'capítulo 1', partes, parte: 0
+    }
+  });
+  await m.fluxo.tratarLeitura(m.ctx('continua a leitura'));
+  assert.strictEqual(m.enviados.filter((e) => e.tipo === 'audio').length, 10);
+  assert.match(m.enviados.map((e) => e.texto || '').join('\n'),
+    /Mandei 10 áudio\(s\)\. Parei na página 10\. Falta 2 áudio\(s\)\. Quer que eu continue aqui ou mando o resto no seu PV\?/);
+  m.enviados.length = 0;
+  await m.fluxo.tratarLeitura(m.ctx('manda no pv'));
+  const audiosPV = m.enviados.filter((e) => e.tipo === 'audio');
+  assert.strictEqual(audiosPV.length, 2);
+  assert.ok(audiosPV.every((a) => a.destino === 'pv-da-lu'));
+  assert.strictEqual(m.armazem.carregar()['grupo-clube'], undefined);
+  assert.ok(m.armazem.carregar()['pv-da-lu'].terminou);
+});
+
+test('pagina especifica le direto; fora do livro oferece a ultima', async () => {
+  const m = montarFluxo();
+  await m.fluxo.tratarLeitura(m.ctx('le a pagina 2', { temDocumento: true }));
+  assert.ok(m.enviados.some((e) => e.tipo === 'audio'));
+  assert.match(m.enviados.map((e) => e.texto || '').join('\n'), /página 2/);
+
+  const m2 = montarFluxo();
+  await m2.fluxo.tratarLeitura(m2.ctx('le a pagina 999', { temDocumento: true }));
+  assert.match(m2.enviados.map((e) => e.texto || '').join('\n'),
+    /Esse livro só tem \d+ páginas, quer a última\?/);
+  assert.strictEqual(m2.enviados.filter((e) => e.tipo === 'audio').length, 0);
+  await confirmar(m2);
+  assert.ok(m2.enviados.some((e) => e.tipo === 'audio'));
+});
+
+test('transcreve pagina em texto e analisa comigo cita a pagina', async () => {
+  const m = montarFluxo();
+  await m.fluxo.tratarLeitura(m.ctx('transcreve a pagina 2', { temDocumento: true }));
+  assert.strictEqual(m.enviados.filter((e) => e.tipo === 'audio').length, 0);
+  assert.match(m.enviados.map((e) => e.texto || '').join('\n'), /transcrição da página 2/);
+
+  await m.fluxo.tratarLeitura(m.ctx('analisa comigo a pagina 2'));
+  assert.match(m.promptsAnalise[0], /página 2/);
+  assert.match(m.promptsAnalise[0], /ponto principal, argumento, exemplo/);
+  assert.match(m.enviados.map((e) => e.texto || '').join('\n'),
+    /análise da página 2[\s\S]*Ponto principal/);
+});
+
+test('correcao apaga a versao errada da sequencia', async () => {
+  const m = montarFluxo();
+  await m.fluxo.tratarLeitura(m.ctx('le o segundo capitulo', { temDocumento: true }));
+  assert.match(partesTexto(m), /MARCADOR-DOIS/);
+  await m.fluxo.tratarLeitura(m.ctx('eu quis dizer le o primeiro capitulo'));
+  const lido = partesTexto(m);
+  assert.match(lido, /MARCADOR-UM/);
+  assert.ok(!lido.includes('MARCADOR-DOIS'));
+  assert.match(m.enviados.map((e) => e.texto || '').join('\n'), /capítulo 1/);
 });

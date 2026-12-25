@@ -182,7 +182,8 @@ const { tratarConversaPrincipal, finalizarResposta } = criarFluxoConversa({
 const { analisarPedidoLeitura, tratarLeitura, falarTextoCurto } = criarFluxoLeitura({
   textoUtil, responder, enviarTextoUnico, salvarTrocaCurta,
   pegarMsgDocumentoCitada, pegarDocumentoRecente, baixarBufferDocumento,
-  logChamada, ehCorrecao, extrairCorrecao
+  logChamada, ehCorrecao, extrairCorrecao, pessoasUtil,
+  gerarAnalise: (prompt) => llm.responder(prompt, '', { maxTokens: 700 })
 });
 
 // Gera com o orcamento do contrato e valida completude: truncou

@@ -168,7 +168,7 @@ function interpretarConteudo(corpo, contentType, urlFinal) {
       const motivo = detalhe.charsIlegiveis > 180 ? 'pdf_fonte_codificada' : 'pdf_sem_texto';
       return { ok: false, texto: '', tipo: 'pdf', motivo, metricas };
     }
-    return { ok: true, texto: detalhe.texto, tipo: 'pdf', motivo: 'ok', outline, metricas };
+    return { ok: true, texto: detalhe.texto, tipo: 'pdf', motivo: 'ok', outline, metricas, paginasTexto: detalhe.paginasTexto, paginasReais: detalhe.paginasReais };
   }
   if (/^(image|video|audio|application\/(zip|octet-stream|x-))/.test(ct)) {
     return { ok: false, texto: '', tipo: 'binario', motivo: 'tipo_nao_textual' };

@@ -901,11 +901,62 @@ function textoDoStreamConteudo(conteudo, fontes) {
   return saida;
 }
 
+// Paginas reais pela arvore /Pages -> /Kids -> /Page, na ordem do
+// documento, cada uma com seu /Contents. E o que permite agrupar
+// pagina inteira por audio sem cortar no meio (modelo da Lu).
+function extrairPaginasPdf(objetos, fontes) {
+  const refsDe = (dic, nome) => {
+    const m = String(dic || '').match(new RegExp('/' + nome + '\\s*(\\[[^\\]]*\\]|\\d+\\s+\\d+\\s+R)'));
+    if (!m) return [];
+    return [...m[1].matchAll(/(\d+)\s+\d+\s+R/g)].map((r) => Number(r[1]));
+  };
+  let raiz = null;
+  for (const obj of objetos.values()) {
+    if (/\/Type\s*\/Catalog\b/.test(obj.dicionario)) {
+      raiz = refsDe(obj.dicionario, 'Pages')[0] || null;
+      if (raiz) break;
+    }
+  }
+  const folhas = [];
+  const visitar = (num, profundidade) => {
+    if (profundidade > 12 || folhas.length > 5000) return;
+    const obj = objetos.get(num);
+    if (!obj) return;
+    const kids = refsDe(obj.dicionario, 'Kids');
+    if (kids.length && !/\/Type\s*\/Page(?![a-zA-Z])/.test(obj.dicionario)) {
+      for (const kid of kids) visitar(kid, profundidade + 1);
+    } else {
+      folhas.push(num);
+    }
+  };
+  if (raiz) visitar(raiz, 0);
+  if (!folhas.length) {
+    for (const [num, obj] of objetos) {
+      if (/\/Type\s*\/Page(?![a-zA-Z])/.test(obj.dicionario)) folhas.push(num);
+    }
+  }
+  const paginas = [];
+  let legiveis = 0, ilegiveis = 0;
+  folhas.forEach((num, i) => {
+    const obj = objetos.get(num);
+    const textos = [];
+    for (const ref of refsDe(obj.dicionario, 'Contents')) {
+      const conteudo = objetos.get(ref);
+      if (conteudo && conteudo.stream) textos.push(textoDoStreamConteudo(conteudo.stream, fontes));
+    }
+    const filtrado = filtrarLinhasLegiveis(textos.join('\n'));
+    legiveis += filtrado.legiveis;
+    ilegiveis += filtrado.ilegiveis;
+    paginas.push({ numero: i + 1, texto: filtrado.texto.trim() });
+  });
+  return { paginas, legiveis, ilegiveis };
+}
+
 // Extracao com metricas de legibilidade (sem conteudo no log):
 // paginas, chars legiveis/ilegiveis e modo. Linha de simbolo de
 // fonte codificada e descartada; so texto legivel segue pro resumo.
 function extrairPdfDetalhado(buffer, limite = LIMITE_TEXTO_PDF) {
-  const vazio = { texto: '', paginas: 0, charsLegiveis: 0, charsIlegiveis: 0, modo: 'sem-texto' };
+  const vazio = { texto: '', paginas: 0, paginasTexto: [], paginasReais: false, charsLegiveis: 0, charsIlegiveis: 0, modo: 'sem-texto' };
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
   if (buf.slice(0, 5).toString('latin1') !== '%PDF-') return vazio;
   const bruto = buf.toString('latin1');
@@ -944,6 +995,17 @@ function extrairPdfDetalhado(buffer, limite = LIMITE_TEXTO_PDF) {
     }
   }
   const paginasContadas = (bruto.match(/\/Type\s*\/Page(?![a-zA-Z])/g) || []).length;
+  // Paginas reais vencem a varredura de streams quando cobrem o
+  // texto (a varredura mistura XObject/anotacao e perde a ordem).
+  const porPagina = extrairPaginasPdf(objetos, fontes);
+  const paginasReais = porPagina.paginas.length > 0 &&
+    porPagina.legiveis >= Math.max(180, charsLegiveis * 0.6);
+  if (paginasReais) {
+    partes.length = 0;
+    for (const pagina of porPagina.paginas) if (pagina.texto) partes.push(pagina.texto);
+    charsLegiveis = porPagina.legiveis;
+    charsIlegiveis = porPagina.ilegiveis;
+  }
   const texto = partes.join('\n')
     // Palavra hifenizada na quebra de linha volta a ser uma so.
     .replace(/([a-zà-ÿ])-[ \t]*\n[ \t]*([a-zà-ÿ])/g, '$1$2')
@@ -956,7 +1018,9 @@ function extrairPdfDetalhado(buffer, limite = LIMITE_TEXTO_PDF) {
     : charsLegiveis >= 180 ? 'parcial' : 'ilegivel';
   return {
     texto,
-    paginas: paginasContadas || streamsTexto,
+    paginas: paginasReais ? porPagina.paginas.length : (paginasContadas || streamsTexto),
+    paginasTexto: paginasReais ? porPagina.paginas : [],
+    paginasReais,
     charsLegiveis, charsIlegiveis, modo
   };
 }

@@ -8,8 +8,11 @@ const vozApi = require('../apis/voz');
 const { interpretarConteudo, LIMITE_BYTES } = require('./leitura-link');
 const { localizarSecao, extrairTitulosDoTexto, detectarPedidoSecao } = require('./resumo-estudo');
 
-// Modelo da Lu: parte de ate 10 min (~1400 palavras ~ 9000 chars).
+// Modelo da Lu: parte de ate 10 min (~1400 palavras ~ 9000 chars),
+// agrupando PAGINAS INTEIRAS; pagina gigante (>2800 palavras) divide.
 const TETO_PARTE_CHARS = 9000;
+const PALAVRAS_POR_AUDIO = 1400;
+const PALAVRAS_PAGINA_GIGANTE = 2800;
 // A voz aceita melhor trechos menores por pedido; MP3 concatena.
 const TETO_PEDIDO_VOZ = 1200;
 const TETO_LIVRO_CHARS = 2000000;
@@ -107,8 +110,34 @@ async function gerarAudioDaParte(parte, opcoes = {}) {
   return Buffer.concat(audios);
 }
 
-// PDF/documento -> livro guardavel: texto legivel inteiro (com teto),
-// titulo do arquivo e outline. Reusa a extracao de leitura-link.
+function contarPalavras(texto) {
+  return String(texto || '').trim().split(/\s+/).filter(Boolean).length;
+}
+
+// Sem quebra de pagina real: estima paginas pelo total conhecido
+// (ou ~450 palavras/pagina), cortando em paragrafo/frase perto do
+// alvo. Marcado estimada pra legenda nao fingir precisao.
+function estimarPaginas(texto, totalPaginas) {
+  const palavras = contarPalavras(texto);
+  const total = Math.max(1, totalPaginas || 0, Math.ceil(palavras / 450));
+  if (total === 1) return [{ numero: 1, texto }];
+  const alvo = texto.length / total;
+  const paginas = [];
+  let resto = texto;
+  for (let numero = 1; numero < total && resto.length > alvo * 0.5; numero++) {
+    let corte = resto.lastIndexOf('\n', Math.floor(alvo * 1.15));
+    if (corte < alvo * 0.5) corte = resto.indexOf('\n', Math.floor(alvo * 0.85));
+    if (corte < 0) corte = Math.floor(alvo);
+    paginas.push({ numero, texto: resto.slice(0, corte).trim() });
+    resto = resto.slice(corte).trim();
+  }
+  if (resto) paginas.push({ numero: paginas.length + 1, texto: resto });
+  return paginas;
+}
+
+// PDF/documento -> livro guardavel: paginas (reais quando a
+// extracao acha a arvore de paginas, estimadas marcadas quando
+// nao), titulo e outline. Reusa a extracao de leitura-link.
 function extrairLivro(buffer, opcoes = {}) {
   let buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
   if (!buf.length) return { ok: false, motivo: 'vazio' };
@@ -118,15 +147,41 @@ function extrairLivro(buffer, opcoes = {}) {
   if (!leitura.ok || !leitura.texto) return { ok: false, motivo: leitura.motivo || 'sem_texto' };
   const preparado = prepararTextoLivro(leitura.texto);
   if (preparado.texto.length < 200) return { ok: false, motivo: 'sem_texto_legivel' };
+  let paginasTexto = [];
+  let linhasPuladas = preparado.linhasPuladas;
+  if (leitura.paginasReais && Array.isArray(leitura.paginasTexto) && leitura.paginasTexto.length) {
+    linhasPuladas = 0;
+    paginasTexto = leitura.paginasTexto.map((pagina) => {
+      const prep = prepararTextoLivro(pagina.texto);
+      linhasPuladas += prep.linhasPuladas;
+      return { numero: pagina.numero, texto: prep.texto };
+    });
+  }
+  const totalPaginas = (leitura.metricas && leitura.metricas.paginas) || paginasTexto.length || 0;
+  if (!paginasTexto.length) paginasTexto = estimarPaginas(preparado.texto, totalPaginas);
+  const texto = paginasTexto.map((p) => p.texto).join('\n').slice(0, TETO_LIVRO_CHARS);
   return {
     ok: true,
     nome: String(opcoes.nomeArquivo || 'livro').replace(/\.[^.]+$/, '').trim() || 'livro',
-    texto: preparado.texto.slice(0, TETO_LIVRO_CHARS),
+    texto,
     truncado: preparado.texto.length > TETO_LIVRO_CHARS,
-    linhasPuladas: preparado.linhasPuladas,
+    linhasPuladas,
     outline: Array.isArray(leitura.outline) ? leitura.outline : [],
-    paginas: (leitura.metricas && leitura.metricas.paginas) || 0
+    paginas: totalPaginas || paginasTexto.length,
+    paginasTexto,
+    paginasReais: Boolean(leitura.paginasReais)
   };
+}
+
+// Livro antigo guardado (sem paginasTexto) ganha paginas estimadas
+// na hora de usar, sem perder o marcador.
+function garantirPaginas(livro) {
+  if (livro && Array.isArray(livro.paginasTexto) && livro.paginasTexto.length) return livro;
+  if (!livro || !livro.texto) return livro;
+  livro.paginasTexto = estimarPaginas(livro.texto, livro.paginas);
+  livro.paginasReais = false;
+  livro.paginas = livro.paginas || livro.paginasTexto.length;
+  return livro;
 }
 
 // Fatia do capitulo pedido no texto guardado, reusando o localizador
@@ -136,18 +191,92 @@ function extrairLivro(buffer, opcoes = {}) {
 // documento inteiro fingindo que e o capitulo).
 function fatiaParaLeitura(livro, pedido) {
   const secao = detectarPedidoSecao(pedido);
-  if (!secao) return { titulo: '', rotulo: '', trecho: livro.texto, inicio: 0 };
+  if (!secao) return { titulo: '', rotulo: '', trecho: livro.texto, inicio: 0, fim: livro.texto.length };
   const titulos = livro.outline && livro.outline.length >= 3
     ? livro.outline : extrairTitulosDoTexto(livro.texto);
   const localizada = localizarSecao(livro.texto, titulos, secao);
   if (!localizada || !localizada.trecho) {
     return { naoLocalizado: true, titulo: '', rotulo: secao.rotulo, trecho: '', inicio: 0 };
   }
+  const inicio = Math.max(0, livro.texto.indexOf(localizada.trecho));
   return {
     titulo: localizada.titulo || '', rotulo: secao.rotulo,
     trecho: localizada.trecho,
-    inicio: Math.max(0, livro.texto.indexOf(localizada.trecho))
+    inicio, fim: inicio + localizada.trecho.length
   };
+}
+
+// Divide texto gigante em pedacos de ate 1400 palavras na fronteira
+// de frase (so pagina >2800 palavras passa por aqui).
+function dividirPorPalavras(texto, teto = PALAVRAS_POR_AUDIO) {
+  const limpo = limparParaFala(texto);
+  const frases = limpo.split(/(?<=[.!?…])\s+/).filter(Boolean);
+  const pedacos = [];
+  let atual = '';
+  const empurrar = () => { if (atual.trim()) pedacos.push(atual.trim()); atual = ''; };
+  for (const frase of frases) {
+    if (contarPalavras(frase) > teto) {
+      empurrar();
+      const palavras = frase.split(/\s+/);
+      for (let i = 0; i < palavras.length; i += teto) {
+        pedacos.push(palavras.slice(i, i + teto).join(' '));
+      }
+      continue;
+    }
+    if (atual && contarPalavras(atual) + contarPalavras(frase) > teto) empurrar();
+    atual = atual ? atual + ' ' + frase : frase;
+  }
+  empurrar();
+  return pedacos;
+}
+
+// Agrupa paginas inteiras por audio ate 1400 palavras: se a proxima
+// pagina nao cabe inteira, fecha o audio. Pagina >2800 palavras e
+// a unica excecao (divide). Fatia de capitulo: primeira/ultima
+// pagina entram so com o trecho do capitulo, sem cortar o miolo.
+function agruparPaginasParaAudio(livro, inicio = 0, fim = Infinity) {
+  garantirPaginas(livro);
+  const unidades = [];
+  let offset = 0;
+  for (const pagina of livro.paginasTexto || []) {
+    const iniPagina = offset;
+    const fimPagina = offset + pagina.texto.length;
+    offset = fimPagina + 1; // '\n' da juncao
+    const ini = Math.max(inicio, iniPagina);
+    const fimTrecho = Math.min(fim, fimPagina);
+    if (fimTrecho <= ini) continue;
+    const texto = pagina.texto.slice(ini - iniPagina, fimTrecho - iniPagina).trim();
+    if (texto) unidades.push({ texto, pagina: pagina.numero });
+  }
+  const partes = [];
+  let atual = null;
+  const fechar = () => { if (atual) partes.push(atual); atual = null; };
+  for (const unidade of unidades) {
+    const palavras = contarPalavras(limparParaFala(unidade.texto));
+    if (palavras > PALAVRAS_PAGINA_GIGANTE) {
+      fechar();
+      for (const pedaco of dividirPorPalavras(unidade.texto)) {
+        partes.push({
+          texto: pedaco, paginaInicio: unidade.pagina, paginaFim: unidade.pagina,
+          estimada: !livro.paginasReais, palavras: contarPalavras(pedaco)
+        });
+      }
+      continue;
+    }
+    if (atual && atual.palavras + palavras > PALAVRAS_POR_AUDIO) fechar();
+    if (!atual) {
+      atual = {
+        texto: unidade.texto, paginaInicio: unidade.pagina,
+        paginaFim: unidade.pagina, estimada: !livro.paginasReais, palavras
+      };
+    } else {
+      atual.texto += '\n\n' + unidade.texto;
+      atual.paginaFim = unidade.pagina;
+      atual.palavras += palavras;
+    }
+  }
+  fechar();
+  return partes;
 }
 
 // Pagina estimada pelo deslocamento no texto (extracao nao guarda
@@ -159,7 +288,8 @@ function paginaDoDeslocamento(livro, deslocamento) {
 }
 
 module.exports = {
-  TETO_PARTE_CHARS, TETO_PEDIDO_VOZ,
-  limparParaFala, linhaLegivel, prepararTextoLivro,
-  quebrarEmPartes, gerarAudioDaParte, extrairLivro, fatiaParaLeitura, paginaDoDeslocamento
+  TETO_PARTE_CHARS, TETO_PEDIDO_VOZ, PALAVRAS_POR_AUDIO, PALAVRAS_PAGINA_GIGANTE,
+  limparParaFala, linhaLegivel, prepararTextoLivro, contarPalavras,
+  quebrarEmPartes, gerarAudioDaParte, extrairLivro, fatiaParaLeitura,
+  agruparPaginasParaAudio, garantirPaginas, paginaDoDeslocamento
 };
