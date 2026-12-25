@@ -136,11 +136,19 @@ const COOLDOWN_MS = 15000; // Uma imagem por vez por chat + respiro curto
 // que, ou null quando nao e pedido de imagem. Pergunta sobre
 // imagem ("como gerar imagem?") e conversa, nao gatilho.
 function analisarPedidoImagem(textoNorm) {
-  const t = String(textoNorm || '').trim();
+  // Voz fala natural: "pode gerar pra mim uma imagem... por
+  // favor?" (print 19:58 caiu em recusa de fonte). Tira os
+  // rodeios antes do gatilho, igual texto escrito.
+  let t = String(textoNorm || '').trim()
+    .replace(/\bpor favor\b/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^(?:pode|consegue|conseguiria|da pra|daria pra)\s+/, '')
+    .replace(/^quero que (?:voce|vc|tu)\s+/, '')
+    .replace(/^(gera|gerar|cria|criar|faz|fazer|desenha|desenhar|ilustra|ilustrar|manda|mandar)\s+(?:pra mim|para mim|ai)\s+/, '$1 ')
+    .replace(/\s+(?:pra mim|para mim)$/, '');
   if (!t || /^(como|por que|porque|o que|qual|quando|onde)\b/.test(t)) return null;
 
   const comObjeto = t.match(
-    /^(?:me )?(?:gera|gerar|cria|criar|faz|fazer|desenha|desenhar|ilustra|ilustrar|manda|mandar|quero|queria)\s+(?:uma?\s+)?(?:imagem|foto|desenho|ilustracao|arte)(?:\s+(?:de|do|da|dos|das|com|sobre)\s+(.+))?$/
+    /^(?:me )?(?:gera|gerar|gere|cria|criar|crie|faz|fazer|faca|desenha|desenhar|desenhe|ilustra|ilustrar|manda|mandar|mande|quero|queria)\s+(?:uma?\s+)?(?:imagem|foto|desenho|ilustracao|arte)(?:\s+(?:de|do|da|dos|das|com|sobre)\s+|\s+)?(.+)?$/
   );
   if (comObjeto) return { descricao: (comObjeto[1] || '').trim() };
 

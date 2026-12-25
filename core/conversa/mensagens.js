@@ -73,10 +73,10 @@ const MENU_FUNCOES = [
 // Gatilhos do menu, texto ja normalizado e sem o nome do bot.
 // "ajuda com X" nao e menu: so o pedido seco.
 function ehPedidoMenu(t) {
-  const texto = String(t || '').trim().replace(/[?!.]+$/, '');
+  const texto = String(t || '').trim().replace(/\bpor favor\b/g, ' ').replace(/\s+/g, ' ').trim().replace(/[?!.]+$/, '');
   return /^(menu|funcoes|ajuda|comandos)$/.test(texto) ||
     /^o que voce faz$/.test(texto) ||
-    /^(me )?(mostra|manda|mostrar|mandar) (o )?menu$/.test(texto) ||
+    /^(me )?(mostra|manda|mostrar|mandar|pode mostrar|pode mandar) (o )?menu( pra mim)?$/.test(texto) ||
     /^quais (sao )?(as )?(suas|tuas) funcoes$/.test(texto);
 }
 

@@ -279,3 +279,76 @@ test('recusa de fonte sai intacta com 🙄, sem emoji de busca do pos-ajuste', a
     assert.doesNotMatch(textos, /🔎|🔍/);
   } finally { restaurar(); }
 });
+
+// Voz roteia igual texto (print 19:58): imagem pedida por audio
+// gera FOTO, quem-sou-eu/menu sao deterministicos, factual segue
+// factual (sem base, recusa honesta em audio, nunca inventa).
+function mockFetchVozCompleto(textoAudio) {
+  const original = global.fetch;
+  global.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/audio/transcriptions')) {
+      return { ok: true, status: 200, headers: { get: () => null },
+        json: async () => ({ text: textoAudio, language: 'portuguese', segments: [{ text: textoAudio }] }) };
+    }
+    if (u.includes('api.cloudflare.com')) {
+      const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0x01]);
+      return { ok: true, status: 200, headers: { get: () => 'application/json' },
+        json: async () => ({ success: true, result: { image: jpeg.toString('base64') } }) };
+    }
+    if (u.includes('/chat/completions')) {
+      return { ok: true, status: 200, headers: { get: () => null },
+        json: async () => ({ choices: [{ message: { content: 'a sitting dog' }, finish_reason: 'stop' }],
+          usage: { total_tokens: 10 } }) };
+    }
+    return { ok: false, status: 404, headers: { get: () => null },
+      json: async () => ({}), text: async () => '' };
+  };
+  return () => { global.fetch = original; };
+}
+
+test('voz PV: pode gerar imagem gera foto, nao recusa de fonte', async () => {
+  const restaurar = mockFetchVozCompleto('pode gerar uma imagem com um cachorro sentado?');
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'conta-teste';
+  process.env.CLOUDFLARE_API_TOKEN = 'token-teste';
+  try {
+    const enviadas = [];
+    const dados = dadosBase({ temAudio: true, audioPtt: true, duracaoAudio: 6,
+      chatId: '5511999990010@s.whatsapp.net', remetente: '5511999990010@s.whatsapp.net' });
+    await orquestrador.orquestrar(sockFake(enviadas), dados, msgAudio(6));
+    const foto = enviadas.find((e) => e.image);
+    assert.ok(foto, 'foto gerada enviada');
+    assert.match(foto.caption || '', /cachorro sentado/);
+    assert.doesNotMatch(enviadas.map((e) => e.text || '').join('\n'), /Não confirmei/);
+  } finally {
+    restaurar();
+    delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    delete process.env.CLOUDFLARE_API_TOKEN;
+  }
+});
+
+test('voz PV: quem sou eu e menu deterministicos, factual segue factual', async () => {
+  for (const [falado, esperado] of [
+    ['quem sou eu?', /tu é Pessoa|Pessoa/],
+    ['me mostra o menu por favor', /Jarves, o agente da casa|menu/i]
+  ]) {
+    const restaurar = mockFetchVozCompleto(falado);
+    try {
+      const enviadas = [];
+      const dados = dadosBase({ temAudio: true, audioPtt: true, duracaoAudio: 4 });
+      await orquestrador.orquestrar(sockFake(enviadas), dados, msgAudio(4));
+      const textos = enviadas.map((e) => e.text || e.caption || '').join('\n');
+      assert.match(textos, esperado, falado);
+      assert.doesNotMatch(textos, /Não confirmei isso na fonte/, falado);
+    } finally { restaurar(); }
+  }
+  // Factual por voz continua factual: sem base nas fontes mockadas,
+  // recusa honesta (falada), sem virar imagem/menu.
+  const restaurar = mockFetchVozCompleto('qual é o maior estado do Brasil?');
+  try {
+    const enviadas = [];
+    const dados = dadosBase({ temAudio: true, audioPtt: true, duracaoAudio: 4 });
+    await orquestrador.orquestrar(sockFake(enviadas), dados, msgAudio(4));
+    assert.ok(!enviadas.some((e) => e.image), 'factual nao gera foto');
+  } finally { restaurar(); }
+});

@@ -18,6 +18,14 @@ test('gatilhos de imagem entram; pergunta sobre imagem nao', () => {
   assert.deepStrictEqual(analisarPedidoImagem(norm('manda uma foto de praia')),
     { descricao: 'praia' });
   assert.deepStrictEqual(analisarPedidoImagem(norm('gera uma imagem')), { descricao: '' });
+  // Jeito falado (voz, print 19:58): rodeio nao esconde o pedido.
+  for (const falado of ['pode gerar uma imagem com um cachorro sentado',
+    'gera pra mim uma imagem de um cachorro sentado',
+    'quero que voce gere uma imagem de um cachorro sentado',
+    'faz uma imagem de um cachorro sentado pra mim, por favor']) {
+    assert.deepStrictEqual(analisarPedidoImagem(norm(falado)),
+      { descricao: 'um cachorro sentado' }, falado);
+  }
   for (const nao of ['como gerar imagem?', 'o que voce acha dessa imagem',
     'baixa essa imagem', 'resume esse texto', 'menu']) {
     assert.strictEqual(analisarPedidoImagem(norm(nao)), null, nao);
