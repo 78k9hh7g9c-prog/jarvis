@@ -8,7 +8,10 @@
 // (financeiro, obra, assunto factual). Contexto so entra em
 // continuacao ambigua ("fala mais", "e o elenco?", "e ainda tem...?").
 //
-// Tipos: generico | leve | conceito | factual | codigo | matematica | modulo | memoria
+// Tipos: generico | leve | conceito | factual | codigo | matematica | modulo | memoria | continuacao
+// - continuacao: continuar a propria explicacao dele (citada antiga,
+//   encaminhada da explicacao, fio grupo->PV): base = citada/fio,
+//   sem busca nem recusa de fonte; fato ATUAL novo continua factual.
 // - memoria: meta-conversa sobre a propria memoria/conversa dele
 //   ("lembra da conversa de ontem?"): a fonte e a memoria interna
 //   (curta/janela das 10/fatos/temas), nunca busca web nem recusa
@@ -45,6 +48,8 @@ const ORCAMENTOS = {
   'conceito-detalhado': { maxTokens: 1200, contextoChars: 1000 },
   codigo: { maxTokens: 900, contextoChars: 1000 },
   'codigo-detalhado': { maxTokens: 1400, contextoChars: 1200 },
+  continuacao: { maxTokens: 700, contextoChars: 3000 },
+  'continuacao-detalhado': { maxTokens: 1200, contextoChars: 3500 },
   memoria: { maxTokens: 550, contextoChars: 3500 },
   'memoria-detalhado': { maxTokens: 900, contextoChars: 3500 },
   factual: { maxTokens: 450, contextoChars: 3500 },
@@ -344,6 +349,10 @@ const RE_MEMORIA = /\b(lembra|lembrar|recorda|recordar)\b[^.?!]{0,40}\b(conversa
 // sem pergunta e sem sinal factual/referencial, e papo leve.
 const RE_META_COMENTARIO = /^(olha|opa|eita|boa|boa essa|boa demais|mandou bem|gostei|adorei|verdade|pois e|exatamente|isso ai|isso mesmo|kkk+|haha+|rsrs+|sem textao|textao hein|respondeu sem textao|respondeu curto|respondeu rapido|agora sim|ai sim|perfeito|show|top|massa|legal)\b/;
 const RE_REFERENCIAL = /\b(isso|disso|nisso|dele|dela|deles|delas|aquilo|daquilo|nele|nela)\b/;
+// Continuacao da propria explicacao: "fale mais do que gostei",
+// "queria a continuacao disso", "era um assunto sobre X".
+const RE_CONTINUACAO_BASE = /\b(fala|fale|conta|conte) mais\b|\b(queria|quero|manda|me manda) (a )?continuacao\b|\bcontinua (isso|disso|dai|daqui|a explicacao|o assunto)\b|\bcontinuando (isso|disso|o assunto)\b|\bmais (disso|desse assunto|dessa explicacao)\b|\bdo que (eu )?gostei\b|\bera (um )?assunto (sobre|de)\b|\bo assunto era\b|\bera sobre\b/;
+const RE_ASSUNTO_NOMEADO = /\bera (um )?assunto (sobre|de)\s+\S|\bo assunto era\s+\S/;
 const RE_LEVE = /\b(o que (voce|vc|tu) acha|na sua opiniao|sua opiniao|voce prefere|me aconselha|conselho|o que (eu )?faco|devo|vale a pena eu|inventa|cria (uma? )?(historia|poema|piada|texto|frase|conto)|conta uma piada|me faz rir|estou (triste|cansad|feliz|ansios)|to (triste|cansad|feliz|ansios))\b/;
 
 function montarContrato(tipo, extras = {}) {
@@ -441,6 +450,31 @@ function classificarContrato(texto, opcoes = {}) {
   if (/\b(quem e voce|quem e vc|como voce e feito|que modelo|seu modelo|voce e (uma? )?(ia|robo|bot)|quem te (criou|fez)|se apresenta|como voce funciona|seu funcionamento|voce mentiu|voce errou)\b/.test(t)) {
     return montarContrato('leve', { explicito: true, detalhado, motivo: 'identidade-propria' });
   }
+  // 5b2) Continuacao com base: citada antiga DELE, fio grupo->PV ou
+  // encaminhada longa da explicacao dele no PV. A base e a citada/fio/
+  // material trazido; nomear o assunto nao e pedir fato novo. Fato
+  // atual explicito (preco/hoje/noticia) continua factual abaixo.
+  const fioPV = opcoes.fioPV && (opcoes.fioPV.assunto || opcoes.fioPV.citada) ? opcoes.fioPV : null;
+  const citadaDele = Boolean(opcoes.respondeuBot && String(opcoes.textoCitado || '').trim());
+  const encaminhadaLongaPV = Boolean(opcoes.encaminhada && !opcoes.ehGrupo &&
+    bruto.length >= 300);
+  const pedeContinuacao = RE_CONTINUACAO_BASE.test(t);
+  if (!RE_ATUAL.test(t) && !RE_FACTUAL_EXPLICITO.test(t) && !RE_LEVE.test(t) &&
+      ((pedeContinuacao && (citadaDele || fioPV)) ||
+       (fioPV && (RE_CONTINUACAO.test(t) || RE_REFERENCIAL.test(t))) ||
+       encaminhadaLongaPV)) {
+    return montarContrato('continuacao', {
+      explicito: true, detalhado, continuacao: true,
+      motivo: encaminhadaLongaPV && !pedeContinuacao ? 'encaminhada-base' : 'continuacao-base'
+    });
+  }
+  // Nomear o assunto sem base ("era um assunto sobre Baileys"): e
+  // conceito estavel, explica sem fonte em vez de recusar.
+  if (RE_ASSUNTO_NOMEADO.test(t) && !RE_ATUAL.test(t)) {
+    return montarContrato('conceito', {
+      explicito: true, detalhado, formato: 'texto', motivo: 'assunto-nomeado'
+    });
+  }
   // 5c) Continuacao referencial com contexto forte herda o assunto
   // (Happy!: "e o elenco?"), mesmo citando termo factual.
   if (contextoForte && /^(e|e ai|ainda|mas|entao|fala mais|conta mais|continua|tem|e o|e a|e os|e as)\b/.test(t)) {
@@ -498,6 +532,10 @@ function instrucaoContrato(contrato) {
         'Se o periodo/assunto pedido nao estiver nela, diga honestamente que nao tem essa conversa guardada: ' +
         'voce so guarda as trocas em que participou nas ultimas 24h (ate 10 trocas) e le as 10 ultimas mensagens pra se situar. ' +
         'Nunca invente lembranca e nunca responda que nao confirmou na fonte.';
+    case 'continuacao':
+      return '\n[Continuacao]: continue a explicacao a partir da base acima (citada antiga, fio do PV ou material encaminhado), ' +
+        'sem repetir o que ja foi dito e sem perguntar sobre o que e: o assunto esta na base. ' +
+        'Nao afirme fato atual novo (preco, data recente, noticia) de cabeca; se pedirem fato atual, diga que nao confirmou.';
     case 'factual':
       return '\n[Factual]: responda somente com o material da busca; nome, data ou numero fora do material nao entra.';
     default:

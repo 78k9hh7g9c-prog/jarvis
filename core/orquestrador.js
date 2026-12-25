@@ -105,6 +105,7 @@ const pendentesDownload = new Map(); // Opcoes de download ou escolha de formato
 const pendentesPV = new Map(); // Ofertas de continuar no PV aguardando aceite, por chat+remetente
 const pendentesFinanceiro = new Map(); // Esclarecimento de ticker com typo aguardando sim/nao/codigo
 const ultimosPV = new Map(); // Ultima continuacao enviada no PV, por chat+remetente (pra responder "o que voce mandou no PV?")
+const fiosPV = new Map(); // Fio grupo->PV por destino do PV (pessoa): citada/assunto/pedido, expira em 5h
 const EXPIRACAO_DOWNLOAD_MS = 5 * 60 * 60 * 1000; // Validade de 5 horas para escolha de download
 const ultimasConsultasFinanceiras = new Map(); // Fonte/data da ultima consulta por chat+remetente (RAM, 5h): "quais as datas dessas pesquisas?" citando a resposta
 const documentosRecentes = new Map(); // Ultimo documento por chat+remetente (RAM): "resume pra mim" depois dele
@@ -134,6 +135,9 @@ try {
   for (const [chave, valor] of Object.entries(salvos.ultimosPV || {})) {
     if (valor && !pendenteExpirou(valor)) definirPendente(ultimosPV, chave, valor);
   }
+  for (const [chave, valor] of Object.entries(salvos.fiosPV || {})) {
+    if (valor && !pendenteExpirou(valor)) definirPendente(fiosPV, chave, valor);
+  }
 } catch (e) {
   console.error('[orquestrador] pendentes nao carregaram:', e.message);
 }
@@ -147,6 +151,7 @@ function salvarPendentes() {
       pendentesPV: Object.fromEntries(pendentesPV),
       pendentesFinanceiro: Object.fromEntries(pendentesFinanceiro),
       ultimosPV: Object.fromEntries(ultimosPV),
+      fiosPV: Object.fromEntries(fiosPV),
       ultimaAtividade: Date.now()
     });
   } catch (e) {
@@ -1241,7 +1246,7 @@ function montarContextoMemoria(dados, contratoAtual) {
   // citada atual e, em continuacao ambigua, o minimo da ultima troca.
   // Memoria completa so factual/continuacao/disputa/identidade.
   const tipoContrato = contratoAtual && contratoAtual.tipo;
-  if (['leve', 'generico', 'codigo', 'matematica', 'conceito'].includes(tipoContrato)) {
+  if (['leve', 'generico', 'codigo', 'matematica', 'conceito', 'continuacao'].includes(tipoContrato)) {
     const partesLeves = [];
     const nomesLeves = [...new Set(((dados.pessoas || []).map((p) => p.nome)).filter(Boolean))];
     if (nomesLeves.length) {
@@ -1254,12 +1259,22 @@ function montarContextoMemoria(dados, contratoAtual) {
       partesLeves.push('\nMensagem citada integral (e sobre ela que a pessoa pergunta):\n' +
         citadaLeve.slice(0, 2000));
     }
+    // Fio grupo->PV: so o que a pessoa pediu/citou, nunca janela do
+    // grupo nem falas de terceiros. E a base da continuacao no PV.
+    if (tipoContrato === 'continuacao' && dados.fioPV) {
+      const fio = dados.fioPV;
+      partesLeves.push('\nFio da continuacao (assunto: ' + (fio.assunto || 'o da citada') + '):' +
+        (fio.citada ? '\nExplicacao anterior dele (citada antiga):\n' + String(fio.citada).slice(0, 2000) : '') +
+        (fio.pedido ? '\nPedido da pessoa: ' + String(fio.pedido).slice(0, 300) : '') +
+        (fio.ultimaResposta ? '\nUltima continuacao ja enviada no PV (nao repetir):\n' +
+          String(fio.ultimaResposta).slice(0, 1000) : ''));
+    }
     // Janela das 10: lida sempre em RAM pra contextualizar, mas no
     // prompt leve so entra o trecho relevante da continuacao ambigua.
     const janelaLeve = memoriaSegura('janela-leve',
       () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
       .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
-    if (contratoAtual.incerto || contratoAtual.continuacao) {
+    if ((contratoAtual.incerto || contratoAtual.continuacao) && tipoContrato !== 'continuacao') {
       const trechoRelevante = janelaLeve.slice(-2);
       if (trechoRelevante.length) {
         partesLeves.push('\nTrecho recente relevante (so pra situar a continuacao):\n' +
@@ -1394,45 +1409,124 @@ function temOfertaPVPara(dados) {
   return pvMod.aceitePV(dados.texto) || pvMod.recusaPV(dados.texto) || !!dados.mandaNoPV;
 }
 
-// Resumo do assunto atual para continuar no PV sem perder o fio.
-function contextoAssuntoPV(dados) {
-  const janela = memoriaSegura('janela-pv', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
-    .filter((m) => !dados.messageId || m.messageId !== dados.messageId)
-    .slice(-4);
-  const partes = [];
-  if (janela.length) partes.push(formatarTurnos(janela, 800));
-  if (dados.texto) partes.push((dados.nomeRemetente || 'Pessoa') + ': ' + String(dados.texto).slice(0, 300));
-  return partes.join('\n').slice(0, 1000);
+// --- Pacote grupo->PV: so volta pro PV o que a pessoa pediu ---
+// Citada integral + assunto + pedido + resto. NUNCA janela do grupo
+// nem falas de terceiros (privacidade e assunto certo).
+function extrairAssuntoPacote(texto) {
+  const t = String(texto || '').trim();
+  if (!t) return '';
+  const m = t.match(/^([A-ZÀ-Ú][\wÀ-ú.-]*(?:\s+[A-ZÀ-Ú][\wÀ-ú.-]*)?)\s+(é|eh)\b/);
+  if (m) return m[1];
+  const primeira = t.split('\n')[0].replace(/^[\s💡✨🎬🍿🙄😅😊]+/u, '').trim();
+  if (/^(isso|essa|esse|aquilo|aqui|entao|pois|bom|olha)\b/i.test(primeira)) return '';
+  return primeira.split(/\s+/).slice(0, 6).join(' ').slice(0, 60);
 }
 
-function registrarOfertaPV(dados, contexto, resto) {
+function pacotePV(dados, pendPV, pendente, extras = {}) {
+  const citada = String(extras.citada || (pendPV && pendPV.citada) ||
+    dados.textoCitado || '').trim();
+  const resto = String(extras.resto || (pendPV && pendPV.resto) ||
+    (pendente && pendente.resto) || '');
+  const pedido = String(extras.pedido || (pendPV && pendPV.pedido) ||
+    dados.texto || '').trim();
+  const assunto = String(extras.assunto || (pendPV && pendPV.assunto) ||
+    extrairAssuntoPacote(citada) || extrairAssuntoPacote(resto) ||
+    extrairAssuntoPacote(String(pedido).replace(/^\s*jarv\w*[,:\s]+/i, '')));
+  return { citada, resto, pedido, assunto };
+}
+
+// Contexto textual do pacote (sem janela): citada dele + pedido dela.
+function contextoAssuntoPV(dados, pacote) {
+  const pac = pacote || pacotePV(dados, null, null);
+  const partes = [];
+  if (pac.citada) partes.push('Jarves: ' + pac.citada.slice(0, 1500));
+  if (pac.pedido) partes.push((dados.nomeRemetente || 'Pessoa') + ': ' + pac.pedido.slice(0, 300));
+  return partes.join('\n').slice(0, 1800);
+}
+
+function registrarOfertaPV(dados, contexto, resto, extras = {}) {
   if (!dados.ehGrupo) return;
+  const pac = pacotePV(dados, null, null, { ...extras, resto });
   definirPendente(pendentesPV, chavePendente(dados), {
     chatId: dados.chatId,
     remetente: dados.remetente,
     nome: dados.nomeRemetente || 'participante',
-    contexto: String(contexto || '').slice(0, 1000),
-    resto: String(resto || ''),
+    contexto: String(contexto || contextoAssuntoPV(dados, pac)).slice(0, 1800),
+    citada: pac.citada.slice(0, 3000),
+    assunto: pac.assunto,
+    pedido: pac.pedido.slice(0, 300),
+    resto: pac.resto,
     criadoEm: Date.now()
   });
 }
 
-// Manda a continuacao no PV de quem pediu/aceitou. Lanca se o envio falhar,
-// para quem chama avisar no grupo. Destino nunca aparece no texto.
+// Fio no lado do PV, por destino (pessoa): o PV lembra so desse fio,
+// com expiracao de 5h. Nada do grupo alem do pacote entra aqui.
+function registrarFioPV(destino, dados, pacote, ultimaResposta) {
+  if (!destino) return;
+  definirPendente(fiosPV, destino, {
+    assunto: pacote.assunto || '',
+    citada: String(pacote.citada || '').slice(0, 3000),
+    pedido: String(pacote.pedido || '').slice(0, 300),
+    ultimaResposta: String(ultimaResposta || '').slice(0, 1000),
+    criadoEm: Date.now()
+  });
+}
+
+function pegarFioPV(dados) {
+  if (!dados || dados.ehGrupo) return null;
+  const fio = fiosPV.get(dados.chatId);
+  if (!fio) return null;
+  if (pendenteExpirou(fio)) {
+    apagarPendente(fiosPV, dados.chatId);
+    return null;
+  }
+  return fio;
+}
+
+// Manda a continuacao no PV de quem pediu/aceitou: resto guardado ou
+// continuacao gerada da citada antiga. Lanca se o envio falhar, para
+// quem chama avisar no grupo. Destino nunca aparece no texto.
 async function enviarContinuacaoPV(sock, dados, pendPV, pendente) {
   const destino = await pessoasUtil.resolverJidPV(sock, dados);
   if (!destino) throw new Error('sem destino de PV');
-  const resto = (pendPV && pendPV.resto) || (pendente && pendente.resto) || '';
-  const contexto = (pendPV && pendPV.contexto) || contextoAssuntoPV(dados);
-  const corpo = resto
-    ? 'Continuando daqui:' + pvMod.EMOJI_PV + '\n\n' + resto
-    : 'Continuando daqui:' + pvMod.EMOJI_PV + '\n\n' + contexto +
-      '\n\nMe fala daqui que eu sigo contigo.';
+  const pacote = pacotePV(dados, pendPV, pendente);
+  let corpo;
+  if (pacote.resto) {
+    corpo = 'Continuando daqui:' + pvMod.EMOJI_PV + '\n\n' + pacote.resto;
+  } else if (pacote.citada) {
+    // Citada antiga vira base: gera a continuacao dela, sem despejar
+    // janela do grupo nem repetir a explicacao citada.
+    let continuacao = '';
+    try {
+      const contratoCont = contratoMod.classificarContrato(
+        'queria a continuacao disso', { respondeuBot: true, textoCitado: pacote.citada });
+      const prompt = (pacote.pedido || 'Queria a continuacao disso') +
+        '\n\nFio da continuacao (assunto: ' + (pacote.assunto || 'o da citada') + '):' +
+        '\nExplicacao anterior dele (citada antiga):\n' + pacote.citada.slice(0, 2000) +
+        contratoMod.instrucaoContrato(contratoCont);
+      continuacao = await gerarComCompletude(prompt,
+        { ...dados, textoCitado: pacote.citada }, contratoCont);
+    } catch (e) {
+      console.log('[pv] gerar continuacao falhou:', e.message);
+    }
+    corpo = continuacao
+      ? 'Continuando daqui:' + pvMod.EMOJI_PV + '\n\n' +
+        (pacote.assunto ? 'Assunto: ' + pacote.assunto + '\n\n' : '') + continuacao
+      : 'Continuando daqui:' + pvMod.EMOJI_PV + '\n\n' +
+        'O assunto e ' + (pacote.assunto || 'o da mensagem que voce citou') +
+        '. Me fala daqui que eu sigo contigo.';
+  } else {
+    corpo = 'Continuando daqui:' + pvMod.EMOJI_PV + '\n\nMe fala daqui que eu sigo contigo.';
+  }
   for (const parte of dividirTexto(corpo, 3500)) {
     await enviarTextoUnico(sock, destino, parte, undefined, dados);
   }
+  registrarFioPV(destino, dados, pacote, corpo);
+  // Troca curta no PV (so a troca com ele, naquele chat).
+  salvarTrocaCurta({ ...dados, chatId: destino, ehGrupo: false, foiChamado: true }, corpo);
   definirPendente(ultimosPV, chavePendente(dados), {
-    trecho: String(resto || contexto || '').slice(0, 600),
+    trecho: String(pacote.resto || pacote.assunto || corpo).slice(0, 600),
     criadoEm: Date.now()
   });
   return destino;
@@ -1488,12 +1582,16 @@ async function tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, conclui
 
   // Pedido direto sem oferta previa: registra antes de enviar, para uma
   // falha poder ser tentada de novo com um "sim".
+  const pacDireto = pacotePV(dados, null, pendente);
   const oferta = pendPV || {
     chatId: dados.chatId,
     remetente: dados.remetente,
     nome: dados.nomeRemetente || 'participante',
-    contexto: contextoAssuntoPV(dados),
-    resto: (pendente && pendente.resto) || '',
+    contexto: contextoAssuntoPV(dados, pacDireto),
+    citada: pacDireto.citada.slice(0, 3000),
+    assunto: pacDireto.assunto,
+    pedido: pacDireto.pedido.slice(0, 300),
+    resto: pacDireto.resto,
     criadoEm: Date.now()
   };
   if (!pendPV) definirPendente(pendentesPV, chave, oferta);
@@ -2196,17 +2294,21 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     const janelaContrato = memoriaSegura('janela-contrato',
       () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
       .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
+    dados.fioPV = pegarFioPV(dados); // Fio grupo->PV desta pessoa (PV)
     const contratoAtual = contratoMod.classificarContrato(dados.texto, {
       assuntoAtivo: assuntoAtivoContrato,
       textoCitado: dados.textoCitado,
       respondeuBot: Boolean(dados.respondeuBot),
       nomeAutorCitado: dados.nomeAutorCitado || '',
-      janela: janelaContrato
+      janela: janelaContrato,
+      fioPV: dados.fioPV,
+      encaminhada: Boolean(dados.encaminhada),
+      ehGrupo: Boolean(dados.ehGrupo)
     });
     dados.contrato = contratoAtual;
     dados.pista = contratoAtual.pista;
     const explicitoForaModulo = contratoAtual.explicito &&
-      ['matematica', 'codigo', 'conceito', 'leve', 'generico', 'memoria'].includes(contratoAtual.tipo);
+      ['matematica', 'codigo', 'conceito', 'leve', 'generico', 'memoria', 'continuacao'].includes(contratoAtual.tipo);
 
     // Financeiro hibrido: keyword levanta candidato, intencao pelo contexto
     // da frase + janela das 10 decide chamar API; numero vem da fonte.
@@ -2334,7 +2436,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     }
     // Prompt enxuto por contrato: leve/conceito/codigo/matematica nao
     // carregam diretriz longa nem nota de identidade; factual/modulo sim.
-    const instrucaoLinguagem = explicitoForaModulo || ['leve', 'conceito', 'codigo', 'matematica'].includes(contratoAtual.tipo)
+    const instrucaoLinguagem = explicitoForaModulo || ['leve', 'conceito', 'codigo', 'matematica', 'continuacao'].includes(contratoAtual.tipo)
       ? '\n[Precisao]: denominacoes exatas como na pergunta; ambiguo, pergunte.' +
         contratoMod.instrucaoContrato(contratoAtual) +
         (dados.notaLuares ? '\n' + dados.notaLuares : '') +
@@ -2777,7 +2879,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
             : resEstudo.resumo;
         }
         }
-      } else if (!explicitoForaModulo && (obraMod.ehPedidoSinopseObra(dados.texto) ||
+      } else if ((!explicitoForaModulo || contratoAtual.tipo === 'continuacao') && (obraMod.ehPedidoSinopseObra(dados.texto) ||
           obraMod.ehPerguntaObraDireta(dados.texto) ||
           obraMod.ehContinuacaoObra(dados.texto, pegarUltimaObra(dados), dados.textoCitado))) {
         // Continuacao/pergunta sobre a obra conhecida NAO cai na conversa
@@ -2829,11 +2931,12 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
             instrucaoLinguagem; // ja traz instrucaoContrato(memoria)
           textoResposta = await gerarComCompletude(promptMemoria, dados, contratoAtual);
         }
-      } else if (['leve', 'conceito', 'codigo', 'matematica'].includes(contratoAtual.tipo)) {
+      } else if (['leve', 'conceito', 'codigo', 'matematica', 'continuacao'].includes(contratoAtual.tipo)) {
         // Leve/conceito/codigo/matematica: sem busca, sem memoria
         // despejada (so citada/trecho relevante), orcamento e
         // completude do contrato.
-        dados.semBase = contratoAtual.tipo === 'leve'; dados.comBase = false;
+        dados.semBase = contratoAtual.tipo === 'leve';
+        dados.comBase = contratoAtual.tipo === 'continuacao';
         contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
         const promptContrato = dados.texto +
           montarContextoMemoria(dados, contratoAtual).contexto +
@@ -2977,12 +3080,21 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     }
 
     salvarTrocaCurta(dados, textoResposta); // Guarda so a troca em que o bot participou
+    if (!dados.ehGrupo && contratoAtual.tipo === 'continuacao') {
+      const fioAtual = dados.fioPV || {};
+      registrarFioPV(dados.chatId, dados, {
+        assunto: fioAtual.assunto || extrairAssuntoPacote(dados.textoCitado || dados.texto),
+        citada: fioAtual.citada || String(dados.textoCitado || dados.texto || ''),
+        pedido: fioAtual.pedido || dados.texto
+      }, textoResposta);
+    }
 
     // Oferta de PV vinda do LLM: registra o pendente antes de enviar, para
     // a oferta nunca ser promessa que ele nao cumpre.
     if (dados.ehGrupo && pvMod.ofertaPVnoTexto(textoResposta)) {
-      registrarOfertaPV(dados,
-        contextoAssuntoPV(dados) + '\nJarves: ' + String(textoResposta).slice(0, 500), '');
+      registrarOfertaPV(dados, '', '', {
+        citada: String(textoResposta).slice(0, 3000), pedido: dados.texto
+      });
     }
 
     const resultado = await responder(sock, dados, textoResposta, msgOriginal); // Envia resposta ao WhatsApp
@@ -2992,7 +3104,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       // o resto, no mesmo fluxo (fila por conversa garante que o aceite so
       // e processado depois disto).
       if (dados.ehGrupo && resultado.precisaEscolhaGrupo) {
-        registrarOfertaPV(dados, contextoAssuntoPV(dados), resultado.respostaPendente.resto);
+        registrarOfertaPV(dados, '', resultado.respostaPendente.resto, { pedido: dados.texto });
       }
     } else if (pendente) {
       apagarPendente(pendentes, chave); // Limpa pendente anterior quando concluido
@@ -3073,7 +3185,7 @@ function classificarTipoChamada(dados) {
     }
     const contratoLog = contratoMod.classificarContrato(texto, { textoCitado: dados.textoCitado, respondeuBot: Boolean(dados.respondeuBot), nomeAutorCitado: dados.nomeAutorCitado || '' });
     if (contratoLog.explicito &&
-        ['matematica', 'codigo', 'conceito'].includes(contratoLog.tipo)) {
+        ['matematica', 'codigo', 'conceito', 'continuacao'].includes(contratoLog.tipo)) {
       return { tipo: contratoLog.tipo, recusado: false };
     }
     if (financeiro && !dados.temFoto && !dados.temAudio) {
@@ -3136,4 +3248,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude };
+module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude };
