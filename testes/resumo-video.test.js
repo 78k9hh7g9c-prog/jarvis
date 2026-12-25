@@ -111,3 +111,45 @@ test('sem alvo: pede o video/link, sem inventar', async () => {
   assert.strictEqual(tratou, true);
   assert.ok(enviados[0].includes('Manda o video'), enviados[0]);
 });
+
+test('video sozinho no PV resume automatico (fala+capa), sem instrucao', async () => {
+  const { fluxo, enviados, prompts } = montarFluxo({});
+  const tratou = await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-video-sozinho', texto: '', temVideo: true, encaminhada: true },
+    { videoMessage: { seconds: 162, caption: '', jpegThumbnail: Buffer.from('jpg') } }));
+  assert.strictEqual(tratou, true);
+  assert.ok(enviados[0].includes('Resumo fiel'), enviados[0]);
+  assert.ok(!enviados.join(' ').includes('Recebi teu'), enviados.join(' '));
+  assert.ok(prompts[0].includes('plantar tomate'), 'fala na base');
+  assert.ok(prompts[0].includes('gato de oculos'), 'capa na base mesmo com fala');
+});
+
+test('grupo sem chamar: silencio, guarda recente; pedido depois usa recente', async () => {
+  const { fluxo, enviados } = montarFluxo({});
+  const video = { videoMessage: { seconds: 60, caption: '', jpegThumbnail: Buffer.from('jpg') } };
+  // Registro da janela (index, antes da porta do grupo) + fluxo sem pedido.
+  assert.strictEqual(fluxo.registrarVideoRecente(
+    { chatId: 'grupo-video', ehGrupo: true }, { key: {}, message: video }), true);
+  const tratouSozinho = await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'grupo-video', ehGrupo: true, foiChamado: false, texto: '', temVideo: true },
+    video));
+  assert.strictEqual(tratouSozinho, false, 'grupo sem chamar nao resume sozinho');
+  assert.strictEqual(enviados.length, 0, 'silencio total');
+  const tratouPedido = await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'grupo-video', ehGrupo: true, foiChamado: true, texto: 'Jarves, resume esse video' },
+    { extendedTextMessage: { text: 'Jarves, resume esse video' } }));
+  assert.strictEqual(tratouPedido, true, 'pedido depois usa o video recente sem citar');
+  assert.ok(enviados[0].includes('Resumo fiel'), enviados[0]);
+});
+
+test('audio nao vira video recente (musica/voz seguem no fluxo deles)', async () => {
+  const { fluxo } = montarFluxo({});
+  assert.strictEqual(fluxo.registrarVideoRecente(
+    { chatId: 'pv-audio', ehGrupo: false },
+    { key: {}, message: { audioMessage: { seconds: 167, ptt: false } } }), false);
+  assert.strictEqual(fluxo.pegarVideoRecente({ chatId: 'pv-audio' }), null);
+  const tratou = await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-audio', texto: '', temAudio: true },
+    { audioMessage: { seconds: 167, ptt: false } }));
+  assert.strictEqual(tratou, false);
+});

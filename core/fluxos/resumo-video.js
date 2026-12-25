@@ -9,11 +9,14 @@
 const fs = require('fs');
 const resumoVideo = require('../../servicos/resumo-video');
 const buscaMidia = require('../../servicos/busca-midia');
+const { normalizarTexto, semNomeBot } = require('../texto');
 
 function criarFluxoResumoVideo(deps) {
   const { downloads, letraMod, llm, responder, enviarTextoEmPartes,
     salvarTrocaCurta, baixarBufferDocumento, fotoServico, errosMod } = deps;
-  return { tratarResumoVideo };
+  const videosRecentes = new Map(); // Ultimo video por chat (janela, so RAM)
+  const EXPIRACAO_VIDEO_RECENTE_MS = 2 * 60 * 60 * 1000;
+  return { tratarResumoVideo, registrarVideoRecente, pegarVideoRecente };
 
   function contextoCitada(msgOriginal) {
     const m = (msgOriginal && msgOriginal.message) || {};
@@ -54,6 +57,32 @@ function criarFluxoResumoVideo(deps) {
     return null;
   }
 
+  // Video que chegou na janela (grupo sem chamar ele inclusive):
+  // guarda so RAM por chat pra pedido seguinte chamando ("Jarves,
+  // resume esse video") usar esse video sem precisar citar. Audio
+  // de musica/nota de voz nao entra aqui (pegarVideoAlvo so video).
+  function registrarVideoRecente(dados, msgOriginal) {
+    if (!dados || !dados.chatId || !msgOriginal) return false;
+    const m = (msgOriginal && msgOriginal.message) || {};
+    if (!m.videoMessage && !m.documentMessage) return false;
+    const alvo = pegarVideoAlvo(dados, msgOriginal);
+    // So o video da propria mensagem vira recente, nao o citado.
+    if (!alvo || alvo.msg !== msgOriginal) return false;
+    videosRecentes.set(dados.chatId, { alvo, criadoEm: Date.now() });
+    return true;
+  }
+
+  function pegarVideoRecente(dados) {
+    if (!dados || !dados.chatId) return null;
+    const recente = videosRecentes.get(dados.chatId);
+    if (!recente) return null;
+    if (Date.now() - recente.criadoEm > EXPIRACAO_VIDEO_RECENTE_MS) {
+      videosRecentes.delete(dados.chatId);
+      return null;
+    }
+    return recente.alvo;
+  }
+
   async function descreverCapa(capa) {
     if (!capa || !capa.length || !fotoServico ||
         typeof fotoServico.descreverImagemBuffer !== 'function') return '';
@@ -77,12 +106,27 @@ function criarFluxoResumoVideo(deps) {
 
   async function tratarResumoVideo(ctx) {
     const { sock, dados, msgOriginal, concluirAmpulheta } = ctx;
-    const alvo = pegarVideoAlvo(dados, msgOriginal);
+    registrarVideoRecente(dados, msgOriginal);
+    const alvoProprio = pegarVideoAlvo(dados, msgOriginal);
+    const recente = alvoProprio ? null : pegarVideoRecente(dados);
+    const alvo = alvoProprio || recente;
     const link = resumoVideo.linkDeVideo(dados.texto, dados.textoCitado,
       (t) => buscaMidia.extrairLink(t));
-    const pedido = resumoVideo.analisarPedidoResumoVideo(dados.texto, {
+    let pedido = resumoVideo.analisarPedidoResumoVideo(dados.texto, {
       temVideo: Boolean(alvo), temLinkVideo: Boolean(link)
     });
+    // Video sozinho no PV (sem legenda/pedido): tudo no PV e pra ele
+    // resolver, entao resume direto (fala + capa), sem instrucao de
+    // "recebi teu audio". Grupo so chamando: sem chamar, silencio e
+    // o video fica guardado acima pra pedido depois.
+    const textoLimpo = String(dados.texto || '').trim();
+    const soNomeBot = Boolean(textoLimpo) &&
+      !semNomeBot(normalizarTexto(textoLimpo), ' ').replace(/[^a-z0-9\s]/g, ' ').trim();
+    if (!pedido && alvoProprio && !link &&
+        ((!dados.ehGrupo && !textoLimpo) ||
+         (dados.ehGrupo && dados.foiChamado && soNomeBot))) {
+      pedido = { acao: 'resumir-video', automatico: true };
+    }
     if (!pedido) return false;
     if (!alvo && !link) {
       await responder(sock, dados,
@@ -151,7 +195,7 @@ function criarFluxoResumoVideo(deps) {
         }
         buffer = null; // bruto morre aqui
         const semFala = !resumoVideo.temFala(transcricao);
-        const descricaoCapa = semFala ? await descreverCapa(capa) : '';
+        const descricaoCapa = await descreverCapa(capa); // fala + capa na base
         if (semFala && !titulo && !descricaoCapa) {
           await responder(sock, dados,
             'Esse video nao tem fala que eu consiga ouvir e nao achei capa/titulo pra me apoiar, entao nao vou inventar do que se trata. 🙄',

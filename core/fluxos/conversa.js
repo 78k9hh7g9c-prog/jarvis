@@ -213,7 +213,7 @@ async function tratarConversaPrincipal(ctx) {
           base: (sinopse.contextoInvariantes && sinopse.contextoInvariantes.base) || '',
           pergunta: dados.texto, citada: dados.textoCitado || '' };
         dados.comBase = true; dados.semBase = false;
-      } else if (dados.temAudio && !dados.texto) {
+      } else if (dados.temAudio && !dados.temVideo && !dados.texto) {
         textoResposta = 'Recebi teu áudio. Se é música, pergunta "que música é essa?" marcando ele; se quer o texto, pede "transcreve esse áudio". 🙄'; // Audio sem pedido claro
       } else if (contratoAtual.respostaPronta) {
         // Formula/conceito estavel conhecido: pronta conferida, sem fonte.

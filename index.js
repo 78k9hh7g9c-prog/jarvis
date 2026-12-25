@@ -7,7 +7,7 @@
 
 const { conectar } = require('./whatsapp/conexao');
 const { lerMensagem } = require('./whatsapp/leitor');
-const { orquestrar, temPossivelComandoVozPara, registrarAudioRecente } = require('./core/orquestrador');
+const { orquestrar, temPossivelComandoVozPara, registrarAudioRecente, registrarVideoRecente } = require('./core/orquestrador');
 const { registrarErro } = require('./servicos/erros');
 const logChamada = require('./core/log-chamada'); // Log console: numero + tipo + fim/erro
 const { enfileirar, jaProcessou } = require('./servicos/fila');
@@ -39,6 +39,9 @@ async function onMensagem(sock, msg) {
     // Audio de musica entra na janela mesmo sem chamar ele (grupo):
     // pedido seguinte chamando ("letra dessa musica") usa esse audio.
     try { registrarAudioRecente(dados, msg); } catch (e) {}
+    // Video idem: grupo sem chamar ele fica em silencio, mas guardado
+    // pra "Jarves, resume esse video" logo depois, sem precisar citar.
+    try { registrarVideoRecente(dados, msg); } catch (e) {}
     try { if (curta) curta.alimentarJanela(dados); } catch (e) {
       console.error('[memoria] janela situacional falhou:', e.message);
     }

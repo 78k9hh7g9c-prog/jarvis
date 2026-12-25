@@ -154,7 +154,7 @@ const { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento,
   pendenteDownloadExpirou, identificarMod
 });
 
-const { tratarResumoVideo } = criarFluxoResumoVideo({
+const { tratarResumoVideo, registrarVideoRecente, pegarVideoRecente } = criarFluxoResumoVideo({
   downloads, letraMod, llm, responder, enviarTextoEmPartes,
   salvarTrocaCurta, baixarBufferDocumento, fotoServico, errosMod
 });
@@ -580,8 +580,9 @@ function classificarTipoChamada(dados) {
       return { tipo: 'imagem', recusado: false };
     }
     if (analisarPedidoLeitura(texto)) return { tipo: 'leitura-audio', recusado: false };
-    if (resumoVideoMod.analisarPedidoResumoVideo(texto, {
-      temVideo: Boolean(dados.temVideo || dados.temVideoCitada),
+    if ((!dados.ehGrupo && dados.temVideo && !texto.trim()) ||
+        resumoVideoMod.analisarPedidoResumoVideo(texto, {
+      temVideo: Boolean(dados.temVideo || dados.temVideoCitada || pegarVideoRecente(dados)),
       temLinkVideo: Boolean(resumoVideoMod.linkDeVideo(texto, dados.textoCitado,
         (t) => require('../servicos/busca-midia').extrairLink(t)))
     })) return { tipo: 'resumo de video', recusado: false };
@@ -677,6 +678,7 @@ async function orquestrar(sock, dados, msgOriginal) {
   if (!sock || !dados) return;
   if (dados.temDocumento) registrarDocumentoRecente(dados, msgOriginal);
   registrarAudioRecente(dados, msgOriginal); // Janela: letra dessa musica depois
+  registrarVideoRecente(dados, msgOriginal); // Janela: resume esse video depois
   const inicio = Date.now();
   const { tipo, recusado } = classificarTipoChamada(dados);
   const numero = logChamada.numeroDoRemetente(dados) || 'sem numero';
@@ -699,4 +701,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarAudioRecente, ehAudioMusicaSemPedido, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude, assuntos: assuntosMod, baseOficialPara, prepararBaseFactual };
+module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarAudioRecente, registrarVideoRecente, pegarVideoRecente, ehAudioMusicaSemPedido, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude, assuntos: assuntosMod, baseOficialPara, prepararBaseFactual };
