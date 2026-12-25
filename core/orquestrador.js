@@ -308,7 +308,9 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     textoCitado: dados.textoCitado,
     ehDona: eDona(dados),
     citouDona: dados.citouDona,
-    mencionouDona: dados.mencionouDona
+    mencionouDona: dados.mencionouDona,
+    nomeRemetente: dados.nomeRemetente,
+    ehGrupo: dados.ehGrupo
   });
   dados.avaliacaoAutoridade = avaliacaoAutoridade;
   dados.notaAutoridade = avaliacaoAutoridade.notaContexto;
@@ -538,7 +540,9 @@ function classificarTipoChamada(dados) {
       textoCitado: dados.textoCitado,
       ehDona: eDona(dados),
       citouDona: dados.citouDona,
-      mencionouDona: dados.mencionouDona
+      mencionouDona: dados.mencionouDona,
+      nomeRemetente: dados.nomeRemetente,
+      ehGrupo: dados.ehGrupo
     });
     if (avaliacao.barrar) return { tipo: 'burla barrada', recusado: true };
 

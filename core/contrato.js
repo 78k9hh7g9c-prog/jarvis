@@ -36,7 +36,7 @@ const pistas = require('./pistas');
 const assuntos = require('../assuntos'); // Pastas de assuntos: fonte oficial/precisao por tema
 
 const { semVocativo } = pistas;
-const { ehIdentidadePropria } = require('./regras/identidade'); // Predicado de identidade mora em regras/identidade.js
+const { ehIdentidadePropria, perguntaQuemPergunta } = require('./regras/identidade'); // Predicado de identidade mora em regras/identidade.js
 const { normalizarFrase } = require('./texto');
 const {
   extrairContaPura, avaliarExpressao, respostaConta,
@@ -260,6 +260,12 @@ function classificarContratoInterno(texto, opcoes = {}) {
   if (pistaBase.pista === 'generico') {
     return montarContrato('generico', { explicito: true, motivo: 'papo-obvio' });
   }
+  // 5b0) Identidade de quem pergunta ("quem sou eu?", "qual meu
+  // nome?", "quem e sua dona"): memoria/meta deterministica (resposta
+  // pronta na porta de autoridade), nunca factual/busca/recusa.
+  if (perguntaQuemPergunta(bruto)) {
+    return montarContrato('memoria', { explicito: true, detalhado: false, motivo: 'identidade-quem-pergunta' });
+  }
   // 5b) Identidade dele: verdade do codigo, nao busca.
   if (ehIdentidadePropria(t, { acusacao: true })) {
     return montarContrato('leve', { explicito: true, detalhado, motivo: 'identidade-propria' });
@@ -381,12 +387,20 @@ function apararPassoAPasso(texto, contrato) {
 function instrucaoContrato(contrato) {
   switch (contrato.tipo) {
     case 'codigo':
-      return '\n[Codigo]: entregue o codigo completo e funcionando em bloco ``` (sem linguagem apos as crases), explicacao curta fora do bloco, nenhum emoji dentro do codigo. Nao pare no meio do bloco.';
+      // Entendimento de codigo (pedido da Lu): instrucao enxuta so
+      // neste tipo (~150 tokens de entrada), saida no mesmo teto.
+      return '\n[Codigo]: antes de mandar, confira mentalmente sintaxe, nomes e fluxo executando um caso simples na cabeca. ' +
+        'Codigo completo em bloco ``` (sem linguagem apos as crases), explicacao curta fora do bloco, nenhum emoji dentro, sem parar no meio. ' +
+        'Explicar: conceito direto + exemplo curto que roda. Corrigir: devolva o trecho inteiro corrigido e diga em 1 linha o que mudou e por que, erro logico inclusive, nao so sintaxe. ' +
+        'Nao invente API, funcao ou pacote: nome exato so com base na fonte oficial do assunto; sem base, diga que nao confirmou. ' +
+        'Se o trecho nao bastar pra corrigir com seguranca, admita e peca o resto (erro completo/contexto), sem chutar.';
     case 'conceito':
       return '\n[Conceito]: explique o conceito de forma direta' +
         (contrato.detalhado ? ' e detalhada' : ' e curta') +
         ', sem afirmar fato atual (preco, data recente, elenco, noticia) de cabeca; se a pergunta pedir fato atual, diga que nao confirmou.' +
-        (contrato.formato === 'codigo' ? ' Exemplo curto em bloco ``` se ajudar.' : '');
+        (contrato.formato === 'codigo'
+          ? ' Exemplo curto em bloco ``` que roda de verdade: confira sintaxe e nomes mentalmente com um caso simples, nenhum emoji dentro do codigo, e nao invente API ou pacote sem base oficial.'
+          : '');
     case 'matematica':
       return '\n[Matematica]: mostre a conta passo a passo CURTO: no maximo 4 passos curtos e o resultado, e PARE no resultado. Sem derivada seguinte, sem generalizacao longa, sem "quer que eu continue?"' +
         (contrato.detalhadoExtra ? ' (pediram detalhado: pode aprofundar, sem enrolar).' : ' (so aprofunde se pedirem detalhado).') +

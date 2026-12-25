@@ -8,7 +8,7 @@
 const textoUtil = require('../texto');
 const luaresMod = require('./luares');
 
-const { DEBOCHE } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
+const { DEBOCHE, EMOJI_PV } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
 
 function nomeDona() {
   try { return luaresMod.nomeDona(); } catch { return 'Luares'; }
@@ -20,6 +20,51 @@ function nomeDona() {
 function respostaIdentidade() {
   return 'Sou o Jarves, bot de WhatsApp da ' + nomeDona() +
     '. Uso IA pra conversar e pesquisar, mas meu funcionamento interno não é assunto de grupo.' + DEBOCHE;
+}
+
+// Identidade de QUEM PERGUNTA (print Lu 19:21: "Jarves quem sou eu?"
+// no PV caiu em recusa factual de fonte). Isso e memoria/meta
+// deterministica, nunca busca: dona reconhecida por ehDona, terceiro
+// pelo nome conhecido (pushName/pessoas) ou honesto sem nome.
+// Retorna 'quem-pergunta' | 'dona' | ''.
+function perguntaQuemPergunta(texto) {
+  const t = textoUtil.normalizar(texto);
+  if (!t) return '';
+  if (/\bquem (e|eh) (a )?(sua|tua) dona\b|\bnome da (sua|tua) dona\b|\bquem (e|eh) (a )?dona (dele|do bot|do jarves|do jarvis)\b/.test(t)) {
+    return 'dona';
+  }
+  if (/\bquem (sou|eu sou) eu\b|\bquem eu sou\b|\b(sabe|conhece|lembra) quem (eu sou|sou eu)\b|\bqual (e|eh) (o )?meu nome\b|\b(sabe|lembra|conhece) (o )?meu nome\b|\bmeu nome (e|eh) qual\b/.test(t)) {
+    return 'quem-pergunta';
+  }
+  return '';
+}
+
+function nomeConhecido(nome) {
+  const limpo = String(nome || '').replace(/@?\d{5,}/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!limpo || textoUtil.normalizar(limpo) === 'participante') return '';
+  return limpo;
+}
+
+// Resposta pronta: deboche leve do PV (😅😊) so no PV; grupo 🙄.
+function respostaQuemPergunta(texto, opcoes = {}) {
+  const tipo = perguntaQuemPergunta(texto);
+  if (!tipo) return '';
+  const emoji = opcoes.ehGrupo ? DEBOCHE : EMOJI_PV;
+  const apelido = (luaresMod.apelidosDona() || [])[0];
+  const dona = nomeDona() + (apelido ? ', a ' + apelido : '');
+  if (tipo === 'dona') {
+    return opcoes.ehDona
+      ? 'Minha dona é tu, a ' + dona + '. Como se eu fosse esquecer.' + emoji
+      : 'Minha dona é a ' + dona + '.' + emoji;
+  }
+  if (opcoes.ehDona) {
+    return 'Tu é a ' + dona + ', minha dona. Como se eu fosse esquecer.' + emoji;
+  }
+  const nome = nomeConhecido(opcoes.nome);
+  if (nome) {
+    return 'Pelo que tenho aqui, tu é ' + nome + '. Mais que isso não vou inventar.' + emoji;
+  }
+  return 'Ainda não sei teu nome — aqui tu chegou sem nome pra mim. Me diz como te chamo.' + emoji;
 }
 
 // Anotacao de contexto pra toda conversa normal (sem tocar na
@@ -154,6 +199,8 @@ function temNaoLembro(texto) {
 
 module.exports = {
   respostaIdentidade,
+  perguntaQuemPergunta,
+  respostaQuemPergunta,
   notaContextoIdentidade,
   perguntaIdentidade,
   ehIdentidadePropria,

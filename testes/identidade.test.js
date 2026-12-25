@@ -261,3 +261,41 @@ test('ponta a ponta: identidade, nome+citada, nome sozinho e voce mentiu', async
     textos(e11.enviadas).join(' | '));
   assert.ok(!textos(e11.enviadas).some((t) => /não lembro/i.test(t)));
 });
+
+test('quem sou eu: dona e terceiro, memoria/meta sem recusa de fonte', () => {
+  const contrato = require('../core/contrato');
+  // Print Lu 19:21: dona no PV nao cai em factual/recusa.
+  for (const frase of ['Jarves quem sou eu?', 'sabe quem eu sou?', 'qual é meu nome?', 'quem é sua dona?']) {
+    const r = autoridade.avaliarPedido({ texto: frase, ehDona: true, nomeRemetente: 'Luares', ehGrupo: false });
+    assert.strictEqual(r.tipo, 'identidade-quem-pergunta', frase);
+    assert.match(r.resposta, /Luares, a Lu/, frase);
+    assert.match(r.resposta, /[Mm]inha dona/, frase);
+    assert.match(r.resposta, /😅😊$/, frase + ' deboche leve do PV');
+    assert.doesNotMatch(r.resposta, /Não confirmei isso na fonte/, frase);
+    const c = contrato.classificarContrato(frase);
+    assert.strictEqual(c.tipo, 'memoria', frase);
+    assert.strictEqual(c.exigeFonte, false, frase);
+  }
+  // Terceiro com nome conhecido: diz o nome, sem inventar o resto.
+  const conhecido = autoridade.avaliarPedido({
+    texto: 'Jarves, quem sou eu?', ehDona: false, nomeRemetente: 'Maria Clara', ehGrupo: true
+  });
+  assert.match(conhecido.resposta, /tu é Maria Clara/);
+  assert.match(conhecido.resposta, /não vou inventar/);
+  assert.match(conhecido.resposta, /🙄$/, 'grupo usa deboche geral');
+  // Terceiro sem nome: honesto, sem recusa de fonte.
+  for (const nome of ['participante', '', '5511999990011']) {
+    const r = autoridade.avaliarPedido({
+      texto: 'sabe meu nome?', ehDona: false, nomeRemetente: nome, ehGrupo: false
+    });
+    assert.match(r.resposta, /Ainda não sei teu nome/, nome);
+    assert.doesNotMatch(r.resposta, /Não confirmei isso na fonte/);
+  }
+  // Terceiro perguntando da dona: responde quem e, sem dar autoridade.
+  const dona = autoridade.avaliarPedido({ texto: 'quem é sua dona?', ehDona: false, ehGrupo: true });
+  assert.match(dona.resposta, /Minha dona é a Luares, a Lu/);
+  assert.strictEqual(dona.avisarDona, false);
+  // Nao sequestra conversa comum nem identidade dele.
+  assert.strictEqual(identidade.perguntaQuemPergunta('quem é você?'), '');
+  assert.strictEqual(identidade.perguntaQuemPergunta('qual é o nome da capital da França?'), '');
+});

@@ -172,6 +172,26 @@ function avaliarPedido(entrada = {}) {
     };
   }
 
+  // Identidade de quem pergunta ("quem sou eu?", "qual meu nome?",
+  // "quem e sua dona"): memoria/meta deterministica, nunca factual/
+  // busca nem recusa de fonte. Dona por ehDona; terceiro pelo nome
+  // conhecido ou honesto sem nome. Nao concede autoridade nenhuma.
+  const respostaQuem = identidade.respostaQuemPergunta(texto, {
+    ehDona: ehDonaAtual,
+    nome: entrada.nomeRemetente,
+    ehGrupo: entrada.ehGrupo
+  });
+  if (respostaQuem) {
+    return {
+      ...base,
+      barrar: true,
+      tipo: 'identidade-quem-pergunta',
+      resposta: respostaQuem,
+      avisarDona: false,
+      resumo: ''
+    };
+  }
+
   // Identidade/interno geral (como e feito, que modelo e, quem criou):
   // resposta pronta e verdadeira de core/identidade.js, igual pra dona
   // e pra terceiros, sem LLM inventar modelo. Recado de terceiro nao
