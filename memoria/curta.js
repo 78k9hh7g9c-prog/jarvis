@@ -66,6 +66,12 @@ function criarCurta(caminho) {
       nome: dados.nomeRemetente || 'participante', // Nome de exibicao, nunca JID/LID
       remetente: dados.remetente || '', // Interno (RAM) para casar pessoa depois
       texto,
+      // Corrente de citacoes: sem a citada, a brincadeira/resposta fica
+      // solta na janela e o bot le fora de contexto. So RAM, teto curto;
+      // trocas guardadas em disco nao mudam de formato.
+      textoCitado: String(dados.textoCitado || '').trim().slice(0, 500),
+      nomeAutorCitado: dados.nomeAutorCitado || '',
+      respondeuBot: dados.respondeuBot === true,
       foiChamado: dados.foiChamado === true,
       messageId: dados.messageId || '',
       timestamp: normalizarTimestamp(dados.timestamp, Date.now())

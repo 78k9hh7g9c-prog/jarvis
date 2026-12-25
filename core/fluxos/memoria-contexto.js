@@ -26,9 +26,18 @@ function memoriaSegura(rotulo, fn, padrao) {
 
 function formatarTurnos(mensagens, limite) {
   return (mensagens || [])
-    .map((m) => (m.quem === 'bot'
-      ? 'Jarves' + (m.semBase ? ' (resposta sem base confirmada, nao tratar como fato)' : '') + ': '
-      : (m.nome || 'Pessoa') + ': ') + String(m.texto || '').slice(0, 300))
+    .map((m) => {
+      // Citada junto do turno: quem citou quem, pra corrente da conversa
+      // nao se perder (brincadeira com terceiro nao vira fala pro bot).
+      const citada = String(m.textoCitado || '').trim().slice(0, 200);
+      const autorCitada = m.respondeuBot ? 'Jarves' : String(m.nomeAutorCitado || '').trim();
+      const trechoCitada = citada
+        ? ' (citando ' + (autorCitada ? autorCitada + ': ' : '') + '"' + citada + '")'
+        : '';
+      return (m.quem === 'bot'
+        ? 'Jarves' + (m.semBase ? ' (resposta sem base confirmada, nao tratar como fato)' : '') + trechoCitada + ': '
+        : (m.nome || 'Pessoa') + trechoCitada + ': ') + String(m.texto || '').slice(0, 300);
+    })
     .join('\n')
     .slice(0, limite);
 }
@@ -64,12 +73,23 @@ function montarContextoMemoria(dados, contratoAtual) {
         (fio.ultimaResposta ? '\nUltima continuacao ja enviada no PV (nao repetir):\n' +
           String(fio.ultimaResposta).slice(0, 1000) : ''));
     }
-    // Janela das 10: lida sempre em RAM pra contextualizar, mas no
-    // prompt leve so entra o trecho relevante da continuacao ambigua.
+    // Janela das 10: lida sempre em RAM pra contextualizar. No leve em
+    // GRUPO o trecho recente (com as citadas) sempre entra, mesmo com
+    // pedido aparentemente claro: sem ele, brincadeira entre terceiros
+    // vira acusacao/pergunta pro bot. Generico/codigo/conceito/conta
+    // seguem sem janela; PV so no incerto/continuacao, como antes, e o
+    // fio grupo->PV nunca carrega janela nem falas de terceiros.
     const janelaLeve = memoriaSegura('janela-leve',
       () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
       .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
-    if ((contratoAtual.incerto || contratoAtual.continuacao) && tipoContrato !== 'continuacao') {
+    const ehGrupoLeve = dados.ehGrupo === true || String(dados.chatId || '').endsWith('@g.us');
+    if (tipoContrato === 'leve' && ehGrupoLeve && janelaLeve.length) {
+      partesLeves.push('\nTrecho recente do grupo (so pra situar o pedido; conversa dos ' +
+        'outros e contexto, nao acusacao nem pergunta pra voce, a menos que chamem ' +
+        'voce nela; nao assuma que fala sobre voce):\n' +
+        formatarTurnos(janelaLeve.slice(-4), 600));
+    } else if (tipoContrato === 'leve' &&
+      (contratoAtual.incerto || contratoAtual.continuacao)) {
       const trechoRelevante = janelaLeve.slice(-2);
       if (trechoRelevante.length) {
         partesLeves.push('\nTrecho recente relevante (so pra situar a continuacao):\n' +
