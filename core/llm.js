@@ -352,6 +352,15 @@ async function responderMeta(texto, textoCitado, opcoes = {}) {
       { role: 'user', content: String(texto || '') }
     ], opcoes);
   }
+  // Chamada utilitaria enxuta (ex.: traduzir prompt de imagem):
+  // system curto dado por quem chama, texto cru, sem personalidade,
+  // sem data/hora e sem citada. Gasto minimo de token.
+  if (opcoes.systemCurto) {
+    return await chamarGroq([
+      { role: 'system', content: String(opcoes.systemCurto) },
+      { role: 'user', content: String(texto || '') }
+    ], opcoes);
+  }
   const conteudo = montarConteudoUsuario(texto, textoCitado); // Prepara mensagem do usuario
   const mensagens = [
     { role: 'system', content: PERSONALIDADE },

@@ -30,6 +30,10 @@ function analisarPedidoImagem(textoNorm) {
 }
 
 const MSG_SEM_CONFIG = 'Ainda não consigo gerar imagem: falta configurar a chave gratuita da Cloudflare na hospedagem. 🙄';
+const MSG_CHAVE_RECUSADA = 'A chave da Cloudflare foi recusada. Confere se o Account ID e o token foram colados nos lugares certos no .env e reinicia. 🙄';
+// Traducao do prompt enxuta: system de uma linha, sem
+// personalidade/contexto/data (antes ia o prompt inteiro do bot).
+const SYSTEM_TRADUCAO = 'Translate the image description to a short vivid English image prompt. Reply with the prompt only.';
 const MSG_COTA = 'Bati no limite gratuito de imagens de hoje. Amanhã renova — tenta de novo depois. 🙄';
 const MSG_RECUSADO = 'Essa imagem o filtro do modelo não deixou gerar. Tenta descrever de outro jeito. 🙄';
 const MSG_ERRO = 'Não consegui gerar essa imagem agora. Tenta de novo daqui a pouco. 🙄';
@@ -61,7 +65,10 @@ function criarFluxoImagem(deps) {
 
     if (!pedido.descricao) return avisar(MSG_DE_QUE);
     // Sem chave nem traduz prompt: avisa honesto, zero gasto.
-    if (!configurada()) return avisar(MSG_SEM_CONFIG);
+    // Log so diz presente/ausente, nunca o valor.
+    const temConfig = configurada();
+    console.log('[imagem] cloudflare=' + (temConfig ? 'presente' : 'ausente'));
+    if (!temConfig) return avisar(MSG_SEM_CONFIG);
 
     const estado = porChat.get(dados.chatId) || { gerando: false, ultimoFim: 0 };
     if (estado.gerando || agora() - estado.ultimoFim < COOLDOWN_MS) {
@@ -90,6 +97,7 @@ function criarFluxoImagem(deps) {
       return true;
     } catch (e) {
       const msg = e && e.codigo === 'sem-config' ? MSG_SEM_CONFIG
+        : e && e.codigo === 'chave-recusada' ? MSG_CHAVE_RECUSADA
         : e && e.codigo === 'cota' ? MSG_COTA
         : e && e.codigo === 'recusado' ? MSG_RECUSADO
         : MSG_ERRO;
@@ -103,4 +111,4 @@ function criarFluxoImagem(deps) {
   return { tratarImagem };
 }
 
-module.exports = { criarFluxoImagem, analisarPedidoImagem, COOLDOWN_MS };
+module.exports = { criarFluxoImagem, analisarPedidoImagem, COOLDOWN_MS, SYSTEM_TRADUCAO };

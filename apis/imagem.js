@@ -9,9 +9,21 @@
 const MODELO = '@cf/black-forest-labs/flux-1-schnell';
 const TIMEOUT_MS = 60000;
 
+// Valor colado no .env pode vir com espacos ou aspas envolventes
+// ("valor" / 'valor'): limpa pra chave certa nao falhar por detalhe.
+function limparValor(valor) {
+  let v = String(valor || '').trim();
+  while (v.length >= 2 &&
+    ((v[0] === '"' && v[v.length - 1] === '"') ||
+     (v[0] === "'" && v[v.length - 1] === "'"))) {
+    v = v.slice(1, -1).trim();
+  }
+  return v;
+}
+
 function credenciais(env = process.env) {
-  const accountId = String(env.CLOUDFLARE_ACCOUNT_ID || '').trim();
-  const token = String(env.CLOUDFLARE_API_TOKEN || '').trim();
+  const accountId = limparValor(env.CLOUDFLARE_ACCOUNT_ID);
+  const token = limparValor(env.CLOUDFLARE_API_TOKEN);
   return { accountId, token };
 }
 
@@ -38,7 +50,9 @@ function classificarErro(status, corpo) {
     return erroImagem('recusado', 'conteudo recusado pelo filtro do modelo de imagem');
   }
   if (status === 401 || status === 403) {
-    return erroImagem('sem-config', 'token da Cloudflare recusado (permissao Workers AI?)');
+    // Chave presente mas recusada nao e "falta configurar": avisa
+    // diferente pra dona conferir o que colou (conta x token).
+    return erroImagem('chave-recusada', 'token da Cloudflare recusado (permissao Workers AI?)');
   }
   return erroImagem('erro', 'Cloudflare Workers AI respondeu ' + status);
 }
@@ -94,4 +108,4 @@ async function gerarImagem(prompt, opcoes = {}) {
   return { buffer, mimetype };
 }
 
-module.exports = { gerarImagem, configurada, MODELO };
+module.exports = { gerarImagem, configurada, limparValor, MODELO };

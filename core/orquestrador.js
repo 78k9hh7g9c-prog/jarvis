@@ -47,7 +47,7 @@ const { criarFluxoFinanceiro } = require('./fluxos/financeiro');
 const { criarFluxoConversa } = require('./fluxos/conversa');
 const { criarFluxoDownloads } = require('./fluxos/downloads');
 const { criarFluxoLeitura } = require('./fluxos/leitura');
-const { criarFluxoImagem, analisarPedidoImagem } = require('./fluxos/imagem');
+const { criarFluxoImagem, analisarPedidoImagem, SYSTEM_TRADUCAO } = require('./fluxos/imagem');
 const cacheAssunto = pistas.criarCacheAssunto(); // Base factual por chat+remetente (horas) // Obra/fontes/contexto: foto citada + fala, TVMaze/AniList/TMDB, base factual
 
 const travas = tentarCarregar('./regras/travas'); // Limpeza e travas de permissao/formato
@@ -191,9 +191,9 @@ const { tratarImagem } = criarFluxoImagem({
   textoUtil, responder, salvarTrocaCurta,
   // FLUX entende melhor em ingles: traducao curta com o modelo,
   // gasto pequeno; falha cai na descricao original.
+  // System curto + descricao crua: sem personalidade/data/contexto.
   traduzirPrompt: (descricao) => llm.responder(
-    'Translate this image description to a short, vivid English image-generation prompt. Reply with the prompt only, no quotes:\n' + descricao,
-    '', { maxTokens: 120 })
+    descricao, '', { maxTokens: 60, systemCurto: SYSTEM_TRADUCAO })
 });
 
 // Gera com o orcamento do contrato e valida completude: truncou

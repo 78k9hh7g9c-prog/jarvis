@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const textoUtil = require('../core/texto');
-const { analisarPedidoImagem, criarFluxoImagem } = require('../core/fluxos/imagem');
+const { analisarPedidoImagem, criarFluxoImagem, SYSTEM_TRADUCAO } = require('../core/fluxos/imagem');
 const imagemApi = require('../apis/imagem');
 
 const norm = (t) => textoUtil.semNomeBot(textoUtil.normalizar(t), '');
@@ -104,6 +104,7 @@ test('fluxo manda foto com legenda curta e traduz o prompt', async () => {
 test('sem chave, cota e recusa avisam honesto sem textao', async () => {
   const casos = [
     ['sem-config', /falta configurar a chave/],
+    ['chave-recusada', /chave da Cloudflare foi recusada/],
     ['cota', /limite gratuito de imagens de hoje/],
     ['recusado', /filtro do modelo/]
   ];
@@ -148,4 +149,87 @@ test('grupo sem chamar: silencio; PV gera (sem chave avisa)', async () => {
   });
   const textos = pv.map((c) => c.text || c.caption || '').join(' ');
   assert.match(textos, /falta configurar a chave|Aqui:/);
+});
+
+
+test('sem chave: nao traduz nem gera (zero token), aviso honesto', async () => {
+  let traduziu = 0;
+  let gerou = 0;
+  const f = montarFluxo(
+    async () => { gerou++; return { buffer: Buffer.from([1]), mimetype: 'image/jpeg' }; },
+    {
+      configurada: () => false,
+      traduzirPrompt: async () => { traduziu++; return 'a cat'; }
+    });
+  assert.strictEqual(await f.rodar('faz uma imagem com um gato de óculos'), true);
+  assert.strictEqual(traduziu, 0);
+  assert.strictEqual(gerou, 0);
+  assert.match(f.respostas[0], /falta configurar a chave/);
+});
+
+test('valor com espacos/aspas no .env e aceito e limpo', async () => {
+  const env = {
+    CLOUDFLARE_ACCOUNT_ID: '  "conta"  ',
+    CLOUDFLARE_API_TOKEN: " 'segredo' "
+  };
+  assert.strictEqual(imagemApi.configurada(env), true);
+  assert.strictEqual(imagemApi.configurada(
+    { CLOUDFLARE_ACCOUNT_ID: '""', CLOUDFLARE_API_TOKEN: '  ' }), false);
+  let pedido = null;
+  const fetchImpl = async (url, opcoes) => {
+    pedido = { url, opcoes };
+    return {
+      ok: true, status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({
+        success: true,
+        result: { image: Buffer.from([0xff, 0xd8]).toString('base64') }
+      })
+    };
+  };
+  await imagemApi.gerarImagem('a cat', { fetchImpl, env });
+  assert.match(pedido.url, /\/accounts\/conta\/ai\/run\//);
+  assert.strictEqual(pedido.opcoes.headers.Authorization, 'Bearer segredo');
+});
+
+test('token recusado (401) e chave-recusada, nao falta de config', async () => {
+  const env = { CLOUDFLARE_ACCOUNT_ID: 'c', CLOUDFLARE_API_TOKEN: 't' };
+  const fetchImpl = async () => ({
+    ok: false, status: 401,
+    headers: { get: () => 'application/json' },
+    json: async () => ({ errors: [{ message: 'Invalid API Token' }] })
+  });
+  await assert.rejects(
+    imagemApi.gerarImagem('x', { env, fetchImpl }),
+    (e) => e.codigo === 'chave-recusada');
+});
+
+test('traducao do prompt enxuta: sem personalidade, bem abaixo de 200 tokens', async () => {
+  process.env.GROQ_API_KEY = process.env.GROQ_API_KEY || 'chave-falsa-imagem';
+  const llm = require('../core/llm');
+  const original = global.fetch;
+  let corpo = null;
+  global.fetch = async (url, opcoes) => {
+    corpo = JSON.parse(opcoes.body);
+    return {
+      ok: true, status: 200,
+      headers: { get: () => null },
+      json: async () => ({
+        choices: [{ message: { content: 'a cat wearing glasses' }, finish_reason: 'stop' }],
+        usage: { total_tokens: 20 }
+      })
+    };
+  };
+  try {
+    const r = await llm.responder('um gato de oculos', '',
+      { maxTokens: 60, systemCurto: SYSTEM_TRADUCAO });
+    assert.strictEqual(r, 'a cat wearing glasses');
+  } finally {
+    global.fetch = original;
+  }
+  const chars = corpo.messages.reduce((n, m) => n + m.content.length, 0);
+  assert.ok(Math.ceil(chars / 2.5) < 200, 'tokensEst=' + Math.ceil(chars / 2.5));
+  assert.strictEqual(corpo.messages[0].content, SYSTEM_TRADUCAO);
+  assert.strictEqual(corpo.messages[1].content, 'um gato de oculos');
+  assert.strictEqual(corpo.max_tokens, 60);
 });
