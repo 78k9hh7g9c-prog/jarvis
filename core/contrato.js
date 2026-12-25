@@ -75,10 +75,11 @@ function orcamentoPara(tipo, detalhado, matematicaDeterministica) {
   return ORCAMENTOS[chave] || ORCAMENTOS.leve;
 }
 
-function ehDetalhado(texto) {
-  return /\b(detalha|detalhad\w*|aprofund\w*|completo|completa|tudo sobre|passo a passo|bem explicado|explica bem)\b/
-    .test(normalizarFrase(texto));
-}
+// Pedido detalhado: definicao unica em core/pistas.js (regra da Lu:
+// "explica" sozinho/pergunta comum = normal; detalhado so explicito
+// de continuar/aprofundar ou explicar frase dele citada). O contrato
+// so consulta; orcamento e teto do grupo decidem pela mesma funcao.
+const ehDetalhado = pistas.ehDetalhado;
 
 // --- Sinais de intencao explicita ---
 
@@ -162,7 +163,7 @@ function classificarContrato(texto, opcoes = {}) {
 function classificarContratoInterno(texto, opcoes = {}) {
   const bruto = String(texto || '').trim();
   const t = semVocativo(bruto);
-  const detalhado = ehDetalhado(bruto);
+  const detalhado = ehDetalhado(bruto, opcoes);
   // Janela das 10 e lida sempre (RAM) pra contextualizar/classificar;
   // ela so decide em continuacao ambigua, nunca sequestra explicito.
   const janela = Array.isArray(opcoes.janela) ? opcoes.janela : [];

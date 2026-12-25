@@ -47,8 +47,22 @@ const FACTUAL = [
   /\b(fisica|quimica|biologia|matematica|astronomia|geografia|historia|filosofia|psicologia|economia|politica|tecnologia|programacao|algoritmo|servidor|banco de dados|inteligencia artificial)\b/
 ];
 
-function ehDetalhado(texto) {
-  return /\b(explica|explicar|detalha|detalhad|aprofund|completo|completa|tudo sobre|passo a passo)\b/.test(normalizarFrase(texto));
+// Definicao UNICA de pedido detalhado (regra da Lu, 2026-12-25):
+// "explica" sozinho e pergunta comum sao NORMAIS. Detalhado so com
+// pedido explicito de continuar/aprofundar ("detalhado", "completo",
+// "fala mais", "continua", "explica bem"...) OU explicar uma frase
+// que ele ja falou, citando a fala dele (respondeuBot + explica).
+// Orcamento de tokens (contrato) e teto do grupo (leitor/responder)
+// consultam esta mesma decisao; nenhum modulo tem regex propria.
+const RE_DETALHADO_EXPLICITO = /\b(detalha|detalhad\w*|aprofund\w*|completo|completa|tudo sobre|passo a passo|bem explicado|explica bem)\b|\b(fala|fale|conta|conte) mais\b|\b(queria|quero|manda|me manda) (a )?continuacao\b|\bcontinuando (isso|disso|o assunto)\b|\bmais (disso|desse assunto|dessa explicacao)\b|^\s*(jarv\w*[,! ]*)?(continua|continuar)\b|\bcontinua (isso|disso|dai|daqui|a explicacao|o assunto)\b/;
+const RE_PEDIDO_EXPLICAR = /\b(explica|explicar|explicacao)\b/;
+
+function ehDetalhado(texto, opcoes = {}) {
+  const t = normalizarFrase(texto);
+  if (RE_DETALHADO_EXPLICITO.test(t)) return true;
+  // Explicar frase que ele ja falou: citada DELE + pedido de explicar.
+  if (opcoes.respondeuBot && RE_PEDIDO_EXPLICAR.test(t)) return true;
+  return false;
 }
 
 // assuntoAtivo: { assunto } guardado por chat+remetente quando a ultima
@@ -56,7 +70,7 @@ function ehDetalhado(texto) {
 function classificarPista(texto, opcoes = {}) {
   const bruto = String(texto || '').trim();
   const t = semVocativo(bruto);
-  const detalhado = ehDetalhado(bruto);
+  const detalhado = ehDetalhado(bruto, opcoes);
   const citadaNorm = normalizarFrase(opcoes.textoCitado || '');
   if (citadaNorm && t.split(/\s+/).filter(Boolean).length <= 4 &&
       FACTUAL.some((re) => re.test(citadaNorm))) {
@@ -306,6 +320,7 @@ function criarCacheAssunto(ttlMs = 3 * 60 * 60 * 1000) {
 }
 
 module.exports = {
+  ehDetalhado,
   classificarPista,
   respostaGenerica,
   portaSaidaFactual,

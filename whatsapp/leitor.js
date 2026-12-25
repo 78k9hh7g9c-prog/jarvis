@@ -5,6 +5,7 @@ const pessoasUtil = require('./pessoas'); // Nome de exibicao e mencoes sem LID 
 const pvMod = require('../core/conversa/pv'); // Pedido direto de continuar no PV
 const chamadaMod = require('./chamada'); // Chamado de verdade x so citado (terceira pessoa)
 const { normalizarSemCorte, citadaEhPerguntaOuPedido, desembruhar, pegarContexto, ehEncaminhada, extrairTextoDeConteudo, extrairTextoCitado } = require('./citada'); // Citada/encaminhada/contexto/desembrulhar
+const { ehDetalhado } = require('../core/pistas'); // Definicao unica de detalhado (teto do grupo = orcamento)
 
 let INICIO = Date.now(); // Marca o instante de inicializacao para ignorar mensagens antigas
 
@@ -57,9 +58,18 @@ function primeirosDigitos(numero) {
   return String(numero || '').replace(/\D/g, '').slice(0, 4); // Extrai prefixo de 4 digitos
 }
 
-// Infere o tamanho desejado da resposta a partir do texto e da duracao do audio
-function detectarTamanho(texto, temAudio, duracaoAudio) {
+// Tamanho desejado da resposta (teto do grupo em responder.js).
+// "Longo" por pedido detalhado vem da definicao unica de
+// core/pistas.js (mesma do orcamento): "explica" sozinho e pergunta
+// comum sao normais; detalhado explicito ou explicar frase dele
+// citada e longo. O leitor so repassa o sinal respondeuBot.
+// Sinais proprios preservados, que nao sao "detalhado" de conversa:
+// sinopse/primeiro capitulo (obra/leitura) e duracao do audio.
+function detectarTamanho(texto, temAudio, duracaoAudio, respondeuBot) {
   const t = normalizarSemCorte(texto); // Normaliza texto para busca de comandos
+  if (ehDetalhado(texto, { respondeuBot: Boolean(respondeuBot) })) {
+    return 'longo'; // Detalhado explicito: teto 3500 no grupo
+  }
   if (
     t.includes('resumido') ||
     t.includes('bem resumido') ||
@@ -73,15 +83,10 @@ function detectarTamanho(texto, temAudio, duracaoAudio) {
     return 'curto'; // Resposta direta/curta
   }
   if (
-    t.includes('detalha') ||
-    t.includes('detalhado') ||
-    t.includes('explica bem') ||
-    t.includes('explica a estrutura') ||
-    t.includes('completo') ||
     t.includes('faz sinopse') ||
     t.includes('le o primeiro capitulo')
   ) {
-    return 'longo'; // Resposta mais extensa
+    return 'longo'; // Obra/leitura: sinopse e capitulo nao cabem em 1000
   }
   if (temAudio) {
     if (duracaoAudio && duracaoAudio <= 5) return 'curto'; // Audio muito curto tende a pedido objetivo
@@ -341,7 +346,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   const temLink = /https?:\/\/[^\s]+/i.test(texto); // Indica URL no texto
   const temLinkCitado = /https?:\/\/[^\s]+/i.test(textoCitado); // Indica URL no texto citado
   const textoBaixo = normalizarSemCorte(texto); // Texto normalizado para flags de controle
-  const tamanhoDesejado = detectarTamanho(texto, temAudio, duracaoAudio); // Tamanho estimado da resposta
+  const tamanhoDesejado = detectarTamanho(texto, temAudio, duracaoAudio, respondeuBot); // Tamanho estimado da resposta
 
   const querContinuar =
     textoBaixo.includes('continua') ||
