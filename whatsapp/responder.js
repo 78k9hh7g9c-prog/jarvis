@@ -148,19 +148,24 @@ async function enviarTextoUnico(sock, destino, texto, msgOriginal, dados) {
   }
 }
 
-// Envia um áudio PTT (nota de voz) a partir de caminho de arquivo, Buffer ou URL
+// Envia um áudio de voz a partir de caminho de arquivo, Buffer ou URL.
+// A voz gera MP3, mas PTT do WhatsApp e OGG/Opus: MP3 rotulado
+// ptt:true nao baixa no aparelho. prepararAudioVoz converte e
+// declara o formato real (conversao falhou: MP3 tocavel, sem PTT).
 async function enviarAudioUnico(sock, destino, audio, msgOriginal) {
   // Baileys grava temporario no TMPDIR ao montar o PTT; na
   // hospedagem a pasta nao existe e estoura ENOENT.
-  require('../apis/voz').garantirPastaTemporaria();
+  const vozApi = require('../apis/voz');
+  vozApi.garantirPastaTemporaria();
   let conteudo; // Payload de áudio para o Baileys
   if (typeof audio === 'string' && fs.existsSync(audio)) {
-    const buffer = fs.readFileSync(audio); // Lê arquivo de áudio do disco
-    conteudo = { audio: buffer, mimetype: 'audio/mp4', ptt: true }; // Monta mensagem de voz com buffer
+    conteudo = await vozApi.prepararAudioVoz(fs.readFileSync(audio));
   } else if (Buffer.isBuffer(audio)) {
-    conteudo = { audio, mimetype: 'audio/mp4', ptt: true }; // Monta mensagem de voz direto do Buffer
+    conteudo = await vozApi.prepararAudioVoz(audio);
   } else if (typeof audio === 'string') {
-    conteudo = { audio: { url: audio }, mimetype: 'audio/mp4', ptt: true }; // Monta mensagem de voz por URL
+    // URL: sem os bytes nao da pra converter nem conferir o
+    // formato; audio comum declarado, nunca PTT no escuro.
+    conteudo = { audio: { url: audio }, mimetype: 'audio/mpeg', ptt: false };
   } else {
     return false; // Retorna falso se o formato de áudio não for suportado
   }

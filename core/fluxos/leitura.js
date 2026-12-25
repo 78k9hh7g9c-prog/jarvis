@@ -131,9 +131,12 @@ function criarFluxoLeitura(deps) {
   async function enviarAudio(sock, dados, buffer, msgOriginal) {
     // Baileys grava temporario no TMPDIR ao montar o PTT; na
     // hospedagem a pasta nao existe e estoura ENOENT.
-    require('../../apis/voz').garantirPastaTemporaria();
-    await sock.sendMessage(dados.chatId,
-      { audio: buffer, mimetype: 'audio/mpeg', ptt: true },
+    // A voz gera MP3 e PTT e OGG/Opus: prepararAudioVoz converte
+    // e declara o formato real (falhou: MP3 tocavel, sem PTT).
+    const vozApi = require('../../apis/voz');
+    vozApi.garantirPastaTemporaria();
+    const conteudo = await vozApi.prepararAudioVoz(buffer);
+    await sock.sendMessage(dados.chatId, conteudo,
       msgOriginal ? { quoted: msgOriginal } : undefined);
   }
 

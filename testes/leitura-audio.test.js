@@ -104,7 +104,8 @@ function montarFluxo(opcoes = {}) {
       textosSintetizados.push(texto);
       vozesUsadas.push(opts && opts.voz);
       if (falharNaChamada && chamadas === falharNaChamada) throw new Error('voz caiu');
-      return Buffer.from('MP3:' + texto.slice(0, 20));
+      // OGG/Opus ja pronto (formato real da nota de voz pos-conversao).
+      return Buffer.from('OggS' + texto.slice(0, 20));
     }
   });
   const sock = {
@@ -169,7 +170,7 @@ test('capitulo um por extenso: lote com legenda de paginas, voz Francisca', asyn
   await confirmar(m);
   const audios = enviados.filter((e) => e.tipo === 'audio');
   assert.ok(audios.length >= 1 && audios.length <= 10);
-  assert.ok(audios.every((a) => a.ptt && a.mimetype === 'audio/mpeg'));
+  assert.ok(audios.every((a) => a.ptt && a.mimetype === 'audio/ogg; codecs=opus'));
   assert.ok(vozesUsadas.every((v) => v === 'pt-BR-FranciscaNeural'));
   const legendas = enviados.filter((e) => /Áudio \d+, página/.test(e.texto || ''));
   assert.strictEqual(legendas.length, audios.length);
