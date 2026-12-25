@@ -4,7 +4,7 @@
 // limpeza do termo pedido. Busca factual mora em
 // assuntos/busca-factual.js.
 
-const midia = require('../apis/midia'); // Busca no YouTube (so descobre o videoId; MP3 e da API MP3)
+const midia = require('../apis/midia/index'); // Busca no YouTube (so descobre o videoId; MP3 e da API MP3)
 
 // Remove acentos de uma string via decomposicao Unicode
 function tirarAcento(t) {

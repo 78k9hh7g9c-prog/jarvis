@@ -1,12 +1,12 @@
 // servicos/downloads.js
-// Logica: baixar midias via apis/midia.js para pasta temporaria, entregar arquivos e apagar depois.
+// Logica: baixar midias via apis/midia/ para pasta temporaria, entregar arquivos e apagar depois.
 // Regras de link/pedido alinhadas com o fluxo de citacao como explicacao.
 // Sem yt-dlp, sem ffmpeg e sem cobalt.
 
 const fs = require('fs'); // Modulo nativo para manipulacao de arquivos e pastas
 const path = require('path'); // Modulo nativo para montar caminhos de arquivos
 const os = require('os'); // Modulo nativo para acessar o diretorio temporario do sistema
-const { buscarMidia, extrairIdYouTube } = require('../apis/midia'); // Consulta a API de midia e extrai ID do YouTube
+const { buscarMidia, extrairIdYouTube } = require('../apis/midia/index'); // Consulta a API de midia e extrai ID do YouTube
 const { registrarErro } = require('./erros'); // Registra erros no console sem salvar em disco
 const { validarUrlPublica } = require('./url-segura'); // Bloqueia SSRF (rede interna/localhost)
 

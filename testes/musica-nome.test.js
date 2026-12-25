@@ -17,7 +17,7 @@ delete process.env.RAPIDAPI_URL_SEARCH;
 
 const downloads = require('../servicos/downloads');
 const busca = require('../servicos/busca-midia');
-const midia = require('../apis/midia');
+const midia = require('../apis/midia/index');
 
 test('gatilhos por nome, sem roubar conversa comum nem link', () => {
   for (const frase of [

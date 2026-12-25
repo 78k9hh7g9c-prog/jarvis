@@ -7,7 +7,7 @@
 // ogg-opus-decoder, os dois WASM puro; WAV e lido na mao.
 // Se o Shazam nao achar, quem chama cai pra letra (Whisper + busca).
 
-const midia = require('../apis/midia'); // Blindagem de host/URL da RapidAPI
+const midia = require('../apis/midia/index'); // Blindagem de host/URL da RapidAPI
 const { registrarErro } = require('./erros');
 
 const HOST_SHAZAM_PADRAO = 'shazam.p.rapidapi.com';

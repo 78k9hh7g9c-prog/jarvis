@@ -10,7 +10,7 @@ process.env.RAPIDAPI_KEY = 'chave-teste';
 delete process.env.RAPIDAPI_HOST_SEARCH;
 delete process.env.RAPIDAPI_URL_SEARCH;
 
-const { buscarYoutubePorNome, limparMemoriaBusca } = require('../apis/midia');
+const { buscarYoutubePorNome, limparMemoriaBusca } = require('../apis/midia/index');
 
 function resp(status, corpo) {
   return {

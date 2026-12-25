@@ -7,7 +7,7 @@ const assert = require('node:assert');
 
 process.env.RAPIDAPI_KEY = 'chave-ficticia-de-teste';
 
-const midia = require('../apis/midia');
+const midia = require('../apis/midia/index');
 
 const VARS = [
   'RAPIDAPI_HOST_SOCIAL', 'RAPIDAPI_URL_SOCIAL',

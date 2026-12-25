@@ -23,10 +23,12 @@ test('estrutura: pastas novas existem, antigas nao', () => {
     'assuntos/financeiro/index.js', 'assuntos/busca-factual.js',
     'servicos/busca-midia.js', 'servicos/identificar-musica.js',
     'servicos/leitura-link.js', 'servicos/resumo-estudo.js',
-    'servicos/url-segura.js', 'apis/midia.js'
+    'servicos/url-segura.js', 'apis/midia/index.js',
+    'apis/midia/rapidapi.js', 'apis/midia/youtube.js',
+    'apis/midia/social.js'
   ]) assert.ok(existe(p), 'falta ' + p);
   for (const p of [
-    'ferramentas', 'entretenimento', 'apis/busca.js',
+    'ferramentas', 'entretenimento', 'apis/busca.js', 'apis/midia.js',
     'apis/financeiro.js', 'core/non-goals.js', 'core/boasVindas.js',
     'core/logChamada.js', 'servicos/leituraLink.js'
   ]) assert.ok(!existe(p), 'sobrou ' + p);
