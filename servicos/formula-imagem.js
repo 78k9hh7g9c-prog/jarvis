@@ -10,16 +10,20 @@ const segmentos = require('../linguagens/segmentos');
 
 const MAX_FORMULAS = 3; // imagem e complemento, nao album
 const MAX_CHARS_FORMULA = 600;
-const LARGURA_MAX = 1280; // legivel no celular sem arquivo gigante
-const LARGURA_MIN = 720;
-// Previa do WhatsApp corta/zooma imagem muito larga e fina (teste ao
-// vivo: integral em passos saiu 1280x131 e so abrindo via inteira).
-// Canvas nunca passa de 2:1: formula longa quebra em linhas no sinal
-// de igual e, se ainda sobrar largura, ganha respiro vertical branco.
-const PROPORCAO_MAX = 2; // largura:altura
+// Foto da formula SEMPRE quadrada 1:1 (pedido da Lu, print 19:13:
+// mesmo em 2:1 a previa do WhatsApp zoomava e cortava as bordas da
+// matriz). Canvas fixo, formula centralizada cabendo inteira com
+// margem generosa dos quatro lados; longa quebra em linhas no sinal
+// de igual pra fonte continuar legivel sem abrir.
+const LADO_PX = 1080;
+const MARGEM_FRACAO = 0.09; // 9% de respiro em cada lado
+// Teto de escala (px por unidade do viewBox): formula pequena nao
+// vira gigante so pra preencher o quadrado; fica com fonte do mesmo
+// tamanho das outras e mais respiro branco em volta.
+const ESCALA_MAX = 0.12;
 // So quebra em linhas a formula realmente longa; a moderadamente
-// larga (Bhaskara, integral curta) fica numa linha com respiro
-// vertical, sem separar o x do resto a toa.
+// larga (Bhaskara, integral curta) fica numa linha so, sem separar
+// o x do resto a toa.
 const PROPORCAO_QUEBRA = 3.6;
 const MAX_LINHAS = 4;
 
@@ -229,9 +233,9 @@ function proporcao(desenho) {
 }
 
 // LaTeX -> { png, largura, altura } ou null (falha honesta, sem lancar).
-// Proporcao final no maximo 2:1 pra previa do WhatsApp mostrar a
-// formula inteira sem abrir: longa quebra em linhas, o resto ganha
-// respiro vertical branco com a formula centralizada.
+// PNG sempre 1:1 (1080x1080) pra previa do WhatsApp mostrar a
+// formula inteira sem abrir e sem cortar borda: longa quebra em
+// linhas, o resto centraliza com respiro branco em volta.
 function renderizarFormula(latexBruto) {
   const latex = limparLatex(latexBruto);
   if (!latex || latex.length > MAX_CHARS_FORMULA) return null;
@@ -250,27 +254,26 @@ function renderizarFormula(latexBruto) {
       if (proporcao(tentativa) < proporcao(desenho)) desenho = tentativa;
     }
     const { Resvg } = carregarMotor();
-    const larguraTotal = desenho.w + MARGEM * 2;
-    const alturaFormula = desenho.h + MARGEM * 2;
-    // Respiro vertical ate a proporcao maxima, formula no centro.
-    const alturaTotal = Math.max(alturaFormula, larguraTotal / PROPORCAO_MAX);
-    const xCanvas = desenho.x - MARGEM;
-    const yCanvas = desenho.y - MARGEM - (alturaTotal - alturaFormula) / 2;
-    // Escala pra fonte grande no celular, com teto de largura.
-    let larguraPx = Math.round(larguraTotal * 0.13);
-    larguraPx = Math.max(LARGURA_MIN, Math.min(LARGURA_MAX, larguraPx));
-    const alturaPx = Math.max(120, Math.round(larguraPx * alturaTotal / larguraTotal));
-    const svgFinal = '<svg xmlns="http://www.w3.org/2000/svg" width="' + larguraPx +
-      '" height="' + alturaPx + '" viewBox="' + xCanvas + ' ' + yCanvas + ' ' +
-      larguraTotal + ' ' + alturaTotal + '">' +
-      '<rect x="' + xCanvas + '" y="' + yCanvas + '" width="' + larguraTotal +
-      '" height="' + alturaTotal + '" fill="#ffffff"/>' +
+    // Quadrado 1:1: o lado (em unidades do viewBox) comporta a maior
+    // dimensao da formula ocupando no maximo 82% do canvas, ou seja
+    // pelo menos 9% de margem em cada lado, nas duas direcoes. O
+    // teto de escala impede formula pequena de esticar demais.
+    const maiorDimensao = Math.max(desenho.w, desenho.h);
+    let lado = maiorDimensao / (1 - MARGEM_FRACAO * 2);
+    lado = Math.max(lado, LADO_PX / ESCALA_MAX);
+    const xCanvas = desenho.x + desenho.w / 2 - lado / 2;
+    const yCanvas = desenho.y + desenho.h / 2 - lado / 2;
+    const svgFinal = '<svg xmlns="http://www.w3.org/2000/svg" width="' + LADO_PX +
+      '" height="' + LADO_PX + '" viewBox="' + xCanvas + ' ' + yCanvas + ' ' +
+      lado + ' ' + lado + '">' +
+      '<rect x="' + xCanvas + '" y="' + yCanvas + '" width="' + lado +
+      '" height="' + lado + '" fill="#ffffff"/>' +
       '<g color="#111111">' + desenho.interior + '</g></svg>';
-    const png = new Resvg(svgFinal, { fitTo: { mode: 'width', value: larguraPx } })
+    const png = new Resvg(svgFinal, { fitTo: { mode: 'width', value: LADO_PX } })
       .render().asPng();
     if (!png || png.length < 100) { ultimoErro = 'png vazio'; return null; }
     ultimoErro = '';
-    return { png: Buffer.from(png), largura: larguraPx, altura: alturaPx };
+    return { png: Buffer.from(png), largura: LADO_PX, altura: LADO_PX };
   } catch (e) {
     // Motivo guardado pro log: dependencia faltando no deploy
     // (mathjax-full/@resvg) nao pode sumir em silencio.

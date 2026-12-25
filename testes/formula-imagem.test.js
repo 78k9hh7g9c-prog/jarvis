@@ -18,11 +18,10 @@ function ehPngValido(r) {
   assert.ok(r, 'renderizou');
   assert.ok(Buffer.isBuffer(r.png));
   assert.deepStrictEqual([...r.png.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-  assert.ok(r.largura >= 440 && r.largura <= 1280, 'largura legivel: ' + r.largura);
-  assert.ok(r.altura >= 120, 'altura: ' + r.altura);
-  // Previa do WhatsApp nao pode cortar: no maximo 2:1 (largura:altura).
-  assert.ok(r.largura / r.altura <= 2.01,
-    'proporcao amigavel a previa: ' + r.largura + 'x' + r.altura);
+  // Foto da formula sempre quadrada 1:1 (pedido da Lu, print 19:13:
+  // em 2:1 a previa do WhatsApp ainda zoomava e cortava as bordas).
+  assert.strictEqual(r.largura, 1080, 'largura 1:1: ' + r.largura);
+  assert.strictEqual(r.altura, 1080, 'altura 1:1: ' + r.altura);
   // Dimensoes do cabecalho PNG batem com o declarado.
   assert.strictEqual(r.png.readUInt32BE(16), r.largura);
   assert.strictEqual(r.png.readUInt32BE(20), r.altura);
@@ -38,13 +37,12 @@ test('renderiza integral, Bhaskara, limite e matriz em PNG valido', () => {
   ]) ehPngValido(formula.renderizarFormula(latex));
 });
 
-test('formula longa quebra em linhas e cabe na previa (caso ao vivo 18:27)', () => {
+test('formula longa quebra em linhas e cabe no 1:1 (caso ao vivo 18:27)', () => {
   // Integral em passos saiu 1280x131 (9,8:1) e a previa cortou/zoomou;
-  // agora quebra nos sinais de igual e sai no maximo 2:1, fonte grande.
+  // agora quebra nos sinais de igual e sai quadrada, fonte grande.
   const passos = formula.renderizarFormula(
     String.raw`\int_0^{\pi} \sin x\,dx = \left[-\cos x\right]_0^{\pi} = -\cos(\pi)+\cos(0) = -(-1)+1 = 2`);
   ehPngValido(passos);
-  assert.ok(passos.altura >= 400, 'quebrou em linhas, nao so respiro: ' + passos.altura);
 
   // Longa sem sinal de igual quebra no + / - de fora.
   ehPngValido(formula.renderizarFormula(
@@ -54,11 +52,17 @@ test('formula longa quebra em linhas e cabe na previa (caso ao vivo 18:27)', () 
   ehPngValido(formula.renderizarFormula(
     String.raw`f(x) = x^3+2x \;\Rightarrow\; f'(x) = 3x^2+2`));
 
-  // Moderadamente larga fica numa linha com respiro (Bhaskara inteira).
-  const bhaskara = formula.renderizarFormula(
-    String.raw`x = \frac{-b \pm \sqrt{b^2-4ac}}{2a}`);
-  ehPngValido(bhaskara);
-  assert.ok(bhaskara.largura >= 1000, 'Bhaskara numa linha so: ' + bhaskara.largura);
+  // Moderadamente larga fica numa linha so (Bhaskara inteira no 1:1).
+  ehPngValido(formula.renderizarFormula(
+    String.raw`x = \frac{-b \pm \sqrt{b^2-4ac}}{2a}`));
+
+  // Print 19:13: matriz do determinante inteira no quadrado, sem a
+  // previa cortar as bordas; formula alta/pequena tambem sai 1:1.
+  ehPngValido(formula.renderizarFormula(
+    String.raw`\det \begin{pmatrix} 1 & 21 \\ 3 & 41 \end{pmatrix} = -22`));
+  ehPngValido(formula.renderizarFormula(String.raw`\frac{1}{2}`));
+  ehPngValido(formula.renderizarFormula(
+    String.raw`\begin{cases} x = 2 \\ y = 1 \end{cases}`));
 });
 
 test('formula invalida ou perigosa nao renderiza (cai no texto)', () => {
