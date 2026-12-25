@@ -575,10 +575,10 @@ function classificarTipoChamada(dados) {
     // "Resume" nunca e letra, mesmo com pendente de letra aberto.
     if (ehPedidoResumoEstudo(dados)) {
       if (dados.temDocumento || dados.temDocumentoCitado || pegarDocumentoRecente(dados)) {
-        return { tipo: 'resumo de documento (PDF)', recusado: false };
+        return { tipo: 'resumo de documento', recusado: false };
       }
       const alvoResumoLog = texto + ' ' + String(dados.textoCitado || '');
-      if (/\.pdf(\?|#|\s|$)/i.test(alvoResumoLog)) return { tipo: 'resumo de link (PDF)', recusado: false };
+      if (/\.(pdf|epub)(\?|#|\s|$)/i.test(alvoResumoLog)) return { tipo: 'resumo de link (documento)', recusado: false };
       if (/https?:\/\//i.test(alvoResumoLog)) return { tipo: 'resumo de link', recusado: false };
       return { tipo: 'resumo de texto', recusado: false };
     }

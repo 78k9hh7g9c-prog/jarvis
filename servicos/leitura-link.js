@@ -9,6 +9,7 @@ const https = require('https');
 const zlib = require('zlib');
 const { validarUrlPublica, criarLookupFixo } = require('./url-segura');
 const { LIMITE_TEXTO_PDF, extrairTextoPdf, extrairPdfDetalhado, pontuarLegibilidade, extrairOutlinePdf } = require('./pdf-texto');
+const { extrairEpub } = require('./epub-texto');
 
 const LIMITE_BYTES = 20 * 1024 * 1024; // Teto do download (PDF de TCC cabe; gigante nao trava)
 const LIMITE_TEXTO = 60000;
@@ -49,7 +50,7 @@ function montarHeadersLeitura(tentativa, limiteBytes) {
   if (tentativa >= 2) {
     return {
       'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0',
-      Accept: 'application/pdf,text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
+      Accept: 'application/pdf,application/epub+zip,text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
       'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.5',
       'Accept-Encoding': 'identity',
       Range: 'bytes=0-' + Math.max(0, (limiteBytes || LIMITE_BYTES) - 1),
@@ -59,7 +60,7 @@ function montarHeadersLeitura(tentativa, limiteBytes) {
   }
   return {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
-    Accept: 'text/html,application/xhtml+xml,application/pdf,text/plain;q=0.9,*/*;q=0.5',
+    Accept: 'text/html,application/xhtml+xml,application/pdf,application/epub+zip,text/plain;q=0.9,*/*;q=0.5',
     'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.5',
     'Accept-Encoding': 'gzip, deflate, br'
   };
@@ -170,6 +171,23 @@ function interpretarConteudo(corpo, contentType, urlFinal) {
     }
     return { ok: true, texto: detalhe.texto, tipo: 'pdf', motivo: 'ok', outline, metricas, paginasTexto: detalhe.paginasTexto, paginasReais: detalhe.paginasReais };
   }
+  // EPUB: mimetype/nome/link .epub, ou ZIP com cara de EPUB
+  // (container.xml no diretorio) mesmo vindo como octet-stream.
+  const ehEpub = ct.includes('epub') || /\.epub(\?|#|$)/i.test(String(urlFinal || '')) ||
+    (buf.slice(0, 2).toString('latin1') === 'PK' &&
+      buf.includes(Buffer.from('META-INF/container.xml')));
+  if (ehEpub) {
+    const epub = extrairEpub(buf);
+    console.log('[RESUMO] origem=extracao-epub ok=' + epub.ok +
+      ' capitulos=' + (epub.metricas ? epub.metricas.capitulos : 0) +
+      ' chars=' + (epub.texto ? epub.texto.length : 0));
+    if (!epub.ok) return { ok: false, texto: '', tipo: 'epub', motivo: epub.motivo };
+    return {
+      ok: true, texto: epub.texto, tipo: 'epub', motivo: 'ok',
+      outline: epub.outline, capitulos: epub.capitulos,
+      titulo: epub.titulo, autor: epub.autor, metricas: epub.metricas
+    };
+  }
   if (/^(image|video|audio|application\/(zip|octet-stream|x-))/.test(ct)) {
     return { ok: false, texto: '', tipo: 'binario', motivo: 'tipo_nao_textual' };
   }
@@ -256,6 +274,9 @@ function mensagemFalhaLeitura(motivo) {
     arquivo_grande_demais: 'Esse arquivo e grande demais pra eu ler de uma vez. Manda um trecho ou um link menor. 🙄',
     conteudo_bloqueado: 'Esse link esta bloqueado pra mim (login, paywall ou protecao do site), entao nao consigo ler sem inventar. Cola o texto aqui que eu resumo. 🙄',
     conteudo_insuficiente: 'Esse link quase nao tem texto legivel, entao nao consigo resumir sem inventar. Cola o trecho aqui. 🙄',
+    epub_drm: 'Esse EPUB esta protegido com DRM, entao nao consigo abrir o texto dele. Se tiver a versao sem protecao (ou em PDF), manda aqui. 🙄',
+    epub_invalido: 'Esse arquivo nao abriu como EPUB pra mim (pode estar corrompido ou nao ser EPUB de verdade). Manda de novo ou em PDF. 🙄',
+    epub_sem_texto: 'Esse EPUB nao tem texto legivel dentro (so imagem?), entao nao consigo ler sem inventar. 🙄',
     tipo_nao_textual: 'Esse link nao e texto (parece imagem, video ou arquivo), entao nao tem o que resumir dele. 🙄',
     timeout: 'Esse link demorou demais pra abrir e o servidor nao respondeu. Se for PDF, manda o arquivo aqui como documento que eu resumo. 🙄',
     redirects_demais: 'Esse link fica redirecionando sem parar e eu nao cheguei no conteudo. Manda o link direto. 🙄'

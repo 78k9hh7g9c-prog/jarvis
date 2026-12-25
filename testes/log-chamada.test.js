@@ -26,9 +26,9 @@ test('numero: telefone resolvido, LID nunca vira numero, nome nunca entra', () =
   assert.strictEqual(
     logChamada.formatarChamada(
       { ehGrupo: true, participant: LID, participantAlt: FONE, chatId: 'grupo@g.us' },
-      'resumo de link (PDF)'
+      'resumo de link (documento)'
     ),
-    '[CHAMADA] GRUPO | 5511999990001 | resumo de link (PDF)'
+    '[CHAMADA] GRUPO | 5511999990001 | resumo de link (documento)'
   );
   // So LID: "sem numero", sem cuspir os digitos do LID.
   const semNumero = logChamada.formatarChamada(
@@ -47,8 +47,8 @@ test('numero: telefone resolvido, LID nunca vira numero, nome nunca entra', () =
 });
 
 test('fim: ok, recusado e erro com motivo curto sanitizado', () => {
-  assert.strictEqual(logChamada.formatarFim('resumo de link (PDF)', 'ok', 38000),
-    '[FIM] resumo de link (PDF) | ok | 38s');
+  assert.strictEqual(logChamada.formatarFim('resumo de link (documento)', 'ok', 38000),
+    '[FIM] resumo de link (documento) | ok | 38s');
   assert.strictEqual(logChamada.formatarFim('burla barrada', 'recusado', 400),
     '[FIM] burla barrada | recusado | 0.4s');
   const erro = new Error('GET https://cdn.exemplo.com/arquivo.mp4?sig=segredo123 falhou HTTP 404');
@@ -113,9 +113,9 @@ function dadosBase(extras = {}) {
 test('classificacao dos tipos reaproveitando os detectores existentes', () => {
   const tipo = (extras) => classificarTipoChamada(dadosBase(extras)).tipo;
   assert.strictEqual(tipo({ texto: 'Jarv resume pra mim https://exemplo.com/tcc.pdf' }),
-    'resumo de link (PDF)');
+    'resumo de link (documento)');
   assert.strictEqual(tipo({ texto: 'resume isso ai', temDocumento: true }),
-    'resumo de documento (PDF)');
+    'resumo de documento');
   assert.strictEqual(tipo({ texto: 'manda a letra de Evidencias Chitaozinho' }), 'letra');
   assert.strictEqual(tipo({ texto: 'baixa a musica Evidencias Chitaozinho' }), 'musica');
   assert.strictEqual(tipo({ texto: 'baixa esse video https://youtube.com/watch?v=abc' }), 'download');

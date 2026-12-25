@@ -103,7 +103,7 @@ function criarFluxoLeitura(deps) {
     // (citado). Extrai a pergunta; ela segue pelo fluxo normal
     // (factual com fonte quando for) e a resposta sai falada.
     // Livro/capitulo/pagina e leitura, nao resposta curta.
-    if (!/\b(livro|capitulo|pagina|pdf|documento)\b/.test(t)) {
+    if (!/\b(livro|capitulo|pagina|pdf|epub|documento)\b/.test(t)) {
       const formato = t.match(/\b(?:me\s+)?(?:manda|mandar|envia|enviar|responde|responder|fala|falar|diz|dizer)\b[^?.!]*?\b(?:por|em)\s+audio\b\s*[:,-]?\s*(.*)$/) ||
         t.match(/\b(?:me\s+)?(?:responde|responder|fala|falar)\s+(?:falando|em voz alta)\b\s*[:,-]?\s*(.*)$/);
       if (formato) {
@@ -122,7 +122,7 @@ function criarFluxoLeitura(deps) {
     // ehLeitura: verbo de leitura + objeto claro. "Leia esse livro
     // pra mim/pra gente" entra aqui e comeca pelo capitulo um.
     if (/\b(le|ler|leia|lendo)\b/.test(t) &&
-        /\b(capitulo|secao|parte|livro|pdf|documento|pagina|pra gente|para gente|pra mim|para mim|em voz alta|clube)\b/.test(t)) {
+        /\b(capitulo|secao|parte|livro|pdf|epub|documento|pagina|pra gente|para gente|pra mim|para mim|em voz alta|clube)\b/.test(t)) {
       return { acao: 'ler' };
     }
     return null;
@@ -328,10 +328,13 @@ function criarFluxoLeitura(deps) {
   }
 
   async function avisarSemLivro(sock, dados, msgOriginal, concluirAmpulheta, erro) {
+    const erroLegivel = erro === 'epub_drm'
+      ? 'esse EPUB está protegido com DRM e eu não consigo abrir o texto dele'
+      : erro;
     await responder(sock, dados, erro
-      ? 'Não consegui ler esse documento pra virar audiolivro (' + erro + '). ' +
-        'Manda o PDF do livro de novo, ou cola o texto do capítulo. 🙄'
-      : 'Manda o PDF do livro aqui (ou cita ele) e pede "Jarves, lê o capítulo um" que eu leio pro clube. 📚',
+      ? 'Não consegui ler esse documento pra virar audiolivro (' + erroLegivel + '). ' +
+        'Manda o livro de novo em PDF ou EPUB, ou cola o texto do capítulo. 🙄'
+      : 'Manda o livro aqui em PDF ou EPUB (ou cita ele) e pede "Jarves, lê o capítulo um" que eu leio pro clube. 📚',
       msgOriginal);
     await concluirAmpulheta();
     return true;
@@ -499,7 +502,7 @@ function criarFluxoLeitura(deps) {
           ' de *' + estado.livro.nome + '*, na página ' + estado.terminou.pagina +
           '. Pede outro capítulo que eu leio. 📚';
       } else {
-        texto = 'Não tem leitura guardada neste chat ainda. Manda o PDF do livro e pede "Jarves, lê o capítulo um". 📚';
+        texto = 'Não tem leitura guardada neste chat ainda. Manda o livro em PDF ou EPUB e pede "Jarves, lê o capítulo um". 📚';
       }
       await responder(sock, dados, texto, msgOriginal);
       await concluirAmpulheta();
@@ -537,7 +540,7 @@ function criarFluxoLeitura(deps) {
         await responder(sock, dados, estado && estado.terminou
           ? 'A gente já terminou ' + (estado.terminou.rotulo || 'essa leitura') +
             ' de *' + estado.livro.nome + '*. Pede outro capítulo que eu leio. 📚'
-          : 'Não tem leitura em andamento neste chat. Manda o PDF do livro e pede "Jarves, lê o capítulo um". 📚',
+          : 'Não tem leitura em andamento neste chat. Manda o livro em PDF ou EPUB e pede "Jarves, lê o capítulo um". 📚',
           msgOriginal);
         await concluirAmpulheta();
         return true;
@@ -638,7 +641,7 @@ function criarFluxoLeitura(deps) {
     // capitulo/pagina ("leia esse livro pra mim"), comeca pelo
     // capitulo um; sem capitulo um localizado, primeira pagina
     // avisando.
-    const inteiro = /\b(livro|documento|pdf)\s+(inteiro|todo)\b/.test(t) ||
+    const inteiro = /\b(livro|documento|pdf|epub)\s+(inteiro|todo)\b/.test(t) ||
       /\ble(r|ia)?\s+tudo\b/.test(t);
     let fatia = leituraAudio.fatiaParaLeitura(estado.livro, textoPedido);
     if (fatia.naoLocalizado) {

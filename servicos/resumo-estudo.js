@@ -521,7 +521,7 @@ async function lerEResumirEstudo(entrada, opcoes = {}) {
     });
     if (leitura.ok && leitura.texto) {
       textoBase = leitura.texto;
-      ehPdf = leitura.tipo === 'pdf';
+      ehPdf = leitura.tipo === 'pdf' || leitura.tipo === 'epub'; // livro: mapa de capitulos
       outline = leitura.outline || [];
       metricasPdf = leitura.metricas || null;
       origem = 'link_' + (leitura.tipo || 'direto');
@@ -577,7 +577,7 @@ async function lerEResumirEstudo(entrada, opcoes = {}) {
   };
 }
 
-// Documento PDF enviado no WhatsApp ("resume isso" + arquivo).
+// Documento PDF/EPUB enviado no WhatsApp ("resume isso" + arquivo).
 async function resumirBuffer(buffer, opcoes = {}) {
   let buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
   if (!buf.length) return { ok: false, resumo: '', origem: 'documento', motivo: 'vazio', aviso: 'Não consegui ler esse documento. Manda de novo ou cola o texto. 🙄' };
@@ -590,7 +590,7 @@ async function resumirBuffer(buffer, opcoes = {}) {
     return { ok: false, resumo: '', origem: 'documento', motivo: leitura.motivo, aviso: mensagemFalhaLeitura(leitura.motivo) };
   }
   const origem = 'documento_' + leitura.tipo;
-  const ehPdf = leitura.tipo === 'pdf';
+  const ehPdf = leitura.tipo === 'pdf' || leitura.tipo === 'epub'; // livro: mapa de capitulos
   if (typeof opcoes.gerarResumo !== 'function') {
     const preparada = prepararBaseResumo(leitura.texto, { ehPdf, outline: leitura.outline, secao: detectarPedidoSecao(opcoes.pedido) });
     return {

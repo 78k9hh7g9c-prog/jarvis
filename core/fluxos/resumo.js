@@ -52,7 +52,7 @@ function ehTentaDeNovoResumo(dados) {
   if (!/^(tenta|tentar|tente)( de novo| novamente| outra vez| ai)?( por favor| pfv)?$/.test(t) &&
       !/^de novo( por favor| pfv)?$/.test(t)) return false;
   const citado = textoUtil.normalizar(String((dados && dados.textoCitado) || ''));
-  return /(demorou demais|nao consegui|sem inventar|resumir|esse link|esse pdf|documento)/.test(citado);
+  return /(demorou demais|nao consegui|sem inventar|resumir|esse link|esse pdf|esse epub|documento)/.test(citado);
 }
 
 function ehPedidoResumoEstudo(dados) {
@@ -73,7 +73,7 @@ function ehPedidoResumoEstudo(dados) {
        /\b(primeiro|primeira|segundo|segunda|terceiro|terceira|quarto|quarta|quinto|quinta|sexto|sexta|setimo|setima|oitavo|oitava|nono|nona|decimo|decima)\s+(capitulo|secao|parte)\b/.test(t)) &&
       /\b(trata|fala|resume|resumo|explica|explicar)\b/.test(t)) return true;
   const pedeResumo = /\b(resume|resumir|resuma|resumo|resenha|sintetiza|sintese)\b/.test(t);
-  const objetoEstudo = /\b(link|texto|estudo|artigo|paper|material|capitulo|aula|isso|esse|essa|este|esta|pdf)\b/.test(t);
+  const objetoEstudo = /\b(link|texto|estudo|artigo|paper|material|capitulo|aula|isso|esse|essa|este|esta|pdf|epub|livro)\b/.test(t);
   if (pedeResumo && (objetoEstudo || temLink || /\b(faz|faca|manda|quero|preciso)\b[^.?!]{0,20}\b(resumo|resenha|sintese)\b/.test(t))) return true;
   if (/\b(estudo|material|artigo|paper)\b/.test(t) &&
       /\b(le|ler|explica|explicar|analisa|analisar|estuda|estudar)\b/.test(t)) return true;

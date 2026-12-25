@@ -125,7 +125,7 @@ test('alvo: documento recente vence link antigo e resume nunca e letra', async (
     message: { documentMessage: { mimetype: 'application/pdf', fileName: 'grande.pdf' } } };
   orq.registrarDocumentoRecente(dadosDoc, msgDoc);
   const dadosResume = { chatId: 'pv@s.whatsapp.net', remetente: '5511999990001', texto: 'Resume pra mim', ehGrupo: false };
-  assert.strictEqual(orq.classificarTipoChamada(dadosResume).tipo, 'resumo de documento (PDF)');
+  assert.strictEqual(orq.classificarTipoChamada(dadosResume).tipo, 'resumo de documento');
   assert.strictEqual(orq.pegarDocumentoRecente(dadosResume), msgDoc);
 
   // Ponta a ponta: documento sem legenda, depois "Resume pra mim".
@@ -160,9 +160,9 @@ test('alvo: documento recente vence link antigo e resume nunca e letra', async (
     console.log = logOriginal;
   }
   assert.ok(enviadas.some((t) => t.includes('Resumo do documento recente')), enviadas.join('|'));
-  assert.ok(logs.some((l) => l.includes('[CHAMADA] PV') && l.includes('resumo de documento (PDF)')), logs.join('\n'));
+  assert.ok(logs.some((l) => l.includes('[CHAMADA] PV') && l.includes('resumo de documento')), logs.join('\n'));
   assert.ok(logs.some((l) => l.includes('[RESUMO]') && l.includes('modo=sumario')), logs.join('\n'));
-  assert.ok(logs.some((l) => l.includes('[FIM] resumo de documento (PDF) | erro:')), logs.join('\n'));
+  assert.ok(logs.some((l) => l.includes('[FIM] resumo de documento | erro:')), logs.join('\n'));
 });
 
 test('413 duas vezes: retry progressivo ate caber, teto inicial pequeno', async () => {

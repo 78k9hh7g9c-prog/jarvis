@@ -162,7 +162,10 @@ function extrairLivro(buffer, opcoes = {}) {
   const texto = paginasTexto.map((p) => p.texto).join('\n').slice(0, TETO_LIVRO_CHARS);
   return {
     ok: true,
-    nome: String(opcoes.nomeArquivo || 'livro').replace(/\.[^.]+$/, '').trim() || 'livro',
+    nome: (leitura.titulo || '').trim() ||
+      String(opcoes.nomeArquivo || 'livro').replace(/\.[^.]+$/, '').trim() || 'livro',
+    formato: leitura.tipo || 'pdf',
+    capitulos: Array.isArray(leitura.capitulos) ? leitura.capitulos : [],
     texto,
     truncado: preparado.texto.length > TETO_LIVRO_CHARS,
     linhasPuladas,

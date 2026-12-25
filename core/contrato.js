@@ -100,7 +100,7 @@ const RE_MODULO = [
   ['obra', /\b(sinopse|elenco|temporadas?|episodios?|onde assistir)\b[^.?!]{0,50}\b(serie|filme|anime|manga|livro|novela)\b|\b(sinopse|resenha) (de|do|da|desse|dessa|disso)\b/],
   ['download', /\b(baixa|baixar|download|baixa ai)\b/],
   ['letra', /\b(letra (de|da|do)|manda a letra|traduz a letra)\b/],
-  ['resumo', /\b(resume|resumir|resumo) (esse|este|o|a|isso|esse link|o link|o pdf|esse pdf|o documento)\b/],
+  ['resumo', /\b(resume|resumir|resumo) (esse|este|o|a|isso|esse link|o link|o pdf|esse pdf|o epub|esse epub|o livro|esse livro|o documento)\b/],
   ['audio', /\b(transcreve|transcrever|traduz|resume) (esse|este|o) (audio|mp3)\b|que musica e essa\b/]
 ];
 const RE_CONTINUACAO = /^(e|e ai|ainda|mas|entao|fala mais|conta mais|continua|segue|mais|e o|e a|e os|e as|tem|quem|qual|quais|quantos|quantas|quando|onde|como|por que|porque)\b/;
