@@ -101,7 +101,8 @@ const RE_MODULO = [
   ['download', /\b(baixa|baixar|download|baixa ai)\b/],
   ['letra', /\b(letra (de|da|do)|manda a letra|traduz a letra)\b/],
   ['resumo', /\b(resume|resumir|resumo) (esse|este|o|a|isso|esse link|o link|o pdf|esse pdf|o epub|esse epub|o livro|esse livro|o documento)\b/],
-  ['audio', /\b(transcreve|transcrever|traduz|resume) (esse|este|o) (audio|mp3)\b|que musica e essa\b/]
+  ['audio', /\b(transcreve|transcrever|traduz|resume) (esse|este|o) (audio|mp3)\b|que musica e essa\b/],
+  ['video', /\b(resume|resumir|resumo|do que se trata|sobre o que (e|eh))\b[^.?!]{0,40}\b(video|reels|shorts|tiktok|youtube|instagram)\b/]
 ];
 const RE_CONTINUACAO = /^(e|e ai|ainda|mas|entao|fala mais|conta mais|continua|segue|mais|e o|e a|e os|e as|tem|quem|qual|quais|quantos|quantas|quando|onde|como|por que|porque)\b/;
 const RE_MEMORIA = /\b(lembra|lembrar|recorda|recordar)\b[^.?!]{0,40}\b(conversa|falamos|falei|falou|disse|dito|assunto|ontem|antes|de mim|da gente)\b|\b(consegue|conseguiria|voce|vc)\s+(lembrar|recordar)\b|\bo que (a gente|nos|eu|voce|vc|tu) (falou|falamos|conversou|conversamos|disse|discutiu|discutimos)\b|\bdo que (a gente|nos) (falou|falamos|conversou|conversamos)\b|\bconversa (de|do|da) (ontem|antes|outro dia)\b|\bqual (foi|era) o assunto\b|\b(sua|tua) memoria\b|\bo que voce (guarda|lembra|recorda)\b|\blembra de mim\b/;

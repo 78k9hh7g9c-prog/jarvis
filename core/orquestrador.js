@@ -46,6 +46,8 @@ const { criarFluxoPendentes } = require('./fluxos/pendentes');
 const { criarFluxoFinanceiro } = require('./fluxos/financeiro');
 const { criarFluxoConversa } = require('./fluxos/conversa');
 const { criarFluxoDownloads } = require('./fluxos/downloads');
+const { criarFluxoResumoVideo } = require('./fluxos/resumo-video');
+const resumoVideoMod = require('../servicos/resumo-video');
 const { criarFluxoLeitura } = require('./fluxos/leitura');
 const { criarFluxoImagem, analisarPedidoImagem, montarPerguntaVisaoRefazer, SYSTEM_TRADUCAO } = require('./fluxos/imagem');
 const cacheAssunto = pistas.criarCacheAssunto(); // Base factual por chat+remetente (horas) // Obra/fontes/contexto: foto citada + fala, TVMaze/AniList/TMDB, base factual
@@ -149,6 +151,11 @@ const { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento,
   responder, enviarMidiasBaixadas, enviarTextoEmPartes, salvarTrocaCurta,
   definirPendente, pendentesDownload, chavePendente, textoUtil,
   pendenteDownloadExpirou, identificarMod
+});
+
+const { tratarResumoVideo } = criarFluxoResumoVideo({
+  downloads, letraMod, llm, responder, enviarTextoEmPartes,
+  salvarTrocaCurta, baixarBufferDocumento, fotoServico, errosMod
 });
 
 const { tratarPendentesDownload, tratarDownload } = criarFluxoDownloads({
@@ -487,6 +494,10 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
 
     if (await tratarLetraPorNome(ctx)) return;
 
+    // Resumo de video antes do download: "resume esse video" ouve e
+    // conta, nao baixa e manda o arquivo de volta.
+    if (await tratarResumoVideo(ctx)) return;
+
     if (await tratarDownload(ctx)) return;
 
     // Gerar imagem (Cloudflare FLUX): grupo so chamado, PV normal.
@@ -560,6 +571,11 @@ function classificarTipoChamada(dados) {
       return { tipo: 'imagem', recusado: false };
     }
     if (analisarPedidoLeitura(texto)) return { tipo: 'leitura-audio', recusado: false };
+    if (resumoVideoMod.analisarPedidoResumoVideo(texto, {
+      temVideo: Boolean(dados.temVideo || dados.temVideoCitada),
+      temLinkVideo: Boolean(resumoVideoMod.linkDeVideo(texto, dados.textoCitado,
+        (t) => require('../servicos/busca-midia').extrairLink(t)))
+    })) return { tipo: 'resumo de video', recusado: false };
     if (audioMod && letraMod) {
       const infoLog = pegarMusicaIdentificada(dados);
       if (infoLog && audioMod.analisarContinuacaoMusica(texto)) {

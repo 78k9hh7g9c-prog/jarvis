@@ -71,7 +71,12 @@ function montarPerguntaFoto(pergunta) {
 }
 
 async function descreverFoto(caminho, pergunta, opcoes = {}) {
-  const base64 = fs.readFileSync(caminho).toString('base64');
+  return descreverImagemBuffer(fs.readFileSync(caminho), pergunta, opcoes);
+}
+
+// Capa/thumbnail de video (buffer em memoria, sem gravar arquivo).
+async function descreverImagemBuffer(buffer, pergunta, opcoes = {}) {
+  const base64 = Buffer.from(buffer || '').toString('base64');
   const textoPergunta = montarPerguntaFoto(pergunta);
   const modelo = process.env.GROQ_VISION_MODEL || process.env.VISION_MODEL || 'qwen/qwen3.8-27b';
   // Cliente unico em core/llm: foto enxerga as 3 chaves, ordem base
@@ -158,6 +163,7 @@ async function identificarMusicaNaFoto(sock, msg) {
 module.exports = {
   baixarFoto,
   descreverFoto,
+  descreverImagemBuffer,
   processarFoto,
   identificarMusicaNaFoto,
   parsearMusicaDaFoto,
