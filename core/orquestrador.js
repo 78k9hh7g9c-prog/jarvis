@@ -46,6 +46,7 @@ const { criarFluxoPendentes } = require('./fluxos/pendentes');
 const { criarFluxoFinanceiro } = require('./fluxos/financeiro');
 const { criarFluxoConversa } = require('./fluxos/conversa');
 const { criarFluxoDownloads } = require('./fluxos/downloads');
+const { criarFluxoLeitura } = require('./fluxos/leitura');
 const cacheAssunto = pistas.criarCacheAssunto(); // Base factual por chat+remetente (horas) // Obra/fontes/contexto: foto citada + fala, TVMaze/AniList/TMDB, base factual
 
 const travas = tentarCarregar('./regras/travas'); // Limpeza e travas de permissao/formato
@@ -174,7 +175,14 @@ const { tratarConversaPrincipal, finalizarResposta } = criarFluxoConversa({
   financeiro, fatos, extrairCandidatoFato, montarEvidencia, temaSugeridoPara,
   sincronizarTemas, avisarDonaPV, temas, travas, identidade, invariantesMod,
   aplicarEmojiReserva, salvarTrocaCurta, registrarFioPV, extrairAssuntoPacote,
-  pvMod, registrarOfertaPV, responder, definirPendente, apagarPendente, pendentes
+  pvMod, registrarOfertaPV, responder, definirPendente, apagarPendente, pendentes,
+  falarTextoCurto: (...args) => falarTextoCurto(...args)
+});
+
+const { analisarPedidoLeitura, tratarLeitura, falarTextoCurto } = criarFluxoLeitura({
+  textoUtil, responder, enviarTextoUnico, salvarTrocaCurta,
+  pegarMsgDocumentoCitada, pegarDocumentoRecente, baixarBufferDocumento,
+  logChamada, ehCorrecao, extrairCorrecao
 });
 
 // Gera com o orcamento do contrato e valida completude: truncou
@@ -449,6 +457,18 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
 
     if (await tratarDownload(ctx)) return;
 
+    // Leitura em audio (clube do livro) e resposta curta falada.
+    // "Manda em audio: <pergunta>" segue pra conversa normal com a
+    // pergunta limpa e a saida sai falada no finalizar.
+    const pedidoLeitura = analisarPedidoLeitura(dados.texto);
+    if (pedidoLeitura && pedidoLeitura.acao === 'audio-curto' &&
+        pedidoLeitura.pergunta && !dados.textoCitado) {
+      dados.textoOriginalAudio = dados.texto;
+      dados.texto = pedidoLeitura.pergunta;
+      dados.responderEmAudio = true;
+      ctx.dados = dados;
+    } else if (await tratarLeitura(ctx)) return;
+
     // Conversa principal: foto, verificar link, resumo, obra, memoria,
     // leve/conceito/codigo e factual com base.
     ctx.instrucaoLinguagem = instrucaoLinguagem;
@@ -487,6 +507,7 @@ function classificarTipoChamada(dados) {
 
     if (temPossivelComandoVozPara(dados)) return { tipo: 'comando voz', recusado: false };
     if (boasVindas.ehPedidoBoasVindas(texto, dados)) return { tipo: 'boas-vindas', recusado: false };
+    if (analisarPedidoLeitura(texto)) return { tipo: 'leitura-audio', recusado: false };
     if (audioMod && letraMod) {
       const infoLog = pegarMusicaIdentificada(dados);
       if (infoLog && audioMod.analisarContinuacaoMusica(texto)) {

@@ -605,6 +605,7 @@ module.exports = {
   extrairTitulosDoTexto,
   prepararBaseResumo,
   detectarPedidoSecao,
+  localizarSecao,
   organizarResumo,
   montarPromptResumoEstrito,
   lerEResumirEstudo,

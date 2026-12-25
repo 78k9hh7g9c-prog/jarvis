@@ -3,7 +3,7 @@
 const { RECUSA_FONTE } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
 
 function criarFluxoConversa(deps) {
-  const { pistas, contratoMod, pegarMsgFotoCitada, fotoServico, obraMod, pegarUltimaObra, responderSinopseObra, montarContextoMemoria, assuntosMod, baseOficialPara, llm, busca, ehPedidoVerificarLink, prepararBaseFactual, ehPedidoResumoEstudo, memoriaSegura, curta, pegarMsgDocumentoCitada, pegarDocumentoRecente, resolverAlvoResumo, refinadorMod, resumoEstudoMod, baixarBufferDocumento, errosMod, logChamada, gerarComCompletude, enriquecerConsultaComContexto, financeiro, fatos, extrairCandidatoFato, montarEvidencia, temaSugeridoPara, sincronizarTemas, avisarDonaPV, temas, travas, identidade, invariantesMod, aplicarEmojiReserva, salvarTrocaCurta, registrarFioPV, extrairAssuntoPacote, pvMod, registrarOfertaPV, responder, definirPendente, apagarPendente, pendentes } = deps;
+  const { pistas, contratoMod, pegarMsgFotoCitada, fotoServico, obraMod, pegarUltimaObra, responderSinopseObra, montarContextoMemoria, assuntosMod, baseOficialPara, llm, busca, ehPedidoVerificarLink, prepararBaseFactual, ehPedidoResumoEstudo, memoriaSegura, curta, pegarMsgDocumentoCitada, pegarDocumentoRecente, resolverAlvoResumo, refinadorMod, resumoEstudoMod, baixarBufferDocumento, errosMod, logChamada, gerarComCompletude, enriquecerConsultaComContexto, financeiro, fatos, extrairCandidatoFato, montarEvidencia, temaSugeridoPara, sincronizarTemas, avisarDonaPV, temas, travas, identidade, invariantesMod, aplicarEmojiReserva, salvarTrocaCurta, registrarFioPV, extrairAssuntoPacote, pvMod, registrarOfertaPV, responder, definirPendente, apagarPendente, pendentes, falarTextoCurto } = deps;
   return { tratarConversaPrincipal, finalizarResposta };
 
 async function tratarConversaPrincipal(ctx) {
@@ -453,6 +453,14 @@ async function finalizarResposta(ctx) {
       });
     }
 
+    // "Manda em audio: <pergunta>": resposta curta sai falada; voz
+    // fora do ar cai em texto honesto dentro do proprio falar.
+    if (dados.responderEmAudio && falarTextoCurto && textoResposta.length <= 4500) {
+      await falarTextoCurto(sock, dados, textoResposta, msgOriginal);
+      if (pendente) apagarPendente(pendentes, chave);
+      await concluirAmpulheta();
+      return false;
+    }
     const resultado = await responder(sock, dados, textoResposta, msgOriginal); // Envia resposta ao WhatsApp
     if (resultado && resultado.respostaPendente) {
       definirPendente(pendentes, chave, resultado.respostaPendente); // Guarda continuacao caso resposta tenha sido dividida
