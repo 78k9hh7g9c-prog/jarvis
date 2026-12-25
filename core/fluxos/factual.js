@@ -34,7 +34,12 @@ function enriquecerConsultaComContexto(textoAtual, dados, historicoCurto) {
   // melhores praias do Brasil", 7 palavras) NAO ganha termos da
   // conversa anterior: contexto alheio polui a consulta e a busca
   // volta vazia, virando recusa de fonte sem motivo.
-  const pareceSeguimento = palavras.length <= 4
+  // Continuacao de recomendacao (resposta curta ao estilo que ele
+  // perguntou) tambem e seguimento: a consulta precisa do assunto
+  // do fio ("praias") + estilo atual, senao busca so o estilo.
+  const continuacaoRecomendacao = Boolean(dados && dados.contrato &&
+    dados.contrato.recomendacao && dados.contrato.continuacao);
+  const pareceSeguimento = continuacaoRecomendacao || palavras.length <= 4
     || /\b(e por que|por que|porque|e o que|e como|e onde|e quando|qual o motivo|disso|isso|ele|ela|eles|elas|esse|essa)\b/i.test(atual); // Identifica pergunta curta ou referencial
   if (!pareceSeguimento) return atual; // Mantem consulta direta quando ja e autossuficiente
 

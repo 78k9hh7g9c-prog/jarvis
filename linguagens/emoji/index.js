@@ -50,12 +50,15 @@ const CATEGORIAS = [
   { nome: 'entretenimento', abertura: '🎬', fechamento: '🍿', re: /sinopse|serie|filme|cinema|temporada|episodio|elenco|ator|atriz|netflix|streaming|anime|manga|quadrinhos|livro|romance|novela/ },
   { nome: 'musica', abertura: '🎶', fechamento: '🎧', re: /musica|cancao|album|banda|cantor|cantora|letra da|melodia|ritmo|show/ },
   { nome: 'ciencia', abertura: '🔭', fechamento: '🧪', re: /ciencia|cientifico|fisica|quimica|biologia|astronomia|planeta|universo|experimento|pesquisa cientifica|evolucao/ },
-  { nome: 'financeiro', abertura: '💰', fechamento: '📈', re: /dinheiro|preco|cotacao|acao|acoes|bolsa|investimento|juros|inflacao|banco central|credito|ativo|cripto|bitcoin|selic|ipca|dolar|euro|cambio|moeda|real frente|ptax/ },
+  { nome: 'viagem', abertura: '🏖️', fechamento: '✈️', re: /praia|praias|viagem|viajar|turismo|ferias|passeio|destino|hospedagem/ },
+  // \b nos termos curtos: "acao" dentro de "avaliacao" e "ativo" em
+  // "relativo" nao sao financeiro (resumo do IFBrM abria com 💰).
+  { nome: 'financeiro', abertura: '💰', fechamento: '📈', re: /dinheiro|preco|cotacao|\bacao\b|\bacoes\b|\bbolsa\b|investimento|juros|inflacao|banco central|\bcredito\b|\bativo\b|\bativos\b|cripto|bitcoin|selic|ipca|dolar|\beuro\b|cambio|moeda|real frente|ptax/ },
   { nome: 'humor', abertura: '😆', fechamento: '🤣', re: /piada|engracado|humor|zoeira|meme|kkkk|haha/ },
   { nome: 'aviso', abertura: '⚠️', fechamento: '🚨', re: /aviso|alerta|risco|perigo|cuidado|urgente|atencao/ },
   { nome: 'tecnologia', abertura: '💻', fechamento: '⚙️', re: /programacao|codigo|software|computador|internet|aplicativo|bug|erro de sistema|inteligencia artificial|\bia\b/ },
   { nome: 'matematica', abertura: '🧮', fechamento: '📐', re: /matematica|calculo|funcao|geometria|probabilidade|equacao|triangulo|angulo/ },
-  { nome: 'estudo', abertura: '📚', fechamento: '✏️', re: /estudo|conhecimento|leitura|aprendizado|escola|faculdade|prova|resumo do texto|artigo/ },
+  { nome: 'estudo', abertura: '📚', fechamento: '✏️', re: /estudo|conhecimento|leitura|aprendizado|escola|faculdade|prova|resumo|documento|sumario|\bpdf\b|artigo/ },
   { nome: 'saude', abertura: '🩺', fechamento: '💚', re: /saude|medico|doenca|sintoma|remedio|terapia|ansiedade|sono/ },
   { nome: 'emocao', abertura: '❤️', fechamento: '🌹', re: /emocao|sentimento|empatia|amor|tristeza|felicidade|relacao|escuta/ },
   { nome: 'tempo', abertura: '⏳', fechamento: '🕰️', re: /tempo|prazo|espera|horario|agenda|calendario/ },

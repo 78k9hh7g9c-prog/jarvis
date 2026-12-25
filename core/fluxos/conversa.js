@@ -330,9 +330,11 @@ async function tratarConversaPrincipal(ctx) {
           dados.semBase = true; dados.comBase = false;
           contextoInvariantes = { semBase: false, contradicoes: [], linksPermitidos: [], pista: 'leve' };
           textoResposta = await gerarComCompletude(
-            dados.texto +
+            dados.texto + contextoExtra +
             '\n[Recomendacao sem base]: a busca nao confirmou um ranking agora, entao NAO cite nome de lugar/produto/pessoa como se fosse o melhor e nao invente lista. ' +
-            'Diga em uma frase que nao confirmou o ranking nas fontes, ajude pelos criterios que importam pra escolher e pergunte o estilo/regiao que a pessoa prefere. Curto e direto.' +
+            (contratoAtual.continuacao
+              ? 'A pessoa ja respondeu o estilo/preferencia dela acima: NAO pergunte de novo. Diga em uma frase que nao confirmou o ranking nas fontes e ajude pelos criterios com essa preferencia. Curto e direto.'
+              : 'Diga em uma frase que nao confirmou o ranking nas fontes, ajude pelos criterios que importam pra escolher e pergunte o estilo/regiao que a pessoa prefere. Curto e direto.') +
             instrucaoLinguagem,
             dados, contratoAtual);
         } else if (!temBase && !consultaFinanceira) {

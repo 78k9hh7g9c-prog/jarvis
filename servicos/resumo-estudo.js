@@ -182,11 +182,55 @@ function prepararBaseResumo(texto, opcoes = {}) {
 function avisoAmostra(preparada) {
   if (!preparada || preparada.modo === 'completo') return '';
   if (preparada.modo === 'amostra') {
-    return 'Documento grande: resumi por amostra do comeco, meio e fim, entao pode faltar detalhe.';
+    return 'Documento grande: resumi por amostra do começo, meio e fim, então pode faltar detalhe.';
   }
-  return 'Documento grande: resumi pelo sumario/titulos' +
-    (preparada.modo === 'sumario+trechos' ? ' e trechos curtos de cada secao' : '') +
-    ', entao e uma sintese da estrutura, sem detalhe de cada parte.';
+  return 'Documento grande: resumi pelo sumário/títulos' +
+    (preparada.modo === 'sumario+trechos' ? ' e trechos curtos de cada seção' : '') +
+    ', então é uma síntese da estrutura, sem detalhe de cada parte.';
+}
+
+// Resumo organizado pra ler no celular: paragrafo curto por tema,
+// separado por linha em branco. Se o modelo devolver blocao corrido,
+// quebra deterministicamente agrupando sentencas, sem mudar conteudo
+// nem termos (so entra linha em branco entre grupos de frases).
+const TETO_PARAGRAFO_RESUMO = 300;
+
+function quebrarParagrafoLongo(paragrafo) {
+  const frases = paragrafo.match(/[^.!?…]+[.!?…]+["”)]?\s*/g) || [];
+  const resto = paragrafo.slice(frases.join('').length).trim();
+  if (resto) frases.push(resto);
+  if (frases.length < 3) return [paragrafo];
+  const grupos = [];
+  let atual = '';
+  for (const frase of frases) {
+    const f = frase.trim();
+    if (!f) continue;
+    if (atual && atual.length + 1 + f.length > TETO_PARAGRAFO_RESUMO) {
+      grupos.push(atual);
+      atual = f;
+    } else {
+      atual = atual ? atual + ' ' + f : f;
+    }
+  }
+  if (atual) grupos.push(atual);
+  return grupos.length > 1 ? grupos : [paragrafo];
+}
+
+function organizarResumo(texto) {
+  const bruto = String(texto || '').trim();
+  if (!bruto || bruto.includes('```')) return bruto;
+  const paragrafos = bruto.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const saida = [];
+  for (const paragrafo of paragrafos) {
+    // Topico/lista/subtitulo ja organizado fica como esta.
+    const linhas = paragrafo.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (linhas.length > 1 || /^[•\-*]/.test(paragrafo) || paragrafo.length <= TETO_PARAGRAFO_RESUMO) {
+      saida.push(linhas.join('\n'));
+    } else {
+      saida.push(...quebrarParagrafoLongo(paragrafo.replace(/\s+/g, ' ')));
+    }
+  }
+  return saida.join('\n\n');
 }
 
 function montarPromptResumoEstrito(baseTexto, origemRotulo, modo) {
@@ -195,7 +239,8 @@ function montarPromptResumoEstrito(baseTexto, origemRotulo, modo) {
     'Regras estritas anti-alucinacao:',
     '1. Use APENAS informacoes presentes no texto fornecido (titulos e trechos).',
     '2. NAO invente amostra, metodo, estatistica, data, autor ou conclusao que nao estejam no texto.',
-    '3. Os titulos sao mapa interno: NAO cite cada titulo e NAO faca lista titulo a titulo; junte os temas em texto corrido.',
+    '3. Os titulos sao mapa interno: NAO cite cada titulo e NAO faca lista titulo a titulo; junte os temas em sintese organizada.',
+    'Formato (WhatsApp, leitura no celular): paragrafos curtos separados por linha em branco, um tema por paragrafo; subtitulo curto em negrito (*Tema*) ou topicos com • so quando ajudar a organizar. Nada de blocao corrido, tabela, |, # ou ---.',
     '4. Quando um ponto nao constar no texto, escreva exatamente: Nao informado no material.',
     modo && modo.startsWith('sumario')
       ? '5. A base e o sumario/titulos' + (modo === 'sumario+trechos' ? ' com trechos curtos' : ' (sem o corpo das secoes)') + ': nao afirme conteudo alem do que os titulos/trechos mostram.'
@@ -233,7 +278,7 @@ async function gerarComTeto(resumirFn, textoBruto, opcoes = {}) {
         baseTexto: preparada.base, origem: opcoes.origem, link: opcoes.link,
         trechosBase: [preparada.base], modo: preparada.modo, tentativa
       });
-      return { resumo: String(resumo || '').trim(), preparada };
+      return { resumo: organizarResumo(resumo), preparada };
     } catch (e) {
       if (tentativa < 3 && ehErro413(e)) {
         limiteAtual = Math.max(600, Math.min(Math.floor(limiteAtual / 2), Math.floor(preparada.base.length / 2) || 600));
@@ -301,11 +346,11 @@ async function lerEResumirEstudo(entrada, opcoes = {}) {
           .map((t, i) => '[' + (i + 1) + '] ' + (t.titulo ? t.titulo + ': ' : '') + t.trecho)
           .join('\n\n');
         origem = 'busca_link';
-        aviso = 'Nao foi possivel ler o link diretamente (' + leitura.motivo + '); usando apenas trechos verificados encontrados.';
+        aviso = 'Não foi possível ler o link diretamente (' + leitura.motivo + '); usando apenas trechos verificados encontrados.';
       } else if (textoColado.length >= 120) {
         textoBase = textoColado;
         origem = 'texto_colado_fallback';
-        aviso = 'Nao consegui acessar o conteudo do link (' + leitura.motivo + '); resumi apenas o texto colado.';
+        aviso = 'Não consegui acessar o conteúdo do link (' + leitura.motivo + '); resumi apenas o texto colado.';
       } else {
         return {
           ok: false, resumo: '', trechosBase: [], origem: 'indisponivel',
@@ -319,7 +364,7 @@ async function lerEResumirEstudo(entrada, opcoes = {}) {
   } else {
     return {
       ok: false, resumo: '', trechosBase: [], origem: 'sem_conteudo',
-      aviso: 'Manda o link do estudo ou cola o texto que voce quer resumir. 🙄'
+      aviso: 'Manda o link do estudo ou cola o texto que você quer resumir. 🙄'
     };
   }
 
@@ -346,7 +391,7 @@ async function lerEResumirEstudo(entrada, opcoes = {}) {
 // Documento PDF enviado no WhatsApp ("resume isso" + arquivo).
 async function resumirBuffer(buffer, opcoes = {}) {
   let buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
-  if (!buf.length) return { ok: false, resumo: '', origem: 'documento', motivo: 'vazio', aviso: 'Nao consegui ler esse documento. Manda de novo ou cola o texto. 🙄' };
+  if (!buf.length) return { ok: false, resumo: '', origem: 'documento', motivo: 'vazio', aviso: 'Não consegui ler esse documento. Manda de novo ou cola o texto. 🙄' };
   if (buf.length > (opcoes.limiteBytes || LIMITE_BYTES)) {
     return { ok: false, resumo: '', origem: 'documento', motivo: 'arquivo_grande_demais', aviso: mensagemFalhaLeitura('arquivo_grande_demais') };
   }
@@ -383,6 +428,7 @@ module.exports = {
   amostrarTexto,
   extrairTitulosDoTexto,
   prepararBaseResumo,
+  organizarResumo,
   montarPromptResumoEstrito,
   lerEResumirEstudo,
   resumirBuffer

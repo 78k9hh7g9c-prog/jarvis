@@ -116,6 +116,22 @@ const RE_LEVE = /\b(o que (voce|vc|tu) acha|na sua opiniao|sua opiniao|voce pref
 // o ranking as fontes; sem base, conversa leve por criterios, sem
 // inventar ranking como fato e sem recusa seca de fonte.
 const RE_RECOMENDACAO = /\b(melhores|mais bonit\w+|mais famos\w+|mais bem avaliados?)\b|\b(me )?(indica|recomenda|sugere|indique|recomende|sugira)\b|\bvale a pena (visitar|conhecer|ir|comer|ficar)\b|\bonde (ir|comer|ficar|passear|viajar)\b|\bqual (e|eh) (o|a) melhor\b/;
+// Fio de recomendacao na janela recente: ele perguntou o estilo/
+// regiao pra indicar direito, ou a pessoa pediu recomendacao ha
+// pouco. Resposta curta depois disso e continuacao do fio.
+const RE_PERGUNTA_CRITERIOS = /\b(prefere|preferencia|estilo|regiao|agitada|tranquila|calma)\b/;
+function fioRecomendacao(janela) {
+  const recentes = (Array.isArray(janela) ? janela : []).slice(-6);
+  return recentes.some((msg) => {
+    const texto = normalizarFrase(String((msg && msg.texto) || ''));
+    if (!texto) return false;
+    if (msg.quem === 'bot') {
+      return /\?/.test(String(msg.texto || '')) && RE_PERGUNTA_CRITERIOS.test(texto) &&
+        /\b(praia|indicar|recomend|ranking|escolher|prefere)\b/.test(texto);
+    }
+    return RE_RECOMENDACAO.test(texto);
+  });
+}
 
 function montarContrato(tipo, extras = {}) {
   const detalhado = Boolean(extras.detalhado);
@@ -283,6 +299,20 @@ function classificarContratoInterno(texto, opcoes = {}) {
   if (RE_RECOMENDACAO.test(t) && !RE_ATUAL.test(t)) {
     return montarContrato('factual', {
       explicito: true, detalhado, recomendacao: true, motivo: 'recomendacao'
+    });
+  }
+  // 5d2) Resposta curta a pergunta de criterios que ELE fez na
+  // recomendacao sem base ("tu prefere praia agitada ou tranquila?")
+  // herda o fio de recomendacao: pesquisa/atribui ou ajuda por
+  // criterios, nunca factual duro com recusa seca. O fio sobrevive
+  // as recusas intermediarias (janela recente), mas intencao
+  // explicita atual (modulo/fato atual acima) continua vencendo.
+  const palavrasAtual = t.split(/\s+/).filter(Boolean);
+  if (palavrasAtual.length <= 12 && !RE_ATUAL.test(t) &&
+      !RE_FACTUAL_EXPLICITO.test(t) && fioRecomendacao(janela)) {
+    return montarContrato('factual', {
+      explicito: false, detalhado, recomendacao: true, continuacao: true,
+      incerto: true, motivo: 'recomendacao-continuacao'
     });
   }
   // 6) Fato atual/verificavel nomeado: exige fonte.

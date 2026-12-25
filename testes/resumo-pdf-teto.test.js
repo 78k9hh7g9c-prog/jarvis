@@ -51,7 +51,7 @@ test('PDF grande: base pelo sumario dentro do teto, sintese sem citar cada titul
   assert.match(promptVisto, /NAO cite cada titulo/);
   assert.match(promptVisto, /sintese corrida por temas/);
   assert.match(promptVisto, /Introducao/);
-  assert.match(r.aviso, /sumario\/titulos/);
+  assert.match(r.aviso, /sumário\/títulos/);
   assert.deepStrictEqual(r.trechosBase, []);
   assert.strictEqual(r.promptEstrito, '');
 });

@@ -77,9 +77,11 @@ stub('../assuntos/busca-factual', {
     return [];
   }
 });
+let janelaAtual = [{ remetente: 'x', nome: 'Alguém', texto: 'baixa essa musica rainbow israel' }];
+let trocasAtual = [{ quem: 'bot', texto: 'Achei a musica rainbow' }];
 stub('../memoria/curta', {
-  buscarJanela: () => [{ remetente: 'x', nome: 'Alguém', texto: 'baixa essa musica rainbow israel' }],
-  buscar: () => [{ quem: 'bot', texto: 'Achei a musica rainbow' }],
+  buscarJanela: () => janelaAtual,
+  buscar: () => trocasAtual,
   adicionarTroca: () => ({ ok: true }),
   limparGrupo: () => ({ ok: true }), limparTudo: () => ({ ok: true })
 });
@@ -205,4 +207,48 @@ test('grupo voz sem chamar continua silencio total', async () => {
       { key: { remoteJid: 'grupo@g.us', id: 'g1', fromMe: false }, message: { audioMessage: { mimetype: 'audio/ogg', seconds: 9, ptt: true } } });
     assert.strictEqual(enviadas.filter((e) => e.text).length, 0, JSON.stringify(enviadas));
   } finally { restaurar(); }
+});
+
+test('contrato: resposta curta ao estilo herda o fio de recomendacao', () => {
+  const janela = [
+    { quem: 'pessoa', texto: 'Quais são as melhores praias do Brasil?' },
+    { quem: 'bot', texto: 'Não confirmei um ranking nas fontes agora. Pra indicar direito: tu prefere praia agitada ou tranquila, e em qual região?' }
+  ];
+  const c = contrato.classificarContrato('praia calma, sem muita onda', { janela });
+  assert.strictEqual(c.tipo, 'factual');
+  assert.strictEqual(c.recomendacao, true);
+  assert.strictEqual(c.continuacao, true);
+  // Sem fio, frase solta nao vira recomendacao; fato duro segue duro.
+  const semFio = contrato.classificarContrato('praia calma, sem muita onda', { janela: [] });
+  assert.notStrictEqual(semFio.recomendacao, true);
+  const duro = contrato.classificarContrato('Quem foi Marie Curie?', { janela });
+  assert.strictEqual(duro.recomendacao, false);
+});
+
+test('continuacao do estilo por voz: sem recusa, consulta com o fio', async () => {
+  basePraias = true;
+  janelaAtual = [
+    { quem: 'pessoa', nome: 'Pessoa', texto: 'Quais são as melhores praias do Brasil?' },
+    { quem: 'bot', nome: 'Jarves', texto: 'Não confirmei um ranking nas fontes agora. Pra indicar direito: tu prefere praia agitada ou tranquila, e em qual região?' }
+  ];
+  trocasAtual = [
+    { quem: 'pessoa', texto: 'Quais são as melhores praias do Brasil?' },
+    { quem: 'bot', texto: 'Tu prefere praia agitada ou tranquila, e em qual região?' }
+  ];
+  const restaurar = mockWhisper('praia calma, sem muita onda');
+  try {
+    const enviadas = [];
+    consultasBusca.length = 0;
+    await orquestrar(sockFake(enviadas), dadosBase({ temAudio: true, audioPtt: true, duracaoAudio: 4 }), msgAudio);
+    const textos = enviadas.map((e) => e.text || '').join('\n');
+    assert.doesNotMatch(textos, /Não confirmei isso na fonte agora, então não vou inventar/, textos);
+    assert.match(textos, /Fernando de Noronha/, textos);
+    assert.ok(consultasBusca.some((c) => /praias/i.test(c) && /calma/i.test(c)),
+      'consulta com assunto do fio + estilo: ' + consultasBusca.join(' | '));
+    assert.ok(!textos.includes('💰'), 'emoji nao e financeiro: ' + textos.slice(0, 60));
+  } finally {
+    restaurar();
+    janelaAtual = [{ remetente: 'x', nome: 'Alguém', texto: 'baixa essa musica rainbow israel' }];
+    trocasAtual = [{ quem: 'bot', texto: 'Achei a musica rainbow' }];
+  }
 });
