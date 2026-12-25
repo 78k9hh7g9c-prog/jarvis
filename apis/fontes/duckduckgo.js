@@ -3,21 +3,7 @@
 
 const https = require('https'); // Cliente HTTPS nativo do Node.js
 const { LIMITE_TRECHO, cortarTrecho } = require('./tavily'); // Reutiliza o cortador unico de trechos
-
-// Remove tags HTML e decodifica entidades basicas
-function limparHtml(html) {
-  return String(html || '')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/\s+/g, ' ')
-    .trim(); // Devolve texto plano limpo
-}
+const { limparHtml } = require('./auxiliares'); // limparHtml unico das fontes
 
 // Decodifica URL de redirecionamento uddg do DuckDuckGo quando existir
 function resolverUrlDuckDuckGo(href) {

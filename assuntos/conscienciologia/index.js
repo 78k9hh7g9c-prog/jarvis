@@ -28,6 +28,7 @@ const DOMINIOS_OFICIAIS = ['conscienciologia.org.br', 'iipc.org'];
 const RE_ASSUNTO = /\b(conscienciologia|projeciologia|conscin|consciex|consciencial|iipc|projecao consciente|experiencia fora do corpo|parapsiquismo|holossoma|psicossoma|mentalsoma|bioenergia|tenepes|cosmoetica)\b/;
 
 const { normalizarSemCorte } = require('../../core/texto');
+const { comTeto } = require('../../apis/fontes/auxiliares'); // Teto unico por fonte
 
 function detectar(texto, contexto = {}) {
   const junto = [texto, contexto.citada || '', contexto.assunto || ''].join('\n');
@@ -48,10 +49,8 @@ function detectar(texto, contexto = {}) {
 async function buscarPrincipal(info, deps = {}) {
   if (typeof deps.buscarNosDominios !== 'function') return [];
   const timeoutMs = deps.timeoutMs || 3000;
-  const docs = await Promise.race([
-    Promise.resolve(deps.buscarNosDominios(info.consulta, info.dominios)).catch(() => []),
-    new Promise((r) => setTimeout(() => r([]), timeoutMs))
-  ]);
+  const docs = await comTeto(
+    deps.buscarNosDominios(info.consulta, info.dominios), timeoutMs, []);
   return (docs || []).slice(0, 3)
     .map((d) => ({ ...d, fonteOficial: true, assunto: 'conscienciologia' }));
 }

@@ -11,6 +11,7 @@ const { buscarNoDuckDuckGo } = require('../apis/fontes/duckduckgo'); // Fonte co
 const { buscarNaWikipedia } = require('../apis/fontes/wikipedia'); // Fonte enciclopedica Wikipedia
 const { lerLink } = require('../servicos/leitura-link'); // Leitura de link (HTML/texto/PDF) com anti-SSRF
 const assuntos = require('./index'); // Pastas de assuntos: fonte principal/cascata/precisao por tema
+const { comTeto } = require('../apis/fontes/auxiliares'); // Teto unico por fonte
 
 const MAX_TRECHOS_PROVA = 3; // Maximo de trechos retornados na busca factual
 
@@ -83,10 +84,6 @@ async function buscarParaProvar(termo, limite = MAX_TRECHOS_PROVA, opcoes = {}) 
   const fnTavily = deps.buscarNoTavily || buscarNoTavily;
   const fnDdg = deps.buscarNoDuckDuckGo || buscarNoDuckDuckGo;
   const fnWiki = deps.buscarNaWikipedia || buscarNaWikipedia;
-  const comTeto = (promessa) => Promise.race([
-    Promise.resolve(promessa).catch(() => null),
-    new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs))
-  ]);
   const buscarTavilyComRotacao = async (consulta, extras = {}) => {
     for (const chave of obterChavesTavily()) {
       const res = await fnTavily(consulta, chave,
@@ -118,7 +115,7 @@ async function buscarParaProvar(termo, limite = MAX_TRECHOS_PROVA, opcoes = {}) 
     };
     const oficiais = await comTeto(assuntos.buscarFontePrincipal(fontePreferida, {
       timeoutMs, buscarNosDominios, getJson: deps.getJson
-    }));
+    }), timeoutMs, null);
     if (oficiais && oficiais.length) {
       return consolidarItens([], oficiais, maxItens).slice(0, maxItens);
     }

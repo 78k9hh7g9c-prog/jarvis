@@ -6,6 +6,7 @@
 // teto ~3s por fonte), consolidada por quem chama.
 
 const { normalizarTexto } = require('../../core/texto');
+const { comTeto } = require('../../apis/fontes/auxiliares'); // Teto unico por fonte
 
 const PRECISAO = {
   conferir: [
@@ -35,15 +36,11 @@ async function buscarPrincipal(info, deps = {}) {
   const q = String((info && info.consulta) || '').trim();
   if (!q) return [];
   const timeoutMs = deps.timeoutMs || 3000;
-  const comTeto = (p) => Promise.race([
-    Promise.resolve(p).catch(() => null),
-    new Promise((r) => setTimeout(() => r(null), timeoutMs))
-  ]);
   const [tavily, ddg, wiki] = await Promise.all([
-    comTeto(deps.buscarTavily ? deps.buscarTavily(q) : []),
-    comTeto(deps.buscarDdg ? deps.buscarDdg(q) : []),
+    comTeto(deps.buscarTavily ? deps.buscarTavily(q) : [], timeoutMs, null),
+    comTeto(deps.buscarDdg ? deps.buscarDdg(q) : [], timeoutMs, null),
     pareceConsultaEnciclopedica(q) && deps.buscarWiki
-      ? comTeto(deps.buscarWiki(q))
+      ? comTeto(deps.buscarWiki(q), timeoutMs, null)
       : Promise.resolve([])
   ]);
   return [...(tavily || []), ...(ddg || []), ...(wiki || [])];

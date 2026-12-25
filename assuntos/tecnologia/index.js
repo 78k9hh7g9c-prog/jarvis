@@ -8,6 +8,7 @@
 
 const https = require('https');
 const { normalizarSemCorte } = require('../../core/texto');
+const { comTeto } = require('../../apis/fontes/auxiliares'); // Teto unico por fonte
 
 // Precisao do assunto: o que conferir na fonte e o que nao afirmar
 // sem base. Nome de pacote/funcao/versao/comando errado e o erro
@@ -175,20 +176,16 @@ async function buscarGithub(info, get) {
 async function buscarPrincipal(info, deps = {}) {
   const get = deps.getJson || getJson;
   const timeoutMs = deps.timeoutMs || 3000;
-  const comTeto = (p) => Promise.race([
-    Promise.resolve(p).catch(() => []),
-    new Promise((r) => setTimeout(() => r([]), timeoutMs))
-  ]);
   const [npm, pypi, github] = await Promise.all([
-    comTeto(buscarNpm(info, get)),
-    comTeto(buscarPypi(info, get)),
-    comTeto(buscarGithub(info, get))
+    comTeto(buscarNpm(info, get), timeoutMs, []),
+    comTeto(buscarPypi(info, get), timeoutMs, []),
+    comTeto(buscarGithub(info, get), timeoutMs, [])
   ]);
   const oficiais = [...npm, ...pypi, ...github].slice(0, 3);
   if (oficiais.length) return oficiais;
   if (typeof deps.buscarNosDominios === 'function') {
     const docs = await comTeto(deps.buscarNosDominios(
-      info.consulta + ' documentacao oficial', info.dominios));
+      info.consulta + ' documentacao oficial', info.dominios), timeoutMs, []);
     return (docs || []).slice(0, 3).map((d) => ({ ...d, fonteOficial: true, assunto: 'tecnologia' }));
   }
   return [];

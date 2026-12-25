@@ -12,16 +12,9 @@
 // exato em nenhuma, devolve null — nunca completa elenco/trama da cabeca.
 
 const { normalizar } = require('../../core/texto');
+const { limparHtml } = require('../../apis/fontes/auxiliares'); // limparHtml unico (forte)
 
 const TIMEOUT_MS = 15000;
-
-function limparHtml(texto) {
-  return String(texto || '')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
 async function fetchJson(fetchImpl, url, opcoes = {}) {
   const resp = await fetchImpl(url, { ...opcoes, signal: AbortSignal.timeout(TIMEOUT_MS) });
