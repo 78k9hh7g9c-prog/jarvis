@@ -232,8 +232,57 @@ async function refinarTrechos(consulta, trechosBrutos, opcoes = {}) {
       return a.posOriginal - b.posOriginal; // Mantem ordem original em empate
     }); // Ordena trechos por relevancia
 
+  // Relevancia minima: trecho que mal encosta na pergunta nao e
+  // base. Sem isso, Wikipedia sempre consultada devolve verbete
+  // vizinho ("jogo de ontem do time azul" -> Portuguesa) e a
+  // factual gera sem base de verdade em vez de recusar honesto.
+  // Melhor trecho precisa encostar de verdade: 2+ termos-chave
+  // (1 so em consulta de 1-2 termos). Metade seria rigor demais
+  // pra consulta enriquecida com fio, que traz termo a mais.
+  const minimoRelevancia = termosChave.length <= 2
+    ? termosChave.length : 2;
+  if (termosChave.length && (!ordenados.length ||
+      ordenados[0].score < minimoRelevancia)) {
+    const contradicoes = [];
+    const lacunas = identificarLacunas(consulta, [], contradicoes, termosChave);
+    return {
+      ok: false,
+      semBase: true,
+      trechos: [],
+      fatos: [],
+      inferencias: [],
+      contradicoes,
+      lacunas,
+      texto: formatarSaidaRefinada(consulta, [], [], [], contradicoes, lacunas)
+    };
+  }
+
+  // Pergunta temporal ("jogo de ontem", "hoje") com trecho sem
+  // nenhum marcador de tempo nao e base: verbete enciclopedico
+  // vizinho nao responde o que aconteceu ontem.
+  const temporais = termosChave.filter((t) =>
+    ['ontem', 'amanha'].includes(t)); // hoje/agora sao enchimento comum
+  if (temporais.length && ordenados.length) {
+    const melhor = normalizarTexto(
+      (ordenados[0].item.titulo || '') + ' ' + (ordenados[0].item.trecho || ''));
+    if (!temporais.some((t) => melhor.includes(t))) {
+      const contradicoes = [];
+      const lacunas = identificarLacunas(consulta, [], contradicoes, termosChave);
+      return {
+        ok: false,
+        semBase: true,
+        trechos: [],
+        fatos: [],
+        inferencias: [],
+        contradicoes,
+        lacunas,
+        texto: formatarSaidaRefinada(consulta, [], [], [], contradicoes, lacunas)
+      };
+    }
+  }
+
   const selecionados = ordenados
-    .filter((entry, idx) => idx === 0 || entry.score > 0 || termosChave.length === 0)
+    .filter((entry, idx) => idx === 0 || entry.score >= minimoRelevancia)
     .slice(0, maxItens)
     .map((entry, i) => ({
       indice: i + 1,

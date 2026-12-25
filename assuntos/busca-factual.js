@@ -12,6 +12,7 @@ const { buscarNaWikipedia } = require('../apis/fontes/wikipedia'); // Fonte enci
 const { lerLink } = require('../servicos/leitura-link'); // Leitura de link (HTML/texto/PDF) com anti-SSRF
 const assuntos = require('./index'); // Pastas de assuntos: fonte principal/cascata/precisao por tema
 const { comTeto } = require('../apis/fontes/auxiliares'); // Teto unico por fonte
+const { palavrasChave } = require('../core/texto'); // Consulta simplificada pro retry
 
 const MAX_TRECHOS_PROVA = 3; // Maximo de trechos retornados na busca factual
 
@@ -123,12 +124,22 @@ async function buscarParaProvar(termo, limite = MAX_TRECHOS_PROVA, opcoes = {}) 
   }
 
   // 2) Ultimo degrau: pasta de fontes gerais.
-  const gerais = await assuntos.buscarFontesGerais(q, {
+  const depsGerais = {
     timeoutMs,
     buscarTavily: (consulta) => buscarTavilyComRotacao(consulta),
     buscarDdg: (consulta) => fnDdg(consulta, { maxResultados: maxItens, timeoutMs }),
     buscarWiki: (consulta) => fnWiki(consulta, { maxResultados: maxItens, timeoutMs })
-  });
+  };
+  let gerais = await assuntos.buscarFontesGerais(q, depsGerais);
+  if (!gerais || !gerais.length) {
+    // Pergunta em frase pode voltar vazia de todas as fontes;
+    // tenta uma vez so com as palavras-chave antes de desistir.
+    // Sem base mesmo assim: recusa honesta continua (anti-invencao).
+    const simplificada = palavrasChave(q).join(' ');
+    if (simplificada && simplificada !== q.toLowerCase()) {
+      gerais = await assuntos.buscarFontesGerais(simplificada, depsGerais);
+    }
+  }
   return consolidarItens([], gerais || [], maxItens).slice(0, maxItens);
 }
 

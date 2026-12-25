@@ -39,11 +39,22 @@ async function buscarPrincipal(info, deps = {}) {
   const [tavily, ddg, wiki] = await Promise.all([
     comTeto(deps.buscarTavily ? deps.buscarTavily(q) : [], timeoutMs, null),
     comTeto(deps.buscarDdg ? deps.buscarDdg(q) : [], timeoutMs, null),
-    pareceConsultaEnciclopedica(q) && deps.buscarWiki
+    // Wikipedia sempre, em paralelo: e gratis e o portao
+    // enciclopedico deixava pergunta factual simples de fora
+    // ("qual e o maior estado do brasil", 7 palavras, sem
+    // gatilho) -- Tavily/DDG vazios viravam recusa sem fonte.
+    deps.buscarWiki
       ? comTeto(deps.buscarWiki(q), timeoutMs, null)
       : Promise.resolve([])
   ]);
-  return [...(tavily || []), ...(ddg || []), ...(wiki || [])];
+  const itens = [...(tavily || []), ...(ddg || []), ...(wiki || [])];
+  if (!itens.length) {
+    // Evidencia no console sem vazar a pergunta: qual fonte calou.
+    console.log('[busca] fontes gerais vazias: tavily=' +
+      (tavily || []).length + ' ddg=' + (ddg || []).length +
+      ' wiki=' + (wiki || []).length);
+  }
+  return itens;
 }
 
 module.exports = { PRECISAO, pareceConsultaEnciclopedica, buscarPrincipal };
