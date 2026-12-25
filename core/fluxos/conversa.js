@@ -162,12 +162,13 @@ async function tratarConversaPrincipal(ctx) {
             ? await resumoEstudoMod.resumirBuffer(bufferDoc, {
                 mimetype: docMeta.mimetype || 'application/pdf',
                 nomeArquivo: docMeta.fileName || 'documento.pdf',
+                pedido: dados.texto,
                 gerarResumo: gerarResumoEstudo
               })
             : { ok: false, aviso: 'Nao consegui baixar esse documento pra resumir. Manda de novo ou cola o texto. 🙄' };
           bufferDoc = null; // bruto apagado, so o resumo fica
         } else {
-          resEstudo = await resumoEstudoMod.lerEResumirEstudo(entradaEstudo, { gerarResumo: gerarResumoEstudo });
+          resEstudo = await resumoEstudoMod.lerEResumirEstudo(entradaEstudo, { gerarResumo: gerarResumoEstudo, pedido: dados.texto });
         }
 
         // Limpeza: texto bruto extraido nao fica guardado, so o resumo

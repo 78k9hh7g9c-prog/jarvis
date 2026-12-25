@@ -9,7 +9,7 @@
 // temas, sem citar cada titulo nem lista titulo a titulo.
 
 const { extrairLink } = require('./busca-midia');
-const { normalizar: normalizarChave, NOME_BOT_COM_DIGITOS } = require('../core/texto'); // Chave de titulo = canonica; nome do bot idem
+const { normalizar: normalizarChave, normalizarTexto, NOME_BOT_COM_DIGITOS } = require('../core/texto'); // Chave de titulo = canonica; nome do bot idem
 const { buscarParaProvar } = require('../assuntos/busca-factual');
 const { lerLink, htmlParaTexto, mensagemFalhaLeitura, interpretarConteudo, LIMITE_BYTES } = require('./leitura-link');
 
@@ -126,11 +126,173 @@ function trechoDaSecao(texto, titulo, teto) {
   return depois.slice(0, teto).trim();
 }
 
-// Base do resumo dentro do teto. modo: completo | sumario | amostra.
+// Pedido de capitulo/secao especifica ("capitulo um", "secao 1.2",
+// "parte sobre etica"): resume SO aquela parte, nunca o documento
+// inteiro fingindo que e o capitulo (print da Lu, 2026-12-25).
+const NUMEROS_EXTENSO = {
+  um: 1, uma: 1, primeiro: 1, primeira: 1, dois: 2, duas: 2, segundo: 2, segunda: 2,
+  tres: 3, terceiro: 3, terceira: 3, quatro: 4, quarto: 4, cinco: 5, quinto: 5,
+  seis: 6, sexto: 6, sete: 7, setimo: 7, oito: 8, oitavo: 8, nove: 9, nono: 9,
+  dez: 10, decimo: 10, onze: 11, doze: 12, treze: 13, catorze: 14, quatorze: 14,
+  quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20
+};
+const ROMANOS = ['', 'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x',
+  'xi', 'xii', 'xiii', 'xiv', 'xv', 'xvi', 'xvii', 'xviii', 'xix', 'xx'];
+const ROTULO_SECAO = { capitulo: 'capítulo', secao: 'seção', parte: 'parte', unidade: 'unidade', modulo: 'módulo' };
+
+function detectarPedidoSecao(pedido) {
+  const t = normalizarTexto(String(pedido || ''));
+  if (!t) return null;
+  const extenso = Object.keys(NUMEROS_EXTENSO).join('|');
+  const m = t.match(new RegExp('\\b(capitulo|secao|parte|unidade|modulo)\\s+(\\d+(?:\\.\\d+)*|' + extenso + ')\\b'));
+  if (m) {
+    const numero = /^\d/.test(m[2]) ? m[2] : String(NUMEROS_EXTENSO[m[2]]);
+    return { tipo: m[1], numero, rotulo: ROTULO_SECAO[m[1]] + ' ' + numero };
+  }
+  const tema = t.match(/\b(?:parte|secao|trecho|capitulo)\s+(?:sobre|de|do|da)\s+(.+)$/);
+  if (tema) {
+    const limpo = tema[1]
+      .replace(/\b(fazendo|faz|resume|resumir|resumo|pra mim|para mim|por favor)\b.*$/, '')
+      .replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+      .split(' ').slice(0, 6).join(' ');
+    if (limpo.length >= 3) return { tipo: 'parte', tema: limpo, rotulo: 'parte sobre ' + limpo };
+  }
+  return null;
+}
+
+// Numero do cabecalho de uma linha ("1 Introducao", "1.2 Metodo",
+// "Capitulo II - ..."), ou null. Linha de sumario (pontinhos +
+// pagina) nao e cabecalho do corpo.
+function numeroDoCabecalho(linha) {
+  const l = limparTitulo(linha);
+  if (!l || /\.{3,}/.test(String(linha || ''))) return null;
+  const t = normalizarTexto(l);
+  let m = t.match(/^(capitulo|secao|parte|unidade|modulo)\s+(\d+(?:\.\d+)*|[ivx]+)\b/);
+  if (m) {
+    const numero = /^\d/.test(m[2]) ? m[2] : String(ROMANOS.indexOf(m[2]) || '');
+    if (numero && numero !== '0') return { numero, principal: parseInt(numero, 10) };
+    return null;
+  }
+  m = t.match(/^(\d+(?:\.\d+)*)\.?\s+[-–—]?\s*[a-z]/);
+  if (m && l.length <= 110 && l.split(/\s+/).length <= 14 && !/[.!?;]$/.test(l)) {
+    return { numero: m[1], principal: parseInt(m[1], 10) };
+  }
+  return null;
+}
+
+// Fatia do corpo da secao pedida: do cabecalho dela ate o cabecalho
+// do proximo capitulo. Titulos do sumario/outline entram como mapa
+// das subsecoes. Sem localizar: null (quem chama avisa honesto).
+function localizarSecao(texto, titulos, secao) {
+  const bruto = String(texto || '');
+  const linhas = [];
+  let offset = 0;
+  for (const linha of bruto.split('\n')) {
+    linhas.push({ linha, inicio: offset });
+    offset += linha.length + 1;
+  }
+  const cabecalhos = [];
+  linhas.forEach(({ linha, inicio }, i) => {
+    const num = numeroDoCabecalho(linha);
+    if (num) cabecalhos.push({ ...num, titulo: limparTitulo(linha), inicio, indice: i });
+  });
+  const subtitulosDe = (principal) => (titulos || []).filter((titulo) => {
+    const num = numeroDoCabecalho(titulo);
+    return num && num.principal === principal;
+  });
+
+  if (secao.tema) {
+    const palavras = secao.tema.split(' ').filter((p) => p.length > 2);
+    const casaTema = (titulo) => {
+      const chave = normalizarChave(titulo);
+      return palavras.length && palavras.every((p) => chave.includes(p));
+    };
+    const cab = cabecalhos.find((c) => casaTema(c.titulo));
+    const tituloSumario = (titulos || []).find(casaTema);
+    if (!cab && !tituloSumario) return null;
+    if (!cab) {
+      const trecho = trechoDaSecao(bruto, tituloSumario, 4000);
+      return trecho ? { titulo: tituloSumario, subtitulos: [], trecho } : null;
+    }
+    const proximo = cabecalhos.find((c) => c.indice > cab.indice && c.principal !== cab.principal);
+    return {
+      titulo: cab.titulo,
+      subtitulos: subtitulosDe(cab.principal),
+      trecho: bruto.slice(cab.inicio, proximo ? proximo.inicio : undefined).trim()
+    };
+  }
+
+  const principalPedido = parseInt(secao.numero, 10);
+  const ehDaSecao = (c) => secao.numero.includes('.')
+    ? c.numero === secao.numero
+    : c.principal === principalPedido;
+  const candidatos = cabecalhos.filter(ehDaSecao);
+  // Cabecalho exato do capitulo ("1 ...") vence subsecao ("1.1 ...");
+  // entre iguais, prefere o do corpo, nao mencao no comeco (sumario).
+  const exatos = candidatos.filter((c) => c.numero === secao.numero);
+  const pool = exatos.length ? exatos : candidatos;
+  const cab = pool.find((c) => c.inicio > bruto.length * 0.15) || pool[0];
+  const tituloSumario = (titulos || []).find((titulo) => {
+    const num = numeroDoCabecalho(titulo);
+    return num && ehDaSecao(num);
+  });
+  if (!cab && !tituloSumario) return null;
+  if (!cab) {
+    const trecho = trechoDaSecao(bruto, tituloSumario, 4000);
+    return trecho ? { titulo: tituloSumario, subtitulos: subtitulosDe(principalPedido), trecho } : null;
+  }
+  const proximo = cabecalhos.find((c) => c.indice > cab.indice &&
+    (secao.numero.includes('.')
+      ? c.numero !== secao.numero && !c.numero.startsWith(secao.numero + '.')
+      : c.principal !== principalPedido));
+  return {
+    titulo: cab.titulo,
+    subtitulos: subtitulosDe(principalPedido),
+    trecho: bruto.slice(cab.inicio, proximo ? proximo.inicio : undefined).trim()
+  };
+}
+
+function avisoSecaoNaoLocalizada(secao) {
+  return 'Não localizei o ' + secao.rotulo + ' no material legível desse documento, ' +
+    'então não vou resumir o documento inteiro fingindo que é ele. ' +
+    'Quer que eu resuma o documento todo ou outra parte?';
+}
+
+// Base do resumo dentro do teto. modo: completo | sumario | amostra | secao.
 function prepararBaseResumo(texto, opcoes = {}) {
   const bruto = String(texto || '').trim();
   const limite = opcoes.limite || LIMITE_AMOSTRA_PDF;
   const ehPdf = opcoes.ehPdf === true;
+  if (opcoes.secao) {
+    const outlineSecao = Array.isArray(opcoes.outline) ? opcoes.outline.filter(Boolean) : [];
+    const titulosSecao = outlineSecao.length >= 3 ? outlineSecao : extrairTitulosDoTexto(bruto);
+    const localizada = localizarSecao(bruto, titulosSecao, opcoes.secao);
+    if (!localizada || !localizada.trecho) {
+      return {
+        base: '', modo: 'secao-nao-localizada', titulos: 0,
+        charsOriginal: bruto.length, secao: opcoes.secao, naoLocalizado: true
+      };
+    }
+    const cabecalho = 'TRECHO PEDIDO do documento: ' + opcoes.secao.rotulo +
+      (localizada.titulo ? ' — ' + localizada.titulo : '') +
+      '. Resuma SOMENTE esta parte; nao resuma o documento inteiro.\n';
+    const listaSub = localizada.subtitulos.length
+      ? 'Subsecoes desta parte (mapa interno):\n' +
+        localizada.subtitulos.map((t) => '- ' + t).join('\n') + '\n\n'
+      : '';
+    const restante = Math.max(400, limite - cabecalho.length - listaSub.length);
+    const corpo = localizada.trecho.length <= restante
+      ? localizada.trecho
+      : amostrarTexto(localizada.trecho, restante);
+    return {
+      base: (cabecalho + listaSub + corpo).slice(0, limite),
+      modo: 'secao',
+      titulos: localizada.subtitulos.length,
+      charsOriginal: bruto.length,
+      secao: opcoes.secao,
+      tituloSecao: localizada.titulo || ''
+    };
+  }
   if (!ehPdf) {
     return { base: amostrarTexto(bruto, Math.min(limite, LIMITE_TEXTO_ESTUDO)), modo: bruto.length > LIMITE_TEXTO_ESTUDO ? 'amostra' : 'completo', titulos: 0, charsOriginal: bruto.length };
   }
@@ -181,6 +343,12 @@ function prepararBaseResumo(texto, opcoes = {}) {
 
 function avisoAmostra(preparada) {
   if (!preparada || preparada.modo === 'completo') return '';
+  if (preparada.modo === 'secao-nao-localizada') return avisoSecaoNaoLocalizada(preparada.secao);
+  if (preparada.modo === 'secao') {
+    return 'Resumo do ' + preparada.secao.rotulo +
+      (preparada.tituloSecao ? ' — *' + preparada.tituloSecao + '*' : '') +
+      ': só essa parte do documento, pelo sumário/títulos e trechos dela.';
+  }
   if (preparada.modo === 'amostra') {
     return 'Documento grande: resumi por amostra do começo, meio e fim, então pode faltar detalhe.';
   }
@@ -233,13 +401,18 @@ function organizarResumo(texto) {
   return saida.join('\n\n');
 }
 
-function montarPromptResumoEstrito(baseTexto, origemRotulo, modo) {
+function montarPromptResumoEstrito(baseTexto, origemRotulo, modo, secao) {
+  const ehSecao = modo === 'secao' && secao;
   return [
-    'Resuma o material de estudo abaixo em portugues claro e direto, em sintese corrida por temas.',
+    ehSecao
+      ? 'Resuma SOMENTE o ' + secao.rotulo + ' do documento, a partir do trecho abaixo, em portugues claro e direto. NAO resuma o documento inteiro.'
+      : 'Resuma o material de estudo abaixo em portugues claro e direto, em sintese corrida por temas.',
     'Regras estritas anti-alucinacao:',
     '1. Use APENAS informacoes presentes no texto fornecido (titulos e trechos).',
     '2. NAO invente amostra, metodo, estatistica, data, autor ou conclusao que nao estejam no texto.',
-    '3. Os titulos sao mapa interno: NAO cite cada titulo e NAO faca lista titulo a titulo; junte os temas em sintese organizada.',
+    ehSecao
+      ? '3. As subsecoes sao mapa interno desta parte: NAO cite cada titulo e NAO faca lista titulo a titulo; junte os temas do ' + secao.rotulo + ' em sintese organizada.'
+      : '3. Os titulos sao mapa interno: NAO cite cada titulo e NAO faca lista titulo a titulo; junte os temas em sintese organizada.',
     'Formato (WhatsApp, leitura no celular): paragrafos curtos separados por linha em branco, um tema por paragrafo; subtitulo curto em negrito (*Tema*) ou topicos com • so quando ajudar a organizar. Nada de blocao corrido, tabela, |, # ou ---.',
     '4. Quando um ponto nao constar no texto, escreva exatamente: Nao informado no material.',
     modo && modo.startsWith('sumario')
@@ -263,8 +436,10 @@ async function gerarComTeto(resumirFn, textoBruto, opcoes = {}) {
   const limite = opcoes.limite || LIMITE_AMOSTRA_PDF;
   let limiteAtual = limite;
   let preparada = prepararBaseResumo(textoBruto, { ...opcoes, limite });
+  // Capitulo pedido nao localizado: avisa honesto sem chamar o modelo.
+  if (preparada.naoLocalizado) return { resumo: '', preparada };
   for (let tentativa = 1; tentativa <= 3; tentativa++) {
-    const prompt = montarPromptResumoEstrito(preparada.base, opcoes.origemRotulo || opcoes.origem || 'estudo', preparada.modo);
+    const prompt = montarPromptResumoEstrito(preparada.base, opcoes.origemRotulo || opcoes.origem || 'estudo', preparada.modo, preparada.secao);
     console.log('[RESUMO] origem=' + (opcoes.origem || 'estudo') + ' modo=' + preparada.modo +
       ' titulos=' + preparada.titulos + ' charsAmostra=' + preparada.base.length +
       ' charsPrompt=' + prompt.length +
@@ -368,16 +543,17 @@ async function lerEResumirEstudo(entrada, opcoes = {}) {
     };
   }
 
+  const secao = detectarPedidoSecao(opcoes.pedido || bruto);
   if (!resumirFn) {
-    const preparada = prepararBaseResumo(textoBase, { ehPdf, outline });
+    const preparada = prepararBaseResumo(textoBase, { ehPdf, outline, secao });
     return {
-      ok: true, resumo: '', trechosBase: [preparada.base],
-      promptEstrito: montarPromptResumoEstrito(preparada.base, link || origem, preparada.modo),
+      ok: true, resumo: '', trechosBase: preparada.base ? [preparada.base] : [],
+      promptEstrito: preparada.naoLocalizado ? '' : montarPromptResumoEstrito(preparada.base, link || origem, preparada.modo, preparada.secao),
       origem, aviso: [aviso, avisoAmostra(preparada)].filter(Boolean).join(' ')
     };
   }
   const { resumo, preparada } = await gerarComTeto(resumirFn, textoBase, {
-    ehPdf, outline, origem, origemRotulo: link || origem, link, metricasPdf
+    ehPdf, outline, origem, origemRotulo: link || origem, link, metricasPdf, secao
   });
   // Depois de resumir, o texto bruto nao fica retido no resultado.
   textoBase = '';
@@ -403,15 +579,15 @@ async function resumirBuffer(buffer, opcoes = {}) {
   const origem = 'documento_' + leitura.tipo;
   const ehPdf = leitura.tipo === 'pdf';
   if (typeof opcoes.gerarResumo !== 'function') {
-    const preparada = prepararBaseResumo(leitura.texto, { ehPdf, outline: leitura.outline });
+    const preparada = prepararBaseResumo(leitura.texto, { ehPdf, outline: leitura.outline, secao: detectarPedidoSecao(opcoes.pedido) });
     return {
-      ok: true, resumo: '', trechosBase: [preparada.base],
-      promptEstrito: montarPromptResumoEstrito(preparada.base, origem, preparada.modo),
+      ok: true, resumo: '', trechosBase: preparada.base ? [preparada.base] : [],
+      promptEstrito: preparada.naoLocalizado ? '' : montarPromptResumoEstrito(preparada.base, origem, preparada.modo, preparada.secao),
       origem, aviso: avisoAmostra(preparada)
     };
   }
   const { resumo, preparada } = await gerarComTeto(opcoes.gerarResumo, leitura.texto, {
-    ehPdf, outline: leitura.outline, origem, origemRotulo: origem, metricasPdf: leitura.metricas || null
+    ehPdf, outline: leitura.outline, origem, origemRotulo: origem, metricasPdf: leitura.metricas || null, secao: detectarPedidoSecao(opcoes.pedido)
   });
   leitura.texto = ''; // texto bruto apagado, so o resumo fica
   return {
@@ -428,6 +604,7 @@ module.exports = {
   amostrarTexto,
   extrairTitulosDoTexto,
   prepararBaseResumo,
+  detectarPedidoSecao,
   organizarResumo,
   montarPromptResumoEstrito,
   lerEResumirEstudo,

@@ -79,10 +79,27 @@ function converterMarkdownCru(texto) {
 
 // **negrito** vira *negrito* e __italico__ vira _italico_.
 // Destaque que o modelo fez no meio da explicacao e mantido.
+// Subtitulo aberto e nao fechado ("**Deficiencia como questao
+// social" no print da Lu) tambem vira negrito do WhatsApp, fechando
+// no fim da linha; residuo **/__ colado em palavra some. Operador
+// com espacos ("2 ** 3") nao e markdown e fica.
 function converterNegritoItalico(texto) {
   let saida = String(texto || '');
   saida = saida.replace(/\*\*([^*]+)\*\*/g, '*$1*');
   saida = saida.replace(/__([^_]+)__/g, '_$1_');
+  saida = saida.split('\n').map((linha) => {
+    const aberto = linha.match(/^(\s*(?:[-•]\s*)?)\*\*(.+?)\s*$/);
+    if (aberto && aberto[2].length <= 90 && !/[.!?;]$/.test(aberto[2])) {
+      return aberto[1] + '*' + aberto[2].trim() + '*';
+    }
+    const abertoItalico = linha.match(/^(\s*(?:[-•]\s*)?)__(.+?)\s*$/);
+    if (abertoItalico && abertoItalico[2].length <= 90 && !/[.!?;]$/.test(abertoItalico[2])) {
+      return abertoItalico[1] + '_' + abertoItalico[2].trim() + '_';
+    }
+    return linha;
+  }).join('\n');
+  saida = saida.replace(/\*\*(?=\S)|(?<=\S)\*\*/g, '');
+  saida = saida.replace(/__(?=\S)|(?<=\S)__/g, '');
   return saida;
 }
 

@@ -38,6 +38,21 @@ test('codigo protegido com | e # dentro fica intacto', () => {
   assert.match(saida, /`a \| b`/);
 });
 
+test('**negrito** e __italico__ viram WhatsApp, mesmo sem fechar (print da Lu)', () => {
+  assert.strictEqual(ajustarFormatacao('**Deficiência como questão social'),
+    '*Deficiência como questão social*');
+  assert.match(ajustarFormatacao('**Titulo** e __italico__ no meio.'),
+    /\*Titulo\* e _italico_ no meio\./);
+  assert.strictEqual(ajustarFormatacao('__Subtitulo aberto'), '_Subtitulo aberto_');
+  // Residuo colado em palavra some; operador com espacos fica.
+  assert.ok(!ajustarFormatacao('texto **solto no meio da frase').includes('**'));
+  assert.strictEqual(ajustarFormatacao('2 ** 3 e potencia.'), '2 ** 3 e potencia.');
+  // Codigo com ** dentro fica intacto.
+  const codigo = 'Olha:\n\n```\nconst x = a ** b;\n**nao e negrito**\n```';
+  assert.match(ajustarFormatacao(codigo), /const x = a \*\* b;/);
+  assert.match(ajustarFormatacao(codigo), /\*\*nao e negrito\*\*/);
+});
+
 test('texto comum e letra sem markdown cru nao mudam', () => {
   const letra = 'Evidencias de amor\nnao da pra esconder\nde ninguem';
   assert.strictEqual(ajustarFormatacao(letra), letra);
