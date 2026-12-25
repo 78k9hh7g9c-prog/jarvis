@@ -64,10 +64,11 @@ const MENU_FUNCOES = [
   '• Cotação e dado financeiro: "quanto tá o dólar?" ou "quanto tá a PETR4?" — cotação sim, recomendação de compra ou venda não 😆',
   '',
   '*Grupo*',
-  '• Boas-vindas a quem chegou: "dá boas-vindas a @pessoa" que eu mando a cartinha',
+  '• Boas-vindas a quem chegou (se pedirem): "dá boas-vindas a @pessoa" que eu mando a cartinha',
   '• Continuar no PV: "continua no meu PV" e eu levo o fio pra lá',
   '',
-  'No grupo é só chamar pelo nome; no PV, é só pedir. Pode chamar. 🙄'
+  'No grupo é só chamar pelo nome; no PV, é só pedir. Pode chamar. 🙄',
+  '(Tudo isso também faço no PV)'
 ].join('\n');
 
 // Gatilhos do menu, texto ja normalizado e sem o nome do bot.

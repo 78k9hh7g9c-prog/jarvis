@@ -31,7 +31,9 @@ test('menu e topico por topico com bullet, sem agenda/detetive', () => {
   assert.match(MENU_FUNCOES, /ler livro em áudio/i);
   assert.match(MENU_FUNCOES, /cotação/i);
   assert.doesNotMatch(MENU_FUNCOES, /agenda|detetive/i);
-  assert.match(linhas[linhas.length - 1], /Pode chamar/);
+  assert.match(MENU_FUNCOES, /Boas-vindas a quem chegou \(se pedirem\)/);
+  assert.strictEqual(linhas[linhas.length - 1], '(Tudo isso também faço no PV)');
+  assert.match(linhas[linhas.length - 2], /Pode chamar/);
 });
 
 test('PV e grupo chamando recebem o menu; grupo sem chamar, silencio', async () => {
