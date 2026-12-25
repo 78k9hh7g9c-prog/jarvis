@@ -1,11 +1,20 @@
 // core/llm.js
-// Camada de resposta textual via Groq com rotacao de chaves (chave 3 primeiro, depois chave 2 e chave 1).
+// Cliente Groq unico do Jarves: conversa, foto (visao) e letra
+// (transcricao + traducao) passam por aqui, sem fila/URL duplicadas
+// nos servicos. Ordem das chaves e DINAMICA (decisao de Bun,
+// 2026-12-25): maior folga de tokens do minuto primeiro, para nao
+// estourar cota; empate = menos tokens usados hoje; empate = ordem
+// base do fluxo (conversa/letra 3-2-1, foto 2-1-3). A folga vem dos
+// cabecalhos x-ratelimit-* que a Groq manda em toda resposta e o uso
+// do dia soma o usage.total_tokens; tudo em RAM, sem sondagem extra
+// e sem espera nova: so ordenacao local de 3 chaves.
 
 const config = require('../config/config'); // Configuracoes centrais do projeto
 const { registrarErro } = require('../servicos/erros'); // Registro centralizado de falhas
 
-const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'; // Endpoint de chat completions da Groq
-const GROQ_TIMEOUT_MS = Number(process.env.GROQ_TIMEOUT_MS) > 0 ? Number(process.env.GROQ_TIMEOUT_MS) : 60000; // Prazo maximo por chamada a Groq
+const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions'; // Endpoint de chat completions da Groq
+const GROQ_TRANSCRICAO_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'; // Endpoint de transcricao da Groq
+const GROQ_TIMEOUT_MS = Number(process.env.GROQ_TIMEOUT_MS) > 0 ? Number(process.env.GROQ_TIMEOUT_MS) : 60000; // Prazo maximo por chamada de conversa a Groq
 const FUSO_HORARIO = 'America/Recife'; // Fuso horario padrao de operacao
 
 let PERSONALIDADE = ''; // Instrucao de personalidade carregada externamente
@@ -30,86 +39,288 @@ function pegarDataAtual() {
   }); // Formata data e hora locais
 }
 
-// Monta a lista de chaves da Groq priorizando GROQ_API_KEY_3, depois GROQ_API_KEY_2 e GROQ_API_KEY
-function obterChavesGroqOrdenadas(ordem = '3-2-1') {
-  const k1 = String(process.env.GROQ_API_KEY || config.groqKey || '').trim(); // Chave 1
-  const k2 = String(process.env.GROQ_API_KEY_2 || '').trim(); // Chave 2
-  const k3 = String(process.env.GROQ_API_KEY_3 || '').trim(); // Chave 3
-  const extras = Array.isArray(config.groqKeys) ? config.groqKeys.map((k) => String(k || '').trim()) : []; // Chaves adicionais configuradas
+// --- Estado de folga/uso por chave (numero) e modelo, so em RAM ---
+// Nunca guarda nem loga o valor da chave: so o numero 1/2/3.
+const estadoPorChaveModelo = new Map();
 
-  const baseOrdem = ordem === '1-2-3' ? [k1, k2, k3] : [k3, k2, k1]; // Define ordem principal solicitada
-  const fila = []; // Lista final sem duplicatas
-  for (const chave of [...baseOrdem, ...extras]) {
-    if (chave && !fila.includes(chave)) {
-      fila.push(chave); // Preserva ordem estrita de prioridade
-    }
-  }
-  return fila; // Devolve chaves prontas para rotacao
+function diaAtual() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: FUSO_HORARIO });
 }
 
-// Envia mensagens para a Groq tentando cada chave na ordem definida ate obter resposta valida
-async function chamarGroq(mensagens, opcoes = {}) {
-  const chaves = obterChavesGroqOrdenadas(opcoes.ordem || '3-2-1'); // Obtem fila priorizada de chaves
-  if (!chaves.length) {
-    throw new Error('Nenhuma chave da Groq configurada.'); // Falha clara quando nao ha credencial
+function estadoDe(numero, modelo) {
+  const chaveMapa = modelo + '|' + numero;
+  let estado = estadoPorChaveModelo.get(chaveMapa);
+  if (!estado) {
+    estado = {
+      numero,
+      restantesTokens: null, // Folga do minuto (x-ratelimit-remaining-tokens)
+      limiteTokens: null, // Teto do minuto (x-ratelimit-limit-tokens)
+      resetTokensEm: 0, // Quando a folga do minuto renova
+      restantesPedidos: null, // Pedidos restantes no dia
+      resetPedidosEm: 0,
+      usadosHoje: 0, // Soma local de usage.total_tokens do dia
+      dia: diaAtual(),
+      cooldownAte: 0 // Descanso apos 429 (retry-after/reset)
+    };
+    estadoPorChaveModelo.set(chaveMapa, estado);
   }
+  const hoje = diaAtual();
+  if (estado.dia !== hoje) { // Virada de dia zera o contador local
+    estado.dia = hoje;
+    estado.usadosHoje = 0;
+  }
+  return estado;
+}
 
-  const charsMensagens = mensagens.reduce((n, m) => n + String((m && m.content) || '').length, 0);
-  const maxTokens = Number(opcoes.maxTokens) > 0 ? Number(opcoes.maxTokens) : 3000;
-  // Log so de tamanhos/modelo (sem conteudo nem chave): diagnostico de 413/429.
-  console.log('[GROQ] modelo=' + (config.groqModel || 'openai/gpt-oss-120b') +
-    ' charsMensagens=' + charsMensagens + ' tokensEst=' + Math.ceil(charsMensagens / 2.5) +
-    ' maxTokens=' + maxTokens + ' totalEst=' + (Math.ceil(charsMensagens / 2.5) + maxTokens));
-  let ultimoErro = null; // Guarda ultimo erro ocorrido durante a rotacao
-  for (let i = 0; i < chaves.length; i++) {
-    const chave = chaves[i]; // Seleciona chave atual da fila
+// Duracao no formato da Groq ("7.66s", "2m59.56s", "1h2m3s") -> ms.
+function duracaoGroqMs(valor) {
+  const texto = String(valor || '').trim();
+  if (!texto) return 0;
+  if (/^\d+(\.\d+)?$/.test(texto)) return Math.round(Number(texto) * 1000); // Segundos puros (retry-after)
+  let ms = 0;
+  let achou = false;
+  for (const parte of texto.matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/g)) {
+    achou = true;
+    const n = Number(parte[1]);
+    if (parte[2] === 'h') ms += n * 3600000;
+    else if (parte[2] === 'm') ms += n * 60000;
+    else if (parte[2] === 's') ms += n * 1000;
+    else ms += n;
+  }
+  return achou ? Math.round(ms) : 0;
+}
+
+function cabecalho(resp, nome) {
+  try {
+    return resp && resp.headers && typeof resp.headers.get === 'function'
+      ? resp.headers.get(nome) : null;
+  } catch { return null; }
+}
+
+function numeroCabecalho(resp, nome) {
+  const bruto = cabecalho(resp, nome);
+  const n = Number(bruto);
+  return bruto !== null && bruto !== '' && Number.isFinite(n) ? n : null;
+}
+
+// Aprende folga/reset da resposta (sucesso ou erro) e o uso do dia.
+function registrarRespostaGroq(estado, resp, dados) {
+  const agora = Date.now();
+  const restantesTokens = numeroCabecalho(resp, 'x-ratelimit-remaining-tokens');
+  const limiteTokens = numeroCabecalho(resp, 'x-ratelimit-limit-tokens');
+  const restantesPedidos = numeroCabecalho(resp, 'x-ratelimit-remaining-requests');
+  if (restantesTokens !== null) estado.restantesTokens = restantesTokens;
+  if (limiteTokens !== null) estado.limiteTokens = limiteTokens;
+  const resetTokens = duracaoGroqMs(cabecalho(resp, 'x-ratelimit-reset-tokens'));
+  if (resetTokens > 0) estado.resetTokensEm = agora + resetTokens;
+  if (restantesPedidos !== null) estado.restantesPedidos = restantesPedidos;
+  const resetPedidos = duracaoGroqMs(cabecalho(resp, 'x-ratelimit-reset-requests'));
+  if (resetPedidos > 0) estado.resetPedidosEm = agora + resetPedidos;
+  const uso = dados && dados.usage && Number(dados.usage.total_tokens);
+  if (Number.isFinite(uso) && uso > 0) estado.usadosHoje += uso;
+  if (resp && resp.status === 429) {
+    // Descanso pelo retry-after; sem ele, pelo reset dos tokens.
+    const espera = duracaoGroqMs(cabecalho(resp, 'retry-after')) || resetTokens;
+    if (espera > 0) estado.cooldownAte = Math.max(estado.cooldownAte, agora + espera);
+  }
+}
+
+// Folga conhecida agora: passado o reset, volta ao teto conhecido.
+// Desconhecida (inicio/reinicio) = null e entra na ordem base,
+// aprendendo a cada resposta, sem chamada de sondagem.
+function folgaTokens(estado, agora) {
+  if (estado.restantesTokens === null) return null;
+  if (estado.resetTokensEm && agora >= estado.resetTokensEm) {
+    return estado.limiteTokens !== null ? estado.limiteTokens : null;
+  }
+  return estado.restantesTokens;
+}
+
+// As 3 chaves com numero, sem duplicar valor (mesmo valor em dois
+// slots e a mesma conta: fica o slot que vem primeiro na base).
+function chavesComNumero(ordemBase) {
+  const valores = {
+    1: String(process.env.GROQ_API_KEY || config.groqKey || '').trim(),
+    2: String(process.env.GROQ_API_KEY_2 || '').trim(),
+    3: String(process.env.GROQ_API_KEY_3 || '').trim()
+  };
+  const fila = [];
+  for (const numero of ordemBase) {
+    const valor = valores[numero];
+    if (valor && !fila.some((c) => c.valor === valor)) fila.push({ numero, valor });
+  }
+  return fila;
+}
+
+// Ordena a fila: viaveis (sem cooldown e com folga pro pedido)
+// primeiro, por maior folga, menos uso hoje e ordem base. Folga
+// desconhecida conta como cheia para explorar e aprender; se nada
+// e viavel, tenta mesmo assim na mesma ordem (sem esperar reset).
+function ordenarFila(chaves, modelo, estimativaTokens) {
+  const agora = Date.now();
+  const itens = chaves.map((chave, indiceBase) => {
+    const estado = estadoDe(chave.numero, modelo);
+    const folga = folgaTokens(estado, agora);
+    const viavel = estado.cooldownAte <= agora &&
+      (folga === null || folga >= estimativaTokens);
+    return { ...chave, estado, folga, viavel, indiceBase };
+  });
+  const comparar = (a, b) => {
+    const folgaA = a.folga === null ? Infinity : a.folga;
+    const folgaB = b.folga === null ? Infinity : b.folga;
+    if (folgaB !== folgaA) return folgaB - folgaA; // Maior folga primeiro
+    if (a.estado.usadosHoje !== b.estado.usadosHoje) {
+      return a.estado.usadosHoje - b.estado.usadosHoje; // Menos uso hoje
+    }
+    return a.indiceBase - b.indiceBase; // Ordem base do fluxo
+  };
+  const viaveis = itens.filter((i) => i.viavel).sort(comparar);
+  const resto = itens.filter((i) => !i.viavel).sort(comparar);
+  return [...viaveis, ...resto];
+}
+
+function logTentativa(fluxo, item) {
+  // So numero da chave, folga e uso: nunca o valor da chave.
+  console.log('[GROQ] fluxo=' + fluxo + ' chave=' + item.numero +
+    ' folgaTokens=' + (item.folga === null ? '?' : item.folga) +
+    ' pedidosDia=' + (item.estado.restantesPedidos === null ? '?' : item.estado.restantesPedidos) +
+    ' usadosHoje=' + item.estado.usadosHoje);
+}
+
+// Nucleo unico: tenta as chaves na ordem dinamica ate o validador do
+// fluxo aceitar a resposta. Erros/mensagens de cada fluxo chegam por
+// opcoes.mensagens para o comportamento visivel nao mudar.
+async function executarGroq(opcoes) {
+  const ordemBase = opcoes.ordemBase || [3, 2, 1];
+  const chaves = chavesComNumero(ordemBase);
+  if (!chaves.length) throw new Error(opcoes.mensagens.semChave);
+  const fila = ordenarFila(chaves, opcoes.modelo, opcoes.estimativaTokens || 0);
+  let ultimoErro = null;
+  for (let i = 0; i < fila.length; i++) {
+    const item = fila[i];
+    // Reserva otimista da estimativa na folga conhecida: rajada
+    // paralela nao manda tudo pra mesma chave; o cabecalho da
+    // resposta corrige o numero em seguida.
+    if (item.estado.restantesTokens !== null && opcoes.estimativaTokens > 0) {
+      item.estado.restantesTokens = Math.max(0, item.estado.restantesTokens - opcoes.estimativaTokens);
+    }
+    logTentativa(opcoes.fluxo, item);
     try {
-      const res = await fetch(GROQ_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + chave
-        },
-        body: JSON.stringify({
-          model: config.groqModel || 'openai/gpt-oss-120b',
-          messages: mensagens,
-          temperature: 0.7,
-          max_tokens: maxTokens
-        }),
-        signal: AbortSignal.timeout(GROQ_TIMEOUT_MS) // Nao trava a conversa se a Groq pendurar
-      }); // Envia requisicao ao endpoint da Groq
-
-      if (res.status === 401 || res.status === 429) {
-        ultimoErro = new Error('Groq chave falhou na posicao ' + (i + 1) + ': ' + res.status); // Registra falha de autenticacao ou limite de tokens
-        continue; // Passa para a proxima chave (ex.: da chave 3 para a chave 2)
+      const requisicao = opcoes.montarRequisicao(item.valor);
+      const resp = await fetch(opcoes.url, {
+        ...requisicao,
+        signal: AbortSignal.timeout(opcoes.timeoutMs)
+      });
+      if (resp.status === 401 || resp.status === 429) {
+        registrarRespostaGroq(item.estado, resp, null);
+        ultimoErro = new Error(opcoes.mensagens.chaveFalhou(resp.status, i + 1));
+        continue;
       }
-
-      if (!res.ok) {
-        console.log('[GROQ] posicao=' + (i + 1) + ' status=' + res.status +
-          ' modelo=' + (config.groqModel || 'openai/gpt-oss-120b') + ' charsMensagens=' + charsMensagens + ' maxTokens=' + maxTokens);
-        ultimoErro = new Error('Groq erro HTTP na posicao ' + (i + 1) + ': ' + res.status); // Registra erro HTTP da resposta
-        continue; // Tenta proxima chave disponivel
+      if (!resp.ok) {
+        registrarRespostaGroq(item.estado, resp, null);
+        if (opcoes.aoErroHttp) opcoes.aoErroHttp(resp.status, i + 1);
+        ultimoErro = new Error(opcoes.mensagens.http(resp.status, i + 1));
+        continue;
       }
-
-      const data = await res.json(); // Decodifica payload JSON
-      const escolha = data && data.choices && data.choices[0];
-      const texto = escolha && escolha.message && escolha.message.content;
-      if (texto) {
-        // finish_reason viaja junto: 'length' = truncou no teto, a
-        // completude do contrato decide continuar em vez de entregar
-        // frase/bloco cortado.
-        return { texto: String(texto).trim(), finishReason: escolha.finish_reason || '' };
-      }
+      const dados = await resp.json();
+      registrarRespostaGroq(item.estado, resp, dados);
+      const veredito = opcoes.validar(dados);
+      if (veredito && veredito.ok) return veredito.valor;
+      if (veredito && veredito.erro) ultimoErro = veredito.erro;
+      // Sem veredito de erro: segue pra proxima chave em silencio
+      // (comportamento atual da conversa com resposta vazia).
     } catch (e) {
-      registrarErro('llm-chamarGroq', e, { modelo: config.groqModel, tentativa: i + 1 }); // Registra falha de rede, timeout ou parse
+      if (opcoes.aoErroRede) opcoes.aoErroRede(e, i + 1);
       ultimoErro = (e && (e.name === 'TimeoutError' || e.name === 'AbortError'))
-        ? new Error('Groq nao respondeu em ' + Math.round(GROQ_TIMEOUT_MS / 1000) + 's (timeout).')
-        : e; // Timeout vira erro recuperavel: tenta a proxima chave
-      continue; // Tenta proxima chave da fila
+        ? new Error(opcoes.mensagens.timeout(Math.round(opcoes.timeoutMs / 1000)))
+        : e;
+      continue;
     }
   }
+  throw ultimoErro || new Error(opcoes.mensagens.semResposta);
+}
 
-  throw ultimoErro || new Error('Groq sem resposta'); // Propaga erro caso todas as chaves falhem
+// Chat completions para conversa, foto e traducao da letra.
+async function chamarGroqChat(opcoes) {
+  return executarGroq({
+    ...opcoes,
+    url: GROQ_CHAT_URL,
+    montarRequisicao: (valor) => ({
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + valor
+      },
+      body: JSON.stringify(opcoes.corpo)
+    })
+  });
+}
+
+// Transcricao (Whisper) da letra/audio, mesma fila dinamica.
+async function chamarGroqTranscricao(opcoes) {
+  return executarGroq({
+    ...opcoes,
+    url: GROQ_TRANSCRICAO_URL,
+    estimativaTokens: 0, // Audio nao estima token de chat; folga ordena
+    montarRequisicao: (valor) => {
+      const form = new FormData();
+      form.append('file', new Blob([opcoes.buffer], { type: 'audio/mpeg' }), opcoes.nomeArquivo || 'musica.mp3');
+      form.append('model', opcoes.modelo);
+      form.append('response_format', 'verbose_json');
+      return {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + valor },
+        body: form
+      };
+    }
+  });
+}
+
+// Envia mensagens para a Groq tentando cada chave na ordem dinamica
+// ate obter resposta valida (conversa; base 3 -> 2 -> 1).
+async function chamarGroq(mensagens, opcoes = {}) {
+  const modelo = config.groqModel || 'openai/gpt-oss-120b';
+  const charsMensagens = mensagens.reduce((n, m) => n + String((m && m.content) || '').length, 0);
+  const maxTokens = Number(opcoes.maxTokens) > 0 ? Number(opcoes.maxTokens) : 3000;
+  const timeoutMs = Number(opcoes.timeoutMs) > 0 ? Number(opcoes.timeoutMs) : GROQ_TIMEOUT_MS;
+  // Log so de tamanhos/modelo (sem conteudo nem chave): diagnostico de 413/429.
+  console.log('[GROQ] modelo=' + modelo +
+    ' charsMensagens=' + charsMensagens + ' tokensEst=' + Math.ceil(charsMensagens / 2.5) +
+    ' maxTokens=' + maxTokens + ' totalEst=' + (Math.ceil(charsMensagens / 2.5) + maxTokens));
+  return chamarGroqChat({
+    fluxo: 'conversa',
+    modelo,
+    ordemBase: opcoes.ordem === '1-2-3' ? [1, 2, 3] : [3, 2, 1],
+    timeoutMs,
+    estimativaTokens: Math.ceil(charsMensagens / 2.5) + maxTokens,
+    corpo: {
+      model: modelo,
+      messages: mensagens,
+      temperature: 0.7,
+      max_tokens: maxTokens
+    },
+    mensagens: {
+      semChave: 'Nenhuma chave da Groq configurada.',
+      chaveFalhou: (status, posicao) => 'Groq chave falhou na posicao ' + posicao + ': ' + status,
+      http: (status, posicao) => 'Groq erro HTTP na posicao ' + posicao + ': ' + status,
+      timeout: (segundos) => 'Groq nao respondeu em ' + segundos + 's (timeout).',
+      semResposta: 'Groq sem resposta'
+    },
+    aoErroHttp: (status, posicao) => {
+      console.log('[GROQ] posicao=' + posicao + ' status=' + status +
+        ' modelo=' + modelo + ' charsMensagens=' + charsMensagens + ' maxTokens=' + maxTokens);
+    },
+    aoErroRede: (e, tentativa) => registrarErro('llm-chamarGroq', e, { modelo, tentativa }),
+    validar: (dados) => {
+      const escolha = dados && dados.choices && dados.choices[0];
+      const texto = escolha && escolha.message && escolha.message.content;
+      if (!texto) return null;
+      // finish_reason viaja junto: 'length' = truncou no teto, a
+      // completude do contrato decide continuar em vez de entregar
+      // frase/bloco cortado.
+      return { ok: true, valor: { texto: String(texto).trim(), finishReason: escolha.finish_reason || '' } };
+    }
+  });
 }
 
 // Monta o conteudo do usuario com data/hora atual e texto citado opcional sem alterar regras
@@ -127,7 +338,8 @@ function montarConteudoUsuario(texto, textoCitado) {
   return conteudo; // Devolve mensagem formatada para o modelo
 }
 
-// Gera resposta textual usando PERSONALIDADE e a fila de chaves da Groq (padrao 3 -> 2 -> 1)
+// Gera resposta textual usando PERSONALIDADE e a fila dinamica de
+// chaves da Groq (base 3 -> 2 -> 1, folga manda).
 async function responderMeta(texto, textoCitado, opcoes = {}) {
   if (!PERSONALIDADE) {
     throw new Error('Personalidade nao carregada. Nao uso prompt antigo de reserva.'); // Mantem bloqueio explicito sem prompt de reserva
@@ -145,7 +357,7 @@ async function responderMeta(texto, textoCitado, opcoes = {}) {
     { role: 'system', content: PERSONALIDADE },
     { role: 'user', content: conteudo }
   ]; // Estrutura payload de chat
-  return await chamarGroq(mensagens, opcoes); // Executa chamada com rotacao de chaves
+  return await chamarGroq(mensagens, opcoes); // Executa chamada com fila dinamica
 }
 
 async function responder(texto, textoCitado, opcoes = {}) {
@@ -153,4 +365,16 @@ async function responder(texto, textoCitado, opcoes = {}) {
   return meta.texto;
 }
 
-module.exports = { responder, responderMeta, montarConteudoUsuario };
+module.exports = {
+  responder,
+  responderMeta,
+  montarConteudoUsuario,
+  chamarGroqChat,
+  chamarGroqTranscricao,
+  // Superficie de teste: zerar/ler o estado em RAM sem valor de chave.
+  _limparEstadoGroq: () => estadoPorChaveModelo.clear(),
+  _estadoGroq: (numero, modelo) => {
+    const estado = estadoPorChaveModelo.get(modelo + '|' + numero);
+    return estado ? { ...estado } : null;
+  }
+};

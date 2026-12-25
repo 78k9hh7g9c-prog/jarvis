@@ -15,17 +15,10 @@ function pegar(nome, obrigatorio) {
 }
 
 // Dona mora so em config/dona.js (uma fonte so, sem duplicar aqui).
-const groqKey = pegar('GROQ_API_KEY', true); // Chave primária da API Groq (obrigatória)
-const groqKey2 = pegar('GROQ_API_KEY_2', false); // Chave secundária da Groq para fallback (opcional)
+const groqKey = pegar('GROQ_API_KEY', true); // Chave 1 da Groq (obrigatória); 2 e 3 o cliente em core/llm le do env
 const groqModel = pegar('GROQ_MODEL', false) || 'openai/gpt-oss-120b'; // Modelo padrão de texto da Groq
-const geminiKey = pegar('GEMINI_API_KEY', false); // Chave da API Gemini (opcional)
-
-// Lista de chaves Groq, sem vazio, para trocar sozinha quando a primeira travar
-const groqKeys = [groqKey, groqKey2].filter(Boolean); // Filtra apenas chaves preenchidas
 
 module.exports = {
   groqKey,
-  groqKeys,
-  groqModel,
-  geminiKey
+  groqModel
 }; // Exporta configurações carregadas

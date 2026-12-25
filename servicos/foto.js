@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const config = require('../config/config');
+const { chamarGroqChat } = require('../core/llm'); // Cliente Groq unico (fila dinamica por folga)
 const { registrarErro } = require('./erros');
 
 const GROQ_TIMEOUT_MS = Number(process.env.GROQ_VISION_TIMEOUT_MS || process.env.GROQ_TIMEOUT_MS) > 0
@@ -68,51 +68,41 @@ function montarPerguntaFoto(pergunta) {
 async function descreverFoto(caminho, pergunta) {
   const base64 = fs.readFileSync(caminho).toString('base64');
   const textoPergunta = montarPerguntaFoto(pergunta);
-  const chaves = config.groqKeys && config.groqKeys.length ? config.groqKeys : [config.groqKey].filter(Boolean);
-  let ultimoErro = null;
-  for (const chave of chaves) {
-    try {
-      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: 'Bearer ' + chave,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          model: process.env.GROQ_VISION_MODEL || process.env.VISION_MODEL || 'qwen/qwen3.8-27b',
-          messages: [
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: textoPergunta },
-                { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64}` } }
-              ]
-            }
-          ],
-          max_tokens: 500
-        }),
-        signal: AbortSignal.timeout(GROQ_TIMEOUT_MS) // Nao trava a conversa se a Groq pendurar
-      });
-      if (resp.status === 401 || resp.status === 429) {
-        ultimoErro = new Error('Groq visão chave falhou: ' + resp.status);
-        continue;
-      }
-      if (!resp.ok) {
-        ultimoErro = new Error('Groq visão erro: ' + resp.status);
-        continue;
-      }
-      const dados = await resp.json();
+  const modelo = process.env.GROQ_VISION_MODEL || process.env.VISION_MODEL || 'qwen/qwen3.8-27b';
+  // Cliente unico em core/llm: foto enxerga as 3 chaves, ordem base
+  // 2 -> 1 -> 3 e ordem dinamica pela folga de tokens.
+  return chamarGroqChat({
+    fluxo: 'foto',
+    modelo,
+    ordemBase: [2, 1, 3],
+    timeoutMs: GROQ_TIMEOUT_MS,
+    estimativaTokens: Math.ceil(textoPergunta.length / 2.5) + 1000 + 500,
+    corpo: {
+      model: modelo,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: textoPergunta },
+            { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64}` } }
+          ]
+        }
+      ],
+      max_tokens: 500
+    },
+    mensagens: {
+      semChave: 'Groq visão sem resposta',
+      chaveFalhou: (status) => 'Groq visão chave falhou: ' + status,
+      http: (status) => 'Groq visão erro: ' + status,
+      timeout: (segundos) => 'Groq visao nao respondeu em ' + segundos + 's (timeout).',
+      semResposta: 'Groq visão sem resposta'
+    },
+    aoErroRede: (e) => registrarErro('foto-descreverFoto', e, {}),
+    validar: (dados) => {
       const saida = dados.choices && dados.choices[0] && dados.choices[0].message && dados.choices[0].message.content;
-      return (saida || 'Não consegui descrever a foto.').trim();
-    } catch (e) {
-      registrarErro('foto-descreverFoto', e, {});
-      ultimoErro = (e && (e.name === 'TimeoutError' || e.name === 'AbortError'))
-        ? new Error('Groq visao nao respondeu em ' + Math.round(GROQ_TIMEOUT_MS / 1000) + 's (timeout).')
-        : e; // Timeout vira erro recuperavel: tenta a proxima chave
-      continue;
+      return { ok: true, valor: (saida || 'Não consegui descrever a foto.').trim() };
     }
-  }
-  throw ultimoErro || new Error('Groq visão sem resposta');
+  });
 }
 
 async function processarFoto(sock, msg, pergunta) {

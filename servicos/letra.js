@@ -7,9 +7,8 @@
 const fs = require('fs');
 const downloads = require('./downloads');
 const { registrarErro } = require('./erros');
+const { chamarGroqChat, chamarGroqTranscricao } = require('../core/llm'); // Cliente Groq unico (fila dinamica por folga)
 
-const GROQ_TRANSCRICAO_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
-const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const TAMANHO_MAX_AUDIO = 25 * 1024 * 1024; // Limite de upload da transcricao
 
 function normalizar(texto) {
@@ -60,15 +59,6 @@ function extrairNomeLetra(texto, limparNome) {
   return typeof limparNome === 'function' ? limparNome(t) : t;
 }
 
-function chavesGroq() {
-  const fila = [];
-  for (const nome of ['GROQ_API_KEY_3', 'GROQ_API_KEY_2', 'GROQ_API_KEY']) {
-    const chave = String(process.env[nome] || '').trim();
-    if (chave && !fila.includes(chave)) fila.push(chave);
-  }
-  return fila;
-}
-
 function timeoutGroqMs() {
   const valor = Number(process.env.GROQ_TIMEOUT_MS);
   return Number.isFinite(valor) && valor > 0 ? Math.max(valor, 120000) : 120000;
@@ -108,37 +98,31 @@ function formatarTranscricao(dados) {
 }
 
 async function transcreverAudio(buffer, nomeArquivo) {
-  const chaves = chavesGroq();
-  if (!chaves.length) throw new Error('sem chave Groq para transcrever');
   if (!buffer || !buffer.length) throw new Error('audio vazio para transcrever');
   if (buffer.length > TAMANHO_MAX_AUDIO) throw new Error('audio grande demais para transcrever');
   const modelo = String(process.env.GROQ_WHISPER_MODEL || '').trim() || 'whisper-large-v3-turbo';
-  let ultimoErro = null;
-  for (const chave of chaves) {
-    try {
-      const form = new FormData();
-      form.append('file', new Blob([buffer], { type: 'audio/mpeg' }), nomeArquivo || 'musica.mp3');
-      form.append('model', modelo);
-      form.append('response_format', 'verbose_json');
-      const resp = await fetch(GROQ_TRANSCRICAO_URL, {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + chave },
-        body: form,
-        signal: AbortSignal.timeout(timeoutGroqMs())
-      });
-      if (!resp.ok) {
-        ultimoErro = new Error('transcricao HTTP ' + resp.status);
-        continue;
-      }
-      const dados = await resp.json();
+  // Cliente unico em core/llm: base 3 -> 2 -> 1, ordem dinamica
+  // pela folga, timeout minimo de 120s deste fluxo.
+  return chamarGroqTranscricao({
+    fluxo: 'letra-transcricao',
+    modelo,
+    ordemBase: [3, 2, 1],
+    timeoutMs: timeoutGroqMs(),
+    buffer,
+    nomeArquivo: nomeArquivo || 'musica.mp3',
+    mensagens: {
+      semChave: 'sem chave Groq para transcrever',
+      chaveFalhou: (status) => 'transcricao HTTP ' + status,
+      http: (status) => 'transcricao HTTP ' + status,
+      timeout: (segundos) => 'transcricao nao respondeu em ' + segundos + 's (timeout).',
+      semResposta: 'transcricao falhou'
+    },
+    validar: (dados) => {
       const texto = formatarTranscricao(dados);
-      if (!texto) throw new Error('transcricao vazia');
-      return { texto, idioma: String((dados && dados.language) || '') };
-    } catch (e) {
-      ultimoErro = e;
+      if (!texto) return { erro: new Error('transcricao vazia') };
+      return { ok: true, valor: { texto, idioma: String((dados && dados.language) || '') } };
     }
-  }
-  throw ultimoErro || new Error('transcricao falhou');
+  });
 }
 
 // Separa o titulo traduzido que o modelo devolve na primeira linha
@@ -169,49 +153,47 @@ function separarTituloTraduzido(resposta, tituloOriginal) {
 }
 
 async function traduzirParaPortugues(texto, titulo) {
-  const chaves = chavesGroq();
-  if (!chaves.length) throw new Error('sem chave Groq para traduzir');
   const modelo = String(process.env.GROQ_MODEL || '').trim() || 'openai/gpt-oss-120b';
-  let ultimoErro = null;
-  for (const chave of chaves) {
-    try {
-      const resp = await fetch(GROQ_CHAT_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + chave },
-        body: JSON.stringify({
-          model: modelo,
-          temperature: 0.2,
-          max_tokens: 3000,
-          messages: [
-            {
-              role: 'system',
-              content: 'Voce traduz letras de musica transcritas para portugues brasileiro. ' +
-                'A primeira linha da resposta deve ser exatamente "TITULO: " seguida do titulo recebido ' +
-                'com o nome da musica traduzido para portugues (nome do artista nao se traduz; ' +
-                'titulo ja em portugues ou nome proprio fica como esta). Depois uma linha em branco ' +
-                'e a traducao da letra, verso a verso, mantendo as quebras de linha e os blocos. ' +
-                'Traduza SOMENTE o texto recebido. Nao invente verso que nao esta no texto, ' +
-                'nao complete trecho faltando, nao comente e nao repita o titulo no corpo.'
-            },
-            { role: 'user', content: (titulo ? 'TITULO_ORIGINAL: ' + titulo + '\n\nLETRA:\n' : '') + texto }
-          ]
-        }),
-        signal: AbortSignal.timeout(timeoutGroqMs())
-      });
-      if (!resp.ok) {
-        ultimoErro = new Error('traducao HTTP ' + resp.status);
-        continue;
-      }
-      const dados = await resp.json();
+  return chamarGroqChat({
+    fluxo: 'letra-traducao',
+    modelo,
+    ordemBase: [3, 2, 1],
+    timeoutMs: timeoutGroqMs(),
+    estimativaTokens: Math.ceil((String(texto || '').length + String(titulo || '').length) / 2.5) + 3000,
+    corpo: {
+      model: modelo,
+      temperature: 0.2,
+      max_tokens: 3000,
+      messages: [
+        {
+          role: 'system',
+          content: 'Voce traduz letras de musica transcritas para portugues brasileiro. ' +
+            'A primeira linha da resposta deve ser exatamente "TITULO: " seguida do titulo recebido ' +
+            'com o nome da musica traduzido para portugues (nome do artista nao se traduz; ' +
+            'titulo ja em portugues ou nome proprio fica como esta). Depois uma linha em branco ' +
+            'e a traducao da letra, verso a verso, mantendo as quebras de linha e os blocos. ' +
+            'Traduza SOMENTE o texto recebido. Nao invente verso que nao esta no texto, ' +
+            'nao complete trecho faltando, nao comente e nao repita o titulo no corpo.'
+        },
+        { role: 'user', content: (titulo ? 'TITULO_ORIGINAL: ' + titulo + '\n\nLETRA:\n' : '') + texto }
+      ]
+    },
+    mensagens: {
+      semChave: 'sem chave Groq para traduzir',
+      chaveFalhou: (status) => 'traducao HTTP ' + status,
+      http: (status) => 'traducao HTTP ' + status,
+      timeout: (segundos) => 'traducao nao respondeu em ' + segundos + 's (timeout).',
+      semResposta: 'traducao falhou'
+    },
+    validar: (dados) => {
       const traducao = dados && dados.choices && dados.choices[0] &&
         dados.choices[0].message && dados.choices[0].message.content;
-      if (traducao && String(traducao).trim()) return separarTituloTraduzido(traducao, titulo);
-      ultimoErro = new Error('traducao vazia');
-    } catch (e) {
-      ultimoErro = e;
+      if (traducao && String(traducao).trim()) {
+        return { ok: true, valor: separarTituloTraduzido(traducao, titulo) };
+      }
+      return { erro: new Error('traducao vazia') };
     }
-  }
-  throw ultimoErro || new Error('traducao falhou');
+  });
 }
 
 // Gera o MP3 pela API MP3 do env (mesmo canal de sempre), baixa so pra
