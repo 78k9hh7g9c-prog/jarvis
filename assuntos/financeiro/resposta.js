@@ -7,7 +7,7 @@ const {
   FUSO, formatarDataHora, descreverQuando, estadoMercado,
   fmtNumero, fmtMoeda, fmtPercentual
 } = require('./relogio');
-const { DEBOCHE } = require('./classificar');
+const { DEBOCHE } = require('../../core/conversa/mensagens'); // Mensagens prontas num lugar so
 
 function linhaResultado(r, agora) {
   const quando = descreverQuando(r.carimbo, agora);

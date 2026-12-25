@@ -21,6 +21,7 @@ function tentarCarregar(caminho) {
 }
 
 const textoUtil = require('./texto'); // Normalizar/opiniao compartilhados
+const { QUER_CONTINUAR, ERRO_OUVIR_AUDIO } = require('./conversa/mensagens'); // Mensagens prontas num lugar so
 const luaresMod = require('./regras/luares'); // Luares (dona) x lua/luar (astro)
 const autoridade = require('./regras/autoridade'); // Recado da dona nao e autorizacao; interno barrado antes do LLM
 const identidade = require('./regras/identidade'); // Verdade sobre quem ele e; acusacao confere, nao se defende no automatico
@@ -205,7 +206,7 @@ async function gerarComCompletude(prompt, dados, contratoAtual) {
   if (!validacao.completa) {
     const aparado = contratoMod.apararIncompleto(texto);
     if (aparado && aparado !== texto) {
-      texto = aparado + '\n\nQuer que eu continue? 🙄';
+      texto = aparado + '\n\n' + QUER_CONTINUAR;
     }
   }
   return texto;
@@ -410,7 +411,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       if (!explicitoForaModulo && await tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLinguagem, concluirAmpulheta)) return;
     } catch (e) {
       if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-audio', e, { chatId: dados.chatId, fatal: true });
-      await responder(sock, dados, 'Não consegui ouvir esse áudio agora. Tenta de novo daqui a pouco. 🙄', msgOriginal);
+      await responder(sock, dados, ERRO_OUVIR_AUDIO, msgOriginal);
       await concluirAmpulheta();
       return;
     }

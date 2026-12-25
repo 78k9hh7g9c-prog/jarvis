@@ -8,8 +8,7 @@
 
 const textoUtil = require('../texto'); // Normalizacao unica
 
-const DEBOCHE = ' 🙄';
-const EMOJI_PV = ' 😅😊';
+const { DEBOCHE, EMOJI_PV, QUER_CONTINUAR } = require('./mensagens'); // Mensagens prontas num lugar so
 
 // Emoji de PV (😅😊) so no PV; mensagem no grupo leva o deboche geral.
 const MENSAGENS = {
@@ -18,7 +17,7 @@ const MENSAGENS = {
   recusaAck: 'Beleza, fica aqui então.' + DEBOCHE,
   jaNoPV: 'Já estamos no PV.' + EMOJI_PV,
   ofertaLonga: 'Ficou longo, é muita coisa para responder aqui. Quer que eu continue aqui ou mando o resto no seu PV?' + DEBOCHE,
-  querContinuar: 'Quer que eu continue?' + DEBOCHE
+  querContinuar: QUER_CONTINUAR
 };
 
 // Canonica sem o nome dele: pedido de PV nao depende do vocativo.

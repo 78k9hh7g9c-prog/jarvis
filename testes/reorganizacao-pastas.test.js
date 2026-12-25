@@ -17,6 +17,7 @@ test('estrutura: pastas novas existem, antigas nao', () => {
     'core/regras/identidade.js', 'core/regras/luares.js',
     'core/regras/dona.js', 'core/conversa/pv.js',
     'core/conversa/boas-vindas.js', 'core/conversa/refinador.js',
+    'core/conversa/mensagens.js',
     'core/log-chamada.js', 'core/personalidade.js',
     'memoria/base.js', 'memoria/curta.js', 'memoria/fatos.js',
     'memoria/temas.js', 'assuntos/entretenimento/index.js',

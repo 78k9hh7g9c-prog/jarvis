@@ -9,6 +9,7 @@ const downloads = require('./downloads');
 const { registrarErro } = require('./erros');
 const { chamarGroqChat, chamarGroqTranscricao } = require('../core/llm'); // Cliente Groq unico (fila dinamica por folga)
 const { normalizarTexto } = require('../core/texto');
+const { ERRO_TRANSCREVER_MUSICA } = require('../core/conversa/mensagens'); // Mensagens prontas num lugar so
 
 const TAMANHO_MAX_AUDIO = 25 * 1024 * 1024; // Limite de upload da transcricao
 
@@ -211,7 +212,7 @@ async function obterLetra(escolhida) {
     };
   } catch (e) {
     registrarErro('letra-transcrever', e, {});
-    return { erro: 'Não consegui transcrever essa música agora. Tenta de novo daqui a pouco. ☺️🎶' };
+    return { erro: ERRO_TRANSCREVER_MUSICA };
   } finally {
     if (resDl.pasta) downloads.apagarPasta(resDl.pasta);
   }

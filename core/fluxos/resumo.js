@@ -1,5 +1,6 @@
 // core/fluxos/resumo.js
 // Resumo: alvo do pedido, documento recente/citado e verificar link.
+const { PERGUNTA_RESUMO } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
 
 function criarFluxoResumo(deps) {
   const { textoUtil, pvMod, resumoEstudoMod, chavePendente } = deps;
@@ -119,10 +120,10 @@ function resolverAlvoResumo(dados, janela) {
   }
   if (candidatos.length === 1) return candidatos[0];
   if (candidatos.length >= 2 && candidatos[0].entrada !== candidatos[1].entrada) {
-    return { ambiguo: true, pergunta: 'Resumir o que exatamente? Manda o link, cita a mensagem ou cola o texto. 🙄' };
+    return { ambiguo: true, pergunta: PERGUNTA_RESUMO };
   }
   if (candidatos.length >= 1) return candidatos[0];
-  return { ambiguo: true, pergunta: 'Resumir o que exatamente? Manda o link, cita a mensagem ou cola o texto. 🙄' };
+  return { ambiguo: true, pergunta: PERGUNTA_RESUMO };
 }
 
 // "Isso e verdade? [link]": abre o link pra conferir de verdade.

@@ -8,7 +8,7 @@
 const textoUtil = require('../texto');
 const luaresMod = require('./luares');
 
-const DEBOCHE = ' 🙄';
+const { DEBOCHE } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
 
 function nomeDona() {
   try { return luaresMod.nomeDona(); } catch { return 'Luares'; }

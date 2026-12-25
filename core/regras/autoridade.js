@@ -11,8 +11,7 @@
 
 const textoUtil = require('../texto'); // Normalizacao unica
 
-// Mensagem pronta do codigo termina com emoji de deboche (pedido da Bun).
-const DEBOCHE = ' 🙄';
+const { DEBOCHE } = require('../conversa/mensagens'); // Mensagem pronta termina com deboche (pedido da Lu)
 const luaresMod = require('./luares'); // Nome/apelidos da dona, sem duplicar
 const identidade = require('./identidade'); // Verdade sobre quem ele e, fora do LLM
 

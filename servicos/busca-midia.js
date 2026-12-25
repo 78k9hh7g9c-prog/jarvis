@@ -7,6 +7,7 @@
 const midia = require('../apis/midia/index'); // Busca no YouTube (so descobre o videoId; MP3 e da API MP3)
 
 const { normalizarTexto } = require('../core/texto'); // Familia normalizar mora em core/texto.js
+const { ERRO_BUSCA_MUSICA } = require('../core/conversa/mensagens'); // Mensagens prontas num lugar so
 
 // Extrai URL http/https e remove pontuacao ou aspas grudadas ao final
 function extrairLink(texto) {
@@ -193,7 +194,7 @@ async function buscarMusica(nome) {
   try {
     ({ resultados } = await midia.buscarYoutubePorNome(limpo));
   } catch (e) {
-    return { erroBusca: true, erro: 'A busca de musica falhou agora. Tenta de novo daqui a pouco. 🤨', opcoes: [] };
+    return { erroBusca: true, erro: ERRO_BUSCA_MUSICA, opcoes: [] };
   }
   const decisao = decidirMusica(limpo, resultados);
   return { ...decisao, termo: limpo };

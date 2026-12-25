@@ -1,5 +1,6 @@
 // core/fluxos/downloads.js
 // Downloads no fluxo: pendentes de escolha/formato e pedido de download. O servico downloads executa; aqui so a porta.
+const { DEBOCHE, EMOJI_MUSICA, EMOJI_LETRA, ERRO_BUSCA_MUSICA } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
 
 function criarFluxoDownloads(deps) {
   const { textoUtil, letraMod, enviarTextoEmPartes, salvarTrocaCurta, responder, downloads, enviarMidiasBaixadas, errosMod, busca, enviarLetra, definirPendente, apagarPendente, pendentesDownload, interpretarEscolhaFormato, eSoNumero, resolverNomeMusicaDaFoto, buscarOpcoesMidiaPorNome } = deps;
@@ -75,7 +76,7 @@ async function tratarPendentesDownload(ctx) {
         : null;
       if (interpretada && interpretada.precisaNovaBusca) {
         apagarPendente(pendentesDownload, chave);
-        await responder(sock, dados, 'Beleza. Manda o nome certinho, com o artista se souber. ' + (pendDl.intencao === 'letra' ? '☺️🎶' : (pendDl.tipo || 'musica') === 'musica' ? '🤨' : '🙄'), msgOriginal);
+        await responder(sock, dados, 'Beleza. Manda o nome certinho, com o artista se souber.' + (pendDl.intencao === 'letra' ? EMOJI_LETRA : (pendDl.tipo || 'musica') === 'musica' ? EMOJI_MUSICA : DEBOCHE), msgOriginal);
         await concluirAmpulheta();
         return true; 
       }
@@ -83,7 +84,7 @@ async function tratarPendentesDownload(ctx) {
       if (escolhida || eSoNumero(dados.texto)) {
         apagarPendente(pendentesDownload, chave);
         if (!escolhida) {
-          await responder(sock, dados, 'Nao achei essa opcao. Manda de novo o nome que eu busco. ' + (pendDl.intencao === 'letra' ? '☺️🎶' : (pendDl.tipo || 'musica') === 'musica' ? '🤨' : '🙄'), msgOriginal);
+          await responder(sock, dados, 'Nao achei essa opcao. Manda de novo o nome que eu busco.' + (pendDl.intencao === 'letra' ? EMOJI_LETRA : (pendDl.tipo || 'musica') === 'musica' ? EMOJI_MUSICA : DEBOCHE), msgOriginal);
           await concluirAmpulheta();
           return true; 
         }
@@ -179,7 +180,7 @@ async function tratarDownload(ctx) {
 
           const resultadoBusca = await buscarOpcoesMidiaPorNome(nome, tipo);
           if (resultadoBusca.erroBusca) {
-            await responder(sock, dados, resultadoBusca.erro || 'A busca de musica falhou agora. Tenta de novo daqui a pouco. 🤨', msgOriginal);
+            await responder(sock, dados, resultadoBusca.erro || ERRO_BUSCA_MUSICA, msgOriginal);
             await concluirAmpulheta();
             return true; 
           }
@@ -214,7 +215,7 @@ async function tratarDownload(ctx) {
             const extras = [o.canal, o.duracaoTexto].filter(Boolean).join(' · ');
             return (i + 1) + '. ' + o.titulo + (extras ? ' — ' + extras : '');
           }).join('\n');
-          await responder(sock, dados, 'Achei essas. Qual tu quer? ' + (tipo === 'musica' ? '🤨' : '🙄') + '\n' + lista + '\nResponde só o número.', msgOriginal);
+          await responder(sock, dados, 'Achei essas. Qual tu quer?' + (tipo === 'musica' ? EMOJI_MUSICA : DEBOCHE) + '\n' + lista + '\nResponde só o número.', msgOriginal);
           await concluirAmpulheta();
           return true; 
         }

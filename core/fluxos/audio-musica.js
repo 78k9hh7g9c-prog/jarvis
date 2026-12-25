@@ -1,5 +1,6 @@
 // core/fluxos/audio-musica.js
 // Audio/musica: letra, identificada, Shazam no fluxo e pacote de audio.
+const { ERRO_BUSCA_MUSICA, ERRO_BUSCA_LETRA, ERRO_TRANSCREVER_MUSICA, QUER_TRADUZIDA, MANDA_AUDIO_OUVIR, ERRO_OUVIR_AUDIO, AVISO_TRANSCRICAO_LETRA, JA_PORTUGUES_LETRA, ACHEI_OPCOES_LETRA } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
 
 function criarFluxoAudioMusica(deps) {
   const { busca, letraMod, audioMod, fotoServico, errosMod, downloads, logChamada, llm, responder, enviarMidiasBaixadas, enviarTextoEmPartes, salvarTrocaCurta, definirPendente, pendentesDownload, chavePendente, textoUtil, pendenteDownloadExpirou, identificarMod } = deps;
@@ -130,15 +131,15 @@ async function enviarLetra(sock, dados, msgOriginal, escolhida, querTraducao, ch
   const resultado = await letraMod.obterLetra(escolhida);
   if (!resultado || resultado.erro) {
     await responder(sock, dados, (resultado && resultado.erro) ||
-      'Não consegui transcrever essa música agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
+      ERRO_TRANSCREVER_MUSICA, msgOriginal);
     return;
   }
   const cabecalho = '*' + resultado.titulo + '*\n' +
-    '(transcrição do áudio, pode ter erro de ouvido) ☺️🎶\n\n';
+    AVISO_TRANSCRICAO_LETRA;
   if (querTraducao) {
     if (resultado.ehPortugues) {
       await enviarTextoEmPartes(sock, dados,
-        'Essa já tá em português. ☺️🎶\n' + cabecalho + resultado.texto, msgOriginal);
+        JA_PORTUGUES_LETRA + cabecalho + resultado.texto, msgOriginal);
       salvarTrocaCurta(dados, 'Letra de ' + resultado.titulo + ' (já em português)');
       return;
     }
@@ -148,7 +149,7 @@ async function enviarLetra(sock, dados, msgOriginal, escolhida, querTraducao, ch
       const textoTraduzido = typeof traducao === 'string' ? traducao : traducao.texto;
       await enviarTextoEmPartes(sock, dados,
         '*' + tituloTraduzido + '* (traduzida pra português)\n' +
-        '(transcrição do áudio, pode ter erro de ouvido) ☺️🎶\n\n' + textoTraduzido, msgOriginal);
+        AVISO_TRANSCRICAO_LETRA + textoTraduzido, msgOriginal);
       salvarTrocaCurta(dados, 'Letra traduzida de ' + resultado.titulo);
       return;
     } catch (e) {
@@ -168,7 +169,7 @@ async function enviarLetra(sock, dados, msgOriginal, escolhida, querTraducao, ch
       texto: resultado.texto,
       criadoEm: Date.now()
     });
-    await responder(sock, dados, 'Quer traduzida pra português? ☺️🎶', msgOriginal);
+    await responder(sock, dados, QUER_TRADUZIDA, msgOriginal);
   }
 }
 
@@ -210,7 +211,7 @@ function temPossivelComandoVozPara(dados) {
 // Baixa o audio alvo, confere limites honestos e transcreve (Whisper).
 // Buffer bruto morre aqui: so o texto volta.
 async function baixarETranscreverAudio(sock, alvoAudio, limiteSegundos) {
-  if (!alvoAudio) return { erro: 'Manda o áudio ou responde marcando ele que eu ouço. 🙄' };
+  if (!alvoAudio) return { erro: MANDA_AUDIO_OUVIR };
   if (audioMod) {
     const limite = audioMod.conferirLimitesAudio({
       segundos: alvoAudio.duracao || 0,
@@ -234,7 +235,7 @@ async function baixarETranscreverAudio(sock, alvoAudio, limiteSegundos) {
     return { texto: transcricao.texto, idioma: transcricao.idioma };
   } catch (e) {
     if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-audio-transcrever', e, { fatal: true });
-    return { erro: 'Não consegui ouvir esse áudio agora. Tenta de novo daqui a pouco. 🙄', motivo: 'transcricao' };
+    return { erro: ERRO_OUVIR_AUDIO, motivo: 'transcricao' };
   } finally {
     buffer = null; // bruto nao fica guardado
   }
@@ -254,7 +255,7 @@ async function enviarLetraDaIdentificada(sock, dados, msgOriginal, info, querTra
   if (info.alvoAudio) {
     const ouvida = await baixarETranscreverAudio(sock, info.alvoAudio);
     if (!ouvida.erro && ouvida.texto) {
-      const cabecalho = '*' + titulo + '*\n(transcrição do áudio, pode ter erro de ouvido) ☺️🎶\n\n';
+      const cabecalho = '*' + titulo + '*\n' + AVISO_TRANSCRICAO_LETRA;
       const ehPt = letraMod.detectarPortugues(ouvida.texto, ouvida.idioma);
       if (querTraducao && ehPt !== true) {
         try {
@@ -263,7 +264,7 @@ async function enviarLetraDaIdentificada(sock, dados, msgOriginal, info, querTra
           const textoTraduzido = typeof traducao === 'string' ? traducao : traducao.texto;
           await enviarTextoEmPartes(sock, dados,
             '*' + tituloTraduzido + '* (traduzida pra português)\n' +
-            '(transcrição do áudio, pode ter erro de ouvido) ☺️🎶\n\n' + textoTraduzido, msgOriginal);
+            AVISO_TRANSCRICAO_LETRA + textoTraduzido, msgOriginal);
           salvarTrocaCurta(dados, 'Letra traduzida de ' + titulo);
           return true;
         } catch (e) {
@@ -271,14 +272,14 @@ async function enviarLetraDaIdentificada(sock, dados, msgOriginal, info, querTra
         }
       }
       await enviarTextoEmPartes(sock, dados,
-        (querTraducao && ehPt === true ? 'Essa já tá em português. ☺️🎶\n' : '') + cabecalho + ouvida.texto,
+        (querTraducao && ehPt === true ? JA_PORTUGUES_LETRA : '') + cabecalho + ouvida.texto,
         msgOriginal);
       salvarTrocaCurta(dados, 'Letra de ' + titulo);
       if (!querTraducao && ehPt === false) {
         definirPendente(pendentesDownload, chave, {
           aguardandoTraducaoLetra: true, titulo, texto: ouvida.texto, criadoEm: Date.now()
         });
-        await responder(sock, dados, 'Quer traduzida pra português? ☺️🎶', msgOriginal);
+        await responder(sock, dados, QUER_TRADUZIDA, msgOriginal);
       }
       return true;
     }
@@ -298,7 +299,7 @@ async function enviarLetraDaIdentificada(sock, dados, msgOriginal, info, querTra
     });
     const lista = opcoes.map((o, i) => (i + 1) + '. ' + o.titulo +
       ((o.canal || o.duracaoTexto) ? ' — ' + [o.canal, o.duracaoTexto].filter(Boolean).join(' · ') : '')).join('\n');
-    await responder(sock, dados, 'Achei essas. Qual tu quer? ☺️🎶\n' + lista + '\nResponde só o número.', msgOriginal);
+    await responder(sock, dados, ACHEI_OPCOES_LETRA + lista + '\nResponde só o número.', msgOriginal);
     return true;
   }
   logChamada.marcarErroFatal('letra da identificada nao achada');
@@ -312,7 +313,7 @@ async function baixarIdentificada(sock, dados, msgOriginal, info, chave) {
   const titulo = info.titulo + (info.artista ? ' — ' + info.artista : '');
   const resultado = await buscarOpcoesMidiaPorNome(titulo, 'musica');
   if (resultado && resultado.erroBusca) {
-    await responder(sock, dados, resultado.erro || 'A busca de musica falhou agora. Tenta de novo daqui a pouco. 🤨', msgOriginal);
+    await responder(sock, dados, resultado.erro || ERRO_BUSCA_MUSICA, msgOriginal);
     return true;
   }
   if (resultado && resultado.certeza && resultado.escolhida) {
@@ -366,7 +367,7 @@ async function tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLingu
   // estudo cuidam), a menos que aponte pro audio explicitamente.
   if (!alvoAudio) {
     if (/\b(audio|som|voz)\b/.test(textoUtil.normalizar(dados.texto))) {
-      await responder(sock, dados, 'Manda o áudio ou responde marcando ele que eu ouço. 🙄', msgOriginal);
+      await responder(sock, dados, MANDA_AUDIO_OUVIR, msgOriginal);
       await concluirAmpulheta();
       return true;
     }
@@ -549,7 +550,7 @@ async function tratarLetraPorNome(ctx) {
         const resultadoLetra = await buscarOpcoesMidiaPorNome(nomeLetra, 'musica');
         if (resultadoLetra.erroBusca) {
           await responder(sock, dados, resultadoLetra.erro ||
-            'A busca de musica falhou agora. Tenta de novo daqui a pouco. ☺️🎶', msgOriginal);
+            ERRO_BUSCA_LETRA, msgOriginal);
           await concluirAmpulheta();
           return true; 
         }
@@ -579,7 +580,7 @@ async function tratarLetraPorNome(ctx) {
           return (i + 1) + '. ' + o.titulo + (extras ? ' — ' + extras : '');
         }).join('\n');
         await responder(sock, dados,
-          'Achei essas. Qual tu quer? ☺️🎶\n' + listaLetra + '\nResponde só o número.', msgOriginal);
+          ACHEI_OPCOES_LETRA + listaLetra + '\nResponde só o número.', msgOriginal);
         await concluirAmpulheta();
         return true; 
       }

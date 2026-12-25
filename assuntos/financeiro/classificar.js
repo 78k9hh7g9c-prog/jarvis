@@ -9,8 +9,7 @@ const {
   SINAIS_PRECO, SINAIS_VARIACAO, SINAIS_MERCADO, SINAIS_NOTICIA
 } = require('./catalogo');
 
-const FRASE_ESCOPO = 'Recomendação de compra ou venda foge do meu escopo 😆';
-const DEBOCHE = ' 🙄';
+const { FRASE_ESCOPO, DEBOCHE } = require('../../core/conversa/mensagens'); // Mensagens prontas num lugar so
 
 function contemAlgum(t, lista) {
   const cercado = ' ' + t + ' ';

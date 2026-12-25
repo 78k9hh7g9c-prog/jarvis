@@ -12,6 +12,7 @@
 // normalizacao de datas, abreviacoes e traducoes conhecidas.
 
 const { normalizarFrase } = require('./texto'); // Familia normalizar mora em core/texto.js
+const { DEBOCHE, EMOJI_PV, RECUSA_FONTE } = require('./conversa/mensagens'); // Mensagens prontas num lugar so
 
 function semVocativo(texto) {
   return normalizarFrase(texto)
@@ -146,7 +147,7 @@ function respostaGenerica(texto, opcoes = {}) {
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
   const base = lista[h % lista.length];
   if (/🎉/.test(base)) return base;
-  return base + (opcoes.ehGrupo ? ' 🙄' : ' 😅😊');
+  return base + (opcoes.ehGrupo ? DEBOCHE : EMOJI_PV);
 }
 
 // --- Porta de saida factual ---
@@ -273,7 +274,7 @@ function portaSaidaFactual(texto, opcoes = {}) {
       return antes + r.texto + depois;
     }).replace(/\n{3,}/g, '\n\n').trim();
     if (!saida) {
-      return { texto: 'Não confirmei isso na fonte agora, então não vou inventar. 🙄', cortou: true, recusou: true };
+      return { texto: RECUSA_FONTE, cortou: true, recusou: true };
     }
     return { texto: saida, cortou, recusou: false };
   }
@@ -292,7 +293,7 @@ function portaSaidaFactual(texto, opcoes = {}) {
   const restante = mantidas.join(' ').trim();
   if (restante.length < 40) {
     return {
-      texto: 'Não confirmei isso na fonte agora, então não vou inventar. 🙄',
+      texto: RECUSA_FONTE,
       cortou: true, recusou: true
     };
   }

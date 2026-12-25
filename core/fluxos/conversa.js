@@ -1,5 +1,6 @@
 // core/fluxos/conversa.js
 // Conversa principal e pipeline unico de saida (porta factual, invariantes, pos-ajuste/emoji).
+const { RECUSA_FONTE } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
 
 function criarFluxoConversa(deps) {
   const { pistas, contratoMod, pegarMsgFotoCitada, fotoServico, obraMod, pegarUltimaObra, responderSinopseObra, montarContextoMemoria, assuntosMod, baseOficialPara, llm, busca, ehPedidoVerificarLink, prepararBaseFactual, ehPedidoResumoEstudo, memoriaSegura, curta, pegarMsgDocumentoCitada, pegarDocumentoRecente, resolverAlvoResumo, refinadorMod, resumoEstudoMod, baixarBufferDocumento, errosMod, logChamada, gerarComCompletude, enriquecerConsultaComContexto, financeiro, fatos, extrairCandidatoFato, montarEvidencia, temaSugeridoPara, sincronizarTemas, avisarDonaPV, temas, travas, identidade, invariantesMod, aplicarEmojiReserva, salvarTrocaCurta, registrarFioPV, extrairAssuntoPacote, pvMod, registrarOfertaPV, responder, definirPendente, apagarPendente, pendentes } = deps;
@@ -317,7 +318,7 @@ async function tratarConversaPrincipal(ctx) {
           // Factual sem base (ou estourou ~8s buscando): recusa honesta
           // em vez de completar de cabeca.
           if (Date.now() - inicioResposta > 8000) console.log('[pistas] factual sem base apos 8s, recusa honesta');
-          textoResposta = 'Não confirmei isso na fonte agora, então não vou inventar. 🙄';
+          textoResposta = RECUSA_FONTE;
         } else {
           const textoComContexto = dados.texto + contextoExtra + instrucaoLinguagem;
           textoResposta = await gerarComCompletude(textoComContexto, dados, contratoAtual);
