@@ -35,8 +35,9 @@ function registrarErro(contexto, erro, extras = {}) {
     const motivo = logChamada.sanitizarMotivoErro(erro);
     if (extras && extras.fatal) logChamada.marcarErroFatal(motivo);
     const ctx = logChamada.contextoAtual();
+    // Numero de telefone nao sai no log de erro (redigido).
     const onde = ctx && ctx.tipo
-      ? ' | ' + logChamada.sanitizarTipo(ctx.tipo) + ' | ' + (ctx.numero || 'sem numero')
+      ? ' | ' + logChamada.sanitizarTipo(ctx.tipo) + ' | [numero]'
       : '';
     console.error(
       '[ERRO]' + onde +

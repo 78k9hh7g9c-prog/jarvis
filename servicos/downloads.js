@@ -191,7 +191,7 @@ function criarIdPasta() {
 }
 
 // Fluxo principal: valida pedido, consulta midia, baixa arquivos na pasta temporaria e retorna caminhos
-async function processarDownload(texto, textoCitado) {
+async function processarDownload(texto, textoCitado, opcoes = {}) {
   if (!ehPedidoDownload(texto, textoCitado)) {
     return { erro: 'Sem pedido de baixar.' }; // Bloqueia se nao houver pedido valido de download
   }
@@ -201,7 +201,8 @@ async function processarDownload(texto, textoCitado) {
     return { erro: 'Sem link para baixar.' }; // Retorna erro se faltar link
   }
 
-  const tipoPreferido = decidirTipo(texto, link); // Determina se quer musica, video ou se e ambiguo
+  // Resumo de video: audio/menor qualidade (nunca 1080p).
+  const tipoPreferido = opcoes.paraResumo ? 'resumo' : decidirTipo(texto, link);
   if (tipoPreferido === 'ambiguo') {
     return { precisaEscolha: true, link }; // Sinaliza ao chamador que precisa perguntar o formato
   }

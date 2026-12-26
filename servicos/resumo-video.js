@@ -9,6 +9,10 @@ const { normalizarTexto, semNomeBot } = require('../core/texto');
 
 const LIMITE_BYTES_VIDEO = 25 * 1024 * 1024; // teto da transcricao
 const LIMITE_SEGUNDOS_VIDEO = 15 * 60;
+// Resumo so precisa ouvir: audio MP3 primeiro; sem audio, menor
+// qualidade de video existente. Nunca 720p/1080p (10min em 1080p
+// estourou timeout de 122s baixando imagem que ninguem ve).
+const QUALIDADES_RESUMO = ['mp3', '144p', '240p', '360p'];
 
 function semChamada(texto) {
   return semNomeBot(normalizarTexto(texto), ' ')
@@ -93,5 +97,6 @@ module.exports = {
   linkDeVideo,
   temFala,
   amostrarTranscricao,
-  montarPromptResumoVideo
+  montarPromptResumoVideo,
+  QUALIDADES_RESUMO
 };

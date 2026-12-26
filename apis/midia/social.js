@@ -59,7 +59,8 @@ function resolverDestinoSocial(urlLimpa, preferenciaTipo = '') {
   }
   if (u.includes('youtube.com') || u.includes('youtu.be')) {
     const formatoConfig = String(process.env.RAPIDAPI_YT_FORMAT || '').trim(); // Qualidade configurada no .env
-    const formatoPadrao = preferenciaTipo === 'musica' ? 'mp3' : (formatoConfig || '1080p'); // Define formato do YouTube
+    const formatoPadrao = preferenciaTipo === 'resumo' ? 'resumo'
+      : preferenciaTipo === 'musica' ? 'mp3' : (formatoConfig || '1080p'); // Resumo: audio/menor qualidade
     return {
       host: normalizarHostRapidApi(process.env.RAPIDAPI_HOST_YT_VIDEO, 'instagram-tiktok-youtube-downloader.p.rapidapi.com', 'RAPIDAPI_HOST_YT_VIDEO'),
       url: normalizarUrlRapidApi(process.env.RAPIDAPI_URL_YT_VIDEO, 'https://instagram-tiktok-youtube-downloader.p.rapidapi.com/youtube/download', 'RAPIDAPI_URL_YT_VIDEO'),
@@ -96,7 +97,7 @@ function extrairCandidatosTikTokResult(dados, preferenciaTipo = '') {
   // Video e audio aqui sao alternativas do mesmo post, nao album: devolve so
   // o formato preferido (ou o que existir), senao baixa e envia os dois.
   const candidatos = []; // Itens montados para retorno
-  if (preferenciaTipo === 'musica') {
+  if (preferenciaTipo === 'musica' || preferenciaTipo === 'resumo') {
     if (urlAudio) candidatos.push(criarItemMidia(urlAudio, 'musica', tituloBase, 'mp3'));
     else if (urlVideo) candidatos.push(criarItemMidia(urlVideo, 'video', tituloBase));
   } else {
@@ -119,7 +120,7 @@ function extrairItensDeRespostaSocial(dados, preferenciaTipo = '') {
 
   // Pediram so o som: o /fetch traz music_url (ou music.download_url)
   // junto do video; devolve o audio, nao o video.
-  if (preferenciaTipo === 'musica') {
+  if (preferenciaTipo === 'musica' || preferenciaTipo === 'resumo') {
     const musicaOrigem = origem.music && typeof origem.music === 'object' ? origem.music : null;
     const musicaDados = dados && dados.music && typeof dados.music === 'object' ? dados.music : null;
     const urlMusica = origem.music_url
@@ -143,6 +144,22 @@ function extrairItensDeRespostaSocial(dados, preferenciaTipo = '') {
   else if (origem.media && typeof origem.media === 'object') listaBruta = [origem.media];
   else if (dados && dados.media && typeof dados.media === 'object') listaBruta = [dados.media];
 
+  // Resumo: da lista de qualidades, so a menor existente (audio
+  // primeiro, depois menor altura/tamanho); nunca a maior/1080p.
+  if (preferenciaTipo === 'resumo' && listaBruta.length > 1) {
+    const peso = (item) => {
+      if (!item || typeof item !== 'object') return 9999;
+      const rotulo = String(item.quality || item.qualidade || item.format ||
+        item.type || item.ext || '').toLowerCase();
+      if (/mp3|m4a|audio/.test(rotulo)) return 0;
+      const altura = Number(item.height || item.altura ||
+        (rotulo.match(/(\d{3,4})p/) || [])[1] || 0);
+      if (altura) return altura;
+      const tamanho = Number(item.size || item.filesize || item.tamanho || 0);
+      return tamanho ? 1000 + tamanho / 1e9 : 9999;
+    };
+    listaBruta = [[...listaBruta].sort((a, b) => peso(a) - peso(b))[0]];
+  }
   const itens = []; // Lista final de itens validos
   for (const item of listaBruta) {
     if (itens.length >= limiteAlbum) break; // Limita quantidade de itens no album
@@ -225,9 +242,15 @@ function montarTentativasRequisicao(destino, urlLimpa, videoIdYt) {
     hostLower.includes('instagram-tiktok-youtube-downloader')
   ); // Envia POST com url + format apenas para video do YouTube
   if (ehYoutubeDownloadTudoEmUm) {
-    const formatoPrincipal = destino.formatoYouTube || '1080p'; // Formato principal configurado
-    const formatosFallback = ['1080p', '720p', 'mp3']; // Fallbacks caso a qualidade escolhida nao exista
-    const formatosUnicos = [formatoPrincipal, ...formatosFallback.filter((f) => f !== formatoPrincipal)]; // Evita duplicar formato
+    // Resumo: MP3, senao menor qualidade crescente; nunca 720/1080.
+    const formatosUnicos = destino.formatoYouTube === 'resumo'
+      ? ['mp3', '144p', '240p', '360p']
+      : (() => {
+          const formatoPrincipal = destino.formatoYouTube || '1080p';
+          const formatosFallback = ['1080p', '720p', 'mp3'];
+          return [formatoPrincipal,
+            ...formatosFallback.filter((f) => f !== formatoPrincipal)];
+        })();
     return aplicarFormatoLembrado(destino, formatosUnicos.map((fmt) => ({
       metodo: 'POST',
       formato: 'post-format-' + fmt,
@@ -249,6 +272,17 @@ function montarTentativasRequisicao(destino, urlLimpa, videoIdYt) {
   const ehTikTokLink = String(urlLimpa || '').toLowerCase().includes('tiktok.com');
   const ordem = (ehInstagram || ehTikTokLink) ? [getUrl, postUrl, postLink] : [postUrl, postLink, getUrl];
   return aplicarFormatoLembrado(destino, ordem);
+}
+
+// Log de midia sem segredo: download_url/url assinada, qualquer
+// URL e sequencia longa de digitos (telefone) viram [oculto].
+function redigirLogMidia(valor) {
+  return String(valor || '')
+    .replace(/"(download_url|downloadUrl|url|link|video_url|audio_url|music_url)"\s*:\s*"[^"]*"/gi,
+      '"$1":"[oculto]"')
+    .replace(/https?:\/\/\S+/gi, '[link]')
+    .replace(/\d{9,}/g, '[numero]')
+    .replace(/\s+/g, ' ');
 }
 
 // Detail/message de erro da API sem URL assinada e com tamanho limitado
@@ -286,7 +320,8 @@ async function tentarDestinoSocial(destino, urlLimpa, videoIdYt, preferenciaTipo
       const resp = await fetch(t.urlComQuery || destino.url, opcoesFetch); // Envia requisicao com timeout
 
       const textoResp = await resp.text(); // Le corpo textual da resposta
-      console.log('[MIDIA] social tentativa ' + (i + 1) + ' metodo=' + t.metodo + ' ' + descreverDestinoLog(destino.host, t.urlComQuery || destino.url) + ' HTTP ' + resp.status + ' resposta=' + textoResp.slice(0, 300)); // Loga metodo, destino, status e trecho inicial
+      // Resposta pode trazer download_url assinada: log redigido.
+      console.log('[MIDIA] social tentativa ' + (i + 1) + ' metodo=' + t.metodo + ' ' + descreverDestinoLog(destino.host, t.urlComQuery || destino.url) + ' HTTP ' + resp.status + ' resposta=' + redigirLogMidia(textoResp).slice(0, 300));
 
       if (!resp.ok) {
         if (resp.status === 404 && /does not exist|doesn't exist|endpoint[^"]*not found/i.test(textoResp)) {
@@ -324,7 +359,7 @@ async function tentarDestinoSocial(destino, urlLimpa, videoIdYt, preferenciaTipo
       const tipoGeral = itens.length > 1 ? 'album' : itens[0].tipo; // Define album quando houver multiplos itens
       return { resultado: { tipo: tipoGeral, titulo, itens }, erro: null, endpointNaoExiste };
     } catch (e) {
-      console.log('[MIDIA] social tentativa ' + (i + 1) + ' metodo=' + tentativas[i].metodo + ' erro=' + String((e && e.message) || e)); // Loga erro da tentativa
+      console.log('[MIDIA] social tentativa ' + (i + 1) + ' metodo=' + tentativas[i].metodo + ' erro=' + redigirLogMidia(String((e && e.message) || e)));
       ultimoErro = e; // Atualiza ultimo erro
       continue; // Segue para proxima tentativa
     }
@@ -346,7 +381,7 @@ async function consultarMidiaSocial(link, preferenciaTipo = '') {
 
   const destino = resolverDestinoSocial(urlLimpa, preferenciaTipo); // Resolve host, URL e formato
   const videoIdYt = extrairIdYouTube(urlLimpa); // Extrai ID caso o link seja do YouTube
-  console.log('[MIDIA] social link limpo=' + urlLimpa + ' ' + descreverDestinoLog(destino.host, destino.url)); // Loga link, host e caminho usados
+  console.log('[MIDIA] social ' + descreverDestinoLog(destino.host, destino.url)); // Sem link no log
 
   const primeira = await tentarDestinoSocial(destino, urlLimpa, videoIdYt, preferenciaTipo, apiKey);
   if (primeira.resultado) return primeira.resultado;
@@ -369,5 +404,8 @@ async function consultarMidiaSocial(link, preferenciaTipo = '') {
 module.exports = {
   resolverDestinoSocial,
   limparMemoriaFormatos,
-  consultarMidiaSocial
+  consultarMidiaSocial,
+  montarTentativasRequisicao,
+  extrairItensDeRespostaSocial,
+  redigirLogMidia
 };

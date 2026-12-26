@@ -140,6 +140,7 @@ function criarFluxoResumoVideo(deps) {
       let buffer = null;
       let capa = alvo ? alvo.capa : null;
       let pastaDownload = '';
+      let arquivoResumo = null;
       try {
         if (alvo) {
           if (alvo.duracao > resumoVideo.LIMITE_SEGUNDOS_VIDEO) {
@@ -152,9 +153,11 @@ function criarFluxoResumoVideo(deps) {
           titulo = alvo.legenda.replace(/https?:\/\/\S+/g, '').trim().slice(0, 120);
           buffer = await baixarBufferDocumento(sock, alvo.msg);
         } else {
-          // Link: baixa so pra ouvir (nunca manda o arquivo de volta).
+          // Link: baixa so pra ouvir (nunca manda o arquivo de
+          // volta): audio MP3/menor qualidade, nunca 1080p.
           const resDl = downloads
-            ? await downloads.processarDownload('baixa video ' + link, '') : null;
+            ? await downloads.processarDownload('baixa mp3 ' + link, '',
+              { paraResumo: true }) : null;
           if (!resDl || resDl.erro || !resDl.arquivos || !resDl.arquivos.length) {
             await responder(sock, dados,
               'Nao consegui baixar esse video pra ouvir e resumir. Confere o link ou manda o video aqui. 🙄',
@@ -164,7 +167,9 @@ function criarFluxoResumoVideo(deps) {
           }
           pastaDownload = resDl.pasta || '';
           titulo = String(resDl.titulo || '').slice(0, 160);
-          const arquivo = resDl.arquivos.find((a) => a.tipo === 'video') || resDl.arquivos[0];
+          const arquivo = resDl.arquivos.find((a) => a.tipo === 'musica') ||
+            resDl.arquivos.find((a) => a.tipo === 'video') || resDl.arquivos[0];
+          arquivoResumo = arquivo;
           buffer = fs.readFileSync(arquivo.caminho);
         }
         if (!buffer || !buffer.length) {
@@ -188,7 +193,8 @@ function criarFluxoResumoVideo(deps) {
         }
         let transcricao = '';
         try {
-          const ouvida = await letraMod.transcreverAudio(buffer, 'video.mp4');
+          const ouvida = await letraMod.transcreverAudio(buffer,
+            'resumo.' + ((arquivoResumo && arquivoResumo.extensao) || 'mp4'));
           transcricao = String((ouvida && ouvida.texto) || '').trim();
         } catch (e) {
           if (!/transcricao vazia/i.test(String((e && e.message) || ''))) throw e;

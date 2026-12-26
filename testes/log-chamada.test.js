@@ -159,7 +159,8 @@ test('ponta a ponta: CHAMADA, ERRO interno com contexto e FIM na mesma tela', as
     assert.strictEqual(linhas[0], '[CHAMADA] PV | 5511999990001 | conversa');
     const linhaErro = linhas.find((l) => l.startsWith('[ERRO]'));
     assert.ok(linhaErro, 'erro interno aparece entre CHAMADA e FIM: ' + linhas.join(' // '));
-    assert.ok(linhaErro.includes('| conversa | 5511999990001 |'), linhaErro);
+    assert.ok(linhaErro.includes('| conversa | [numero] |'), linhaErro); // telefone redigido no erro
+    assert.ok(!linhaErro.includes('5511999990001'), linhaErro);
     assert.ok(!linhaErro.includes('segredo'), linhaErro);
     assert.ok(!linhaErro.includes('\n'), 'uma linha so, sem stack');
     const fim = linhas[linhas.length - 1];

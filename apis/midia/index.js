@@ -20,12 +20,14 @@ const {
 // Roteia consulta de midia para MP3 do YouTube ou midia social com log de erro padronizado
 async function buscarMidia(entrada, preferenciaTipo = '') {
   const videoId = extrairIdYouTube(entrada); // Verifica se entrada e video do YouTube
-  if (videoId && preferenciaTipo === 'musica') {
+  if (videoId && (preferenciaTipo === 'musica' || preferenciaTipo === 'resumo')) {
     try {
-      return await consultarMp3YouTube(videoId); // Busca audio MP3 quando pedido explicitamente
+      return await consultarMp3YouTube(videoId); // Audio MP3: resumo so precisa ouvir
     } catch (e) {
-      registrarErro('midia-mp3', e, { videoId }); // Registra falha no servico de erros
-      throw e; // Repassa erro para camada chamadora
+      registrarErro('midia-mp3', e, { videoId });
+      if (preferenciaTipo !== 'resumo') throw e;
+      // Resumo sem MP3: cai pra menor qualidade de video no social
+      // (144p/240p/360p), nunca 720p/1080p.
     }
   }
 

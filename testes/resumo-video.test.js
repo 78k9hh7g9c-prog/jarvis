@@ -49,8 +49,10 @@ test('link youtube: baixa so pra ouvir, resume pela transcricao, apaga pasta', a
   let apagou = '';
   const { fluxo, enviados, prompts } = montarFluxo({
     downloads: {
-      processarDownload: async (texto) => {
-        assert.ok(texto.startsWith('baixa video https://www.youtube.com/watch?v=abc'), texto);
+      processarDownload: async (texto, citado, opcoes) => {
+        // Resumo pede audio/menor qualidade, nunca video 1080p.
+        assert.ok(texto.startsWith('baixa mp3 https://www.youtube.com/watch?v=abc'), texto);
+        assert.strictEqual(opcoes && opcoes.paraResumo, true);
         return { titulo: 'Tomate em vaso', pasta, arquivos: [{ tipo: 'video', caminho }] };
       },
       apagarPasta: (p) => { apagou = p; fs.rmSync(p, { recursive: true, force: true }); }
