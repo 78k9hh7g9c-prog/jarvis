@@ -21,6 +21,8 @@ test('gatilhos: resume/do que se trata; baixa nao vira resumo', () => {
 function montarFluxo(opcoes = {}) {
   const enviados = [];
   const prompts = [];
+  const pendentesDownload = new Map();
+  const baixados = [];
   const fluxo = criarFluxoResumoVideo({
     downloads: opcoes.downloads,
     letraMod: { transcreverAudio: opcoes.transcrever || (async () => ({ texto: 'A pessoa explica como plantar tomate em vaso, regando todo dia de manha e colhendo em noventa dias.' })) },
@@ -30,15 +32,20 @@ function montarFluxo(opcoes = {}) {
     salvarTrocaCurta: () => {},
     baixarBufferDocumento: opcoes.baixarBuffer || (async () => Buffer.from('video-fake')),
     fotoServico: { descreverImagemBuffer: async () => 'Um gato de oculos na praia, texto: FERIAS' },
-    errosMod: null
+    errosMod: null,
+    definirPendente: (mapa, chave, valor) => mapa.set(chave, valor),
+    apagarPendente: (mapa, chave) => mapa.delete(chave),
+    pendentesDownload,
+    enviarMidiasBaixadas: async (sock, dados, resDl) => { baixados.push(resDl); }
   });
-  return { fluxo, enviados, prompts };
+  return { fluxo, enviados, prompts, pendentesDownload, baixados };
 }
 
-function ctx(dados, message) {
+function ctx(dados, message, extra = {}) {
   return {
     sock: {}, dados: { chatId: 'x', ehGrupo: false, texto: '', textoCitado: '', ...dados },
-    msgOriginal: { key: {}, message }, concluirAmpulheta: async () => {}
+    msgOriginal: { key: {}, message }, concluirAmpulheta: async () => {},
+    chave: 'x:eu', ...extra
   };
 }
 
@@ -114,16 +121,70 @@ test('sem alvo: pede o video/link, sem inventar', async () => {
   assert.ok(enviados[0].includes('Manda o video'), enviados[0]);
 });
 
-test('video sozinho no PV resume automatico (fala+capa), sem instrucao', async () => {
-  const { fluxo, enviados, prompts } = montarFluxo({});
+test('video sozinho no PV pergunta musica/video/resumo, nao auto-resume', async () => {
+  const { fluxo, enviados, prompts, pendentesDownload } = montarFluxo({});
   const tratou = await fluxo.tratarResumoVideo(ctx(
     { chatId: 'pv-video-sozinho', texto: '', temVideo: true, encaminhada: true },
     { videoMessage: { seconds: 162, caption: '', jpegThumbnail: Buffer.from('jpg') } }));
   assert.strictEqual(tratou, true);
-  assert.ok(enviados[0].includes('Resumo fiel'), enviados[0]);
-  assert.ok(!enviados.join(' ').includes('Recebi teu'), enviados.join(' '));
-  assert.ok(prompts[0].includes('plantar tomate'), 'fala na base');
-  assert.ok(prompts[0].includes('gato de oculos'), 'capa na base mesmo com fala');
+  assert.ok(enviados[0].includes('Baixar a musica, baixar o video ou que eu resuma'), enviados[0]);
+  assert.strictEqual(prompts.length, 0, 'nao resumiu sem especificar');
+  assert.ok(pendentesDownload.get('x:eu').aguardandoAcaoVideo, 'pendente guardado');
+});
+
+test('link sozinho pergunta; resposta curta pendente baixa musica', async () => {
+  const downloads = { processarDownload: async (texto) => {
+    assert.ok(texto.startsWith('baixa musica https://youtu.be/abc'), texto);
+    return { caminho: '/tmp/x.mp3', arquivos: [] };
+  } };
+  const { fluxo, enviados, pendentesDownload, baixados } = montarFluxo({ downloads });
+  await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-link', texto: 'https://youtu.be/abc' },
+    { extendedTextMessage: { text: 'https://youtu.be/abc' } }));
+  assert.ok(enviados[0].includes('musica, video ou resumo'), enviados[0]);
+  const pendDl = pendentesDownload.get('x:eu');
+  const tratou = await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-link', texto: 'musica', respondeuBot: true },
+    { extendedTextMessage: { text: 'musica' } }, { pendDl }));
+  assert.strictEqual(tratou, true);
+  assert.strictEqual(baixados.length, 1, 'baixou musica direto');
+  assert.strictEqual(pendentesDownload.has('x:eu'), false, 'pendente consumido');
+});
+
+test('especificou antes: baixa video e resume direto, sem perguntar', async () => {
+  const downloads = { processarDownload: async (texto, citado, opcoes) => {
+    if (opcoes && opcoes.paraResumo) {
+      const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-video-esp-'));
+      const caminho = path.join(pasta, 'a.mp3');
+      fs.writeFileSync(caminho, Buffer.from('mp3'));
+      return { titulo: 'T', pasta, arquivos: [{ tipo: 'musica', caminho }] };
+    }
+    assert.ok(texto.startsWith('baixa video https://youtu.be/abc'), texto);
+    return { caminho: '/tmp/x.mp4', arquivos: [] };
+  }, apagarPasta: (p) => fs.rmSync(p, { recursive: true, force: true }) };
+  const { fluxo, enviados, baixados } = montarFluxo({ downloads });
+  await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-esp', texto: 'baixa o video https://youtu.be/abc' },
+    { extendedTextMessage: { text: 'baixa' } }));
+  assert.strictEqual(baixados.length, 1);
+  assert.ok(!enviados.join(' ').includes('O que tu quer'), 'sem pergunta');
+  await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-esp', texto: 'resume esse video https://youtu.be/abc' },
+    { extendedTextMessage: { text: 'resume' } }));
+  assert.ok(enviados.some((e) => e.includes('Resumo fiel')), enviados.join(' | '));
+});
+
+test('pendente: resposta resumo recolhe e resume o video recente', async () => {
+  const { fluxo, enviados, pendentesDownload } = montarFluxo({});
+  await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-pend-resumo', texto: '', temVideo: true },
+    { videoMessage: { seconds: 60, caption: '', jpegThumbnail: Buffer.from('jpg') } }));
+  const pendDl = pendentesDownload.get('x:eu');
+  const tratou = await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-pend-resumo', texto: 'resumo' },
+    { extendedTextMessage: { text: 'resumo' } }, { pendDl }));
+  assert.strictEqual(tratou, true);
+  assert.ok(enviados.some((e) => e.includes('Resumo fiel')), enviados.join(' | '));
 });
 
 test('grupo sem chamar: silencio, guarda recente; pedido depois usa recente', async () => {
@@ -154,4 +215,21 @@ test('audio nao vira video recente (musica/voz seguem no fluxo deles)', async ()
     { chatId: 'pv-audio', texto: '', temAudio: true },
     { audioMessage: { seconds: 167, ptt: false } }));
   assert.strictEqual(tratou, false);
+});
+
+test('grupo chamando sem especificar pergunta; sem chamar guarda link', async () => {
+  const { fluxo, enviados } = montarFluxo({});
+  fluxo.registrarVideoRecente(
+    { chatId: 'grupo-link', ehGrupo: true, texto: 'https://youtu.be/abc' },
+    { key: {}, message: { extendedTextMessage: { text: 'https://youtu.be/abc' } } });
+  const silencio = await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'grupo-link', ehGrupo: true, foiChamado: false, texto: 'https://youtu.be/abc' },
+    { extendedTextMessage: { text: 'https://youtu.be/abc' } }));
+  assert.strictEqual(silencio, false);
+  assert.strictEqual(enviados.length, 0);
+  const tratou = await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'grupo-link', ehGrupo: true, foiChamado: true, texto: 'Jarves' },
+    { extendedTextMessage: { text: 'Jarves' } }));
+  assert.strictEqual(tratou, true);
+  assert.ok(enviados[0].includes('musica, video ou resumo'), enviados[0]);
 });

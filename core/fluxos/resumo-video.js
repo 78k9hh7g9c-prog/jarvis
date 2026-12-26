@@ -13,8 +13,11 @@ const { normalizarTexto, semNomeBot } = require('../texto');
 
 function criarFluxoResumoVideo(deps) {
   const { downloads, letraMod, llm, responder, enviarTextoEmPartes,
-    salvarTrocaCurta, baixarBufferDocumento, fotoServico, errosMod } = deps;
+    salvarTrocaCurta, baixarBufferDocumento, fotoServico, errosMod,
+    definirPendente, apagarPendente, pendentesDownload,
+    enviarMidiasBaixadas } = deps;
   const videosRecentes = new Map(); // Ultimo video por chat (janela, so RAM)
+  const linksRecentes = new Map(); // Ultimo link de video por chat (grupo sem chamar guarda)
   const EXPIRACAO_VIDEO_RECENTE_MS = 2 * 60 * 60 * 1000;
   return { tratarResumoVideo, registrarVideoRecente, pegarVideoRecente };
 
@@ -62,7 +65,13 @@ function criarFluxoResumoVideo(deps) {
   // resume esse video") usar esse video sem precisar citar. Audio
   // de musica/nota de voz nao entra aqui (pegarVideoAlvo so video).
   function registrarVideoRecente(dados, msgOriginal) {
-    if (!dados || !dados.chatId || !msgOriginal) return false;
+    if (!dados || !dados.chatId) return false;
+    const linkRecente = resumoVideo.linkDeVideo(dados.texto, '',
+      (t) => buscaMidia.extrairLink(t));
+    if (linkRecente) {
+      linksRecentes.set(dados.chatId, { link: linkRecente, criadoEm: Date.now() });
+    }
+    if (!msgOriginal) return Boolean(linkRecente);
     const m = (msgOriginal && msgOriginal.message) || {};
     if (!m.videoMessage && !m.documentMessage) return false;
     const alvo = pegarVideoAlvo(dados, msgOriginal);
@@ -104,28 +113,153 @@ function criarFluxoResumoVideo(deps) {
     salvarTrocaCurta(dados, '[resumo de video] ' + (base.titulo || 'video'));
   }
 
+  function pegarLinkRecente(dados) {
+    const recente = dados && linksRecentes.get(dados.chatId);
+    if (!recente) return '';
+    if (Date.now() - recente.criadoEm > EXPIRACAO_VIDEO_RECENTE_MS) {
+      linksRecentes.delete(dados.chatId);
+      return '';
+    }
+    return recente.link;
+  }
+
+  // Acao especificada no texto/legenda/citada: baixar musica,
+  // baixar video ou resumir/explicar. Sem especificar, pergunta.
+  function interpretarAcaoVideo(texto) {
+    const t = semNomeBot(normalizarTexto(String(texto || '')
+      .replace(/https?:\/\/\S+/g, ' ')), ' ')
+      .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!t) return '';
+    if (/^(3|resumo|resume|resumir|explica|explicar|do que se trata)$/.test(t) ||
+        /\b(resume|resumir|resumo|explica|explicar|do que se trata|sobre o que)\b/.test(t)) {
+      return 'resumo';
+    }
+    if (/^(1|musica|mp3|audio)$/.test(t) ||
+        (/\b(baixa|baixar|download|manda|quero)\b/.test(t) &&
+         /\b(musica|mp3|audio|som)\b/.test(t))) return 'musica';
+    if (/^(2|video|mp4)$/.test(t) ||
+        (/\b(baixa|baixar|download|manda|quero)\b/.test(t) &&
+         /\b(video|mp4|clipe|reels|shorts)\b/.test(t))) return 'video';
+    return '';
+  }
+
+  async function baixarAcaoVideo(sock, dados, msgOriginal, acao, link, alvo) {
+    if (link) {
+      const resDl = downloads
+        ? await downloads.processarDownload('baixa ' + acao + ' ' + link, '')
+        : null;
+      if (resDl && resDl.caminho && enviarMidiasBaixadas) {
+        await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal);
+        return true;
+      }
+      await responder(sock, dados,
+        (resDl && resDl.erro) || 'Nao consegui baixar esse. Confere o link. 🙄',
+        msgOriginal);
+      return true;
+    }
+    if (alvo) {
+      // Video ja enviado: musica sai como audio do proprio arquivo,
+      // video reenvia o arquivo. Sem inventar download externo.
+      const buffer = await baixarBufferDocumento(sock, alvo.msg);
+      if (!buffer || !buffer.length || !enviarMidiasBaixadas) {
+        await responder(sock, dados, 'Nao consegui baixar esse video de novo. Manda ele outra vez. 🙄', msgOriginal);
+        return true;
+      }
+      const os = require('os');
+      const path = require('path');
+      const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-video-acao-'));
+      const caminho = path.join(pasta, 'video.mp4');
+      fs.writeFileSync(caminho, buffer);
+      await enviarMidiasBaixadas(sock, dados, {
+        pasta, caminho, titulo: 'video',
+        arquivos: [{ caminho, tipo: acao, extensao: 'mp4',
+          mimetype: acao === 'musica' ? 'audio/mp4' : 'video/mp4' }]
+      }, msgOriginal);
+      return true;
+    }
+    return false;
+  }
+
   async function tratarResumoVideo(ctx) {
     const { sock, dados, msgOriginal, concluirAmpulheta } = ctx;
     registrarVideoRecente(dados, msgOriginal);
+    // Grupo sem chamar: silencio total, so guarda video/link recente.
+    if (dados.ehGrupo && !dados.foiChamado) return false;
     const alvoProprio = pegarVideoAlvo(dados, msgOriginal);
     const recente = alvoProprio ? null : pegarVideoRecente(dados);
     const alvo = alvoProprio || recente;
-    const link = resumoVideo.linkDeVideo(dados.texto, dados.textoCitado,
+    let link = resumoVideo.linkDeVideo(dados.texto, dados.textoCitado,
       (t) => buscaMidia.extrairLink(t));
+    const textoLimpo = String(dados.texto || '').trim();
+    const semLinkENome = semNomeBot(normalizarTexto(
+      textoLimpo.replace(/https?:\/\/\S+/g, ' ')), ' ')
+      .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const soNomeBot = Boolean(textoLimpo) && !semLinkENome;
+    // Pendente da pergunta: resposta curta ou citando a pergunta
+    // dele recolhe a acao (musica/video/resumo) sem reperguntar.
+    const pendDl = ctx.pendDl;
+    if (pendDl && pendDl.aguardandoAcaoVideo) {
+      const acao = interpretarAcaoVideo(dados.texto);
+      const citouPergunta = Boolean(dados.respondeuBot) ||
+        /baixar a musica|baixar o video|resumir/i.test(String(dados.textoCitado || ''));
+      const curta = semLinkENome.split(/\s+/).filter(Boolean).length <= 4;
+      if (acao && (curta || citouPergunta)) {
+        if (apagarPendente && pendentesDownload) {
+          apagarPendente(pendentesDownload, ctx.chave);
+        }
+        ctx.pendDl = null;
+        link = link || pendDl.link || pegarLinkRecente(dados);
+        if (acao !== 'resumo') {
+          await baixarAcaoVideo(sock, dados, msgOriginal, acao, link, alvo);
+          await concluirAmpulheta();
+          return true;
+        }
+        // resumo: cai no fluxo abaixo com pedido forcado
+        dados.texto = 'resume esse video';
+      } else if (semLinkENome && !alvoProprio && !link) {
+        // Assunto mudou: nao prende a conversa na pergunta.
+        if (apagarPendente && pendentesDownload) {
+          apagarPendente(pendentesDownload, ctx.chave);
+        }
+        ctx.pendDl = null;
+        return false;
+      }
+    }
+    if (!link && !alvoProprio && interpretarAcaoVideo(dados.texto)) {
+      link = pegarLinkRecente(dados);
+    }
     let pedido = resumoVideo.analisarPedidoResumoVideo(dados.texto, {
       temVideo: Boolean(alvo), temLinkVideo: Boolean(link)
     });
-    // Video sozinho no PV (sem legenda/pedido): tudo no PV e pra ele
-    // resolver, entao resume direto (fala + capa), sem instrucao de
-    // "recebi teu audio". Grupo so chamando: sem chamar, silencio e
-    // o video fica guardado acima pra pedido depois.
-    const textoLimpo = String(dados.texto || '').trim();
-    const soNomeBot = Boolean(textoLimpo) &&
-      !semNomeBot(normalizarTexto(textoLimpo), ' ').replace(/[^a-z0-9\s]/g, ' ').trim();
-    if (!pedido && alvoProprio && !link &&
-        ((!dados.ehGrupo && !textoLimpo) ||
-         (dados.ehGrupo && dados.foiChamado && soNomeBot))) {
-      pedido = { acao: 'resumir-video', automatico: true };
+    // Especificou antes (legenda/texto/citada): faz direto, sem
+    // perguntar. Baixar musica/video nao vira resumo.
+    const acaoEspecificada = interpretarAcaoVideo(dados.texto);
+    if (!pedido && (acaoEspecificada === 'musica' || acaoEspecificada === 'video') &&
+        (link || alvo)) {
+      await baixarAcaoVideo(sock, dados, msgOriginal, acaoEspecificada, link, alvo);
+      await concluirAmpulheta();
+      return true;
+    }
+    // Video/link sozinho sem especificar: pergunta o que quer
+    // (baixar musica, baixar video ou resumir/explicar) e guarda
+    // pendente. Grupo so chega aqui chamando; sem chamar, silencio
+    // e video/link ficam guardados pra pedido depois.
+    const sozinho = (alvoProprio && !link && !acaoEspecificada) ||
+      (link && !semLinkENome) ||
+      (dados.ehGrupo && dados.foiChamado && soNomeBot &&
+       Boolean(alvo || pegarLinkRecente(dados)));
+    if (!pedido && sozinho) {
+      const linkPergunta = link || pegarLinkRecente(dados);
+      if (definirPendente && pendentesDownload && ctx.chave) {
+        definirPendente(pendentesDownload, ctx.chave, {
+          aguardandoAcaoVideo: true, link: linkPergunta, criadoEm: Date.now()
+        });
+      }
+      await responder(sock, dados,
+        'O que tu quer com esse video? Baixar a musica, baixar o video ou que eu resuma/explique do que se trata? Responde musica, video ou resumo. 🎬',
+        msgOriginal);
+      await concluirAmpulheta();
+      return true;
     }
     if (!pedido) return false;
     if (!alvo && !link) {

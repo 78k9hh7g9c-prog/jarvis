@@ -156,7 +156,8 @@ const { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento,
 
 const { tratarResumoVideo, registrarVideoRecente, pegarVideoRecente } = criarFluxoResumoVideo({
   downloads, letraMod, llm, responder, enviarTextoEmPartes,
-  salvarTrocaCurta, baixarBufferDocumento, fotoServico, errosMod
+  salvarTrocaCurta, baixarBufferDocumento, fotoServico, errosMod,
+  definirPendente, apagarPendente, pendentesDownload, enviarMidiasBaixadas
 });
 
 const { tratarPendentesDownload, tratarDownload } = criarFluxoDownloads({
@@ -580,7 +581,8 @@ function classificarTipoChamada(dados) {
       return { tipo: 'imagem', recusado: false };
     }
     if (analisarPedidoLeitura(texto)) return { tipo: 'leitura-audio', recusado: false };
-    if ((!dados.ehGrupo && dados.temVideo && !texto.trim()) ||
+    if ((!dados.ehGrupo && dados.temVideo && !texto.trim()) || // video sozinho: pergunta a acao
+        (!dados.ehGrupo && resumoVideoMod.linkDeVideo(texto, '', (t) => require('../servicos/busca-midia').extrairLink(t)) && !texto.replace(/https?:\/\/\S+/g, '').trim()) ||
         resumoVideoMod.analisarPedidoResumoVideo(texto, {
       temVideo: Boolean(dados.temVideo || dados.temVideoCitada || pegarVideoRecente(dados)),
       temLinkVideo: Boolean(resumoVideoMod.linkDeVideo(texto, dados.textoCitado,
