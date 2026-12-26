@@ -21,7 +21,7 @@ test('estrutura: pastas novas existem, antigas nao', () => {
     'core/log-chamada.js', 'core/personalidade.js',
     'memoria/base.js', 'memoria/curta.js', 'memoria/fatos.js',
     'memoria/temas.js', 'assuntos/entretenimento/index.js',
-    'assuntos/financeiro/index.js', 'assuntos/ecologia/index.js', 'assuntos/direito/index.js',
+    'assuntos/financeiro/index.js', 'assuntos/ecologia/index.js', 'assuntos/direito/index.js', 'assuntos/ciencias/index.js',
     'assuntos/busca-factual.js',
     'servicos/busca-midia.js', 'servicos/identificar-musica.js',
     'servicos/leitura-link.js', 'servicos/resumo-estudo.js',
