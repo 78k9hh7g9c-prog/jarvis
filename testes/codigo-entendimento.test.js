@@ -64,9 +64,10 @@ test('conceito-codigo: promise explica com exemplo que roda, sem inventar API', 
 
 test('codigo: instrucao enxuta e so onde deve; orcamentos intactos', () => {
   const { instrucao } = instrucaoDe('Jarves, faz uma função em JavaScript que soma dois números');
-  // ~150 tokens de entrada (estimativa grosseira: 4 chars/token).
-  assert.ok(instrucao.length <= 800, 'instrucao enxuta: ' + instrucao.length + ' chars');
-  assert.ok(instrucao.length / 4 <= 200, 'dentro de ~200 tokens estimados');
+  // Instrucao de codigo + scaffold de raciocinio geral (~285 chars):
+  // ~230 tokens de entrada (estimativa grosseira: 4 chars/token).
+  assert.ok(instrucao.length <= 950, 'instrucao enxuta: ' + instrucao.length + ' chars');
+  assert.ok(instrucao.length / 4 <= 240, 'dentro de ~240 tokens estimados');
   // Fora de codigo, a instrucao forte nao vaza (consumo so no pedido).
   for (const pedido of ['Jarves, oi', 'Jarves, o que você acha disso?',
     'Jarves, explica detalhado fotossíntese', 'Jarves, quem foi Marie Curie?']) {

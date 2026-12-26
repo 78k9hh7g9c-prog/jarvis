@@ -350,3 +350,17 @@ test('precisao variedades: carta x parametrizacao x transicao (print 21:19)', ()
     latex.converterLatexParaWhatsapp(String.raw`$S^{-1} \circ F \circ T$`),
     'S⁻¹ ∘ F ∘ T');
 });
+
+test('raciocinio geral: scaffold enxuto so em conceito/matematica/codigo/factual', () => {
+  for (const tipo of ['conceito', 'matematica', 'codigo', 'factual']) {
+    const instrucao = contrato.instrucaoContrato({ tipo });
+    assert.match(instrucao, /Raciocinio invisivel \(nao narre\)/, tipo);
+    assert.match(instrucao, /definicao de cada termo/, tipo);
+    assert.match(instrucao, /caso simples ou limite/, tipo);
+    assert.match(instrucao, /separe definicao, exemplo e conclusao/, tipo);
+    assert.match(instrucao, /incerto, admita/, tipo);
+  }
+  for (const tipo of ['leve', 'generico', 'memoria', 'continuacao']) {
+    assert.ok(!contrato.instrucaoContrato({ tipo }).includes('Raciocinio invisivel'), tipo);
+  }
+});

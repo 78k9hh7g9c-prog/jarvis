@@ -384,6 +384,13 @@ function apararPassoAPasso(texto, contrato) {
   return saida;
 }
 
+// Scaffold de raciocinio (pedido da Lu: logica geral, nao remendo
+// factual): ~285 caracteres (~70 tokens de entrada), so nos tipos
+// que raciocinam. Invisivel: nao vira textao nem segunda passagem
+// (segunda chamada custaria outra resposta inteira; scaffold na
+// mesma chamada e o custo aceitavel).
+const RACIOCINIO = ' Raciocinio invisivel (nao narre): confira a definicao de cada termo e o que foi pedido; derive sem pular elo; teste um caso simples ou limite; simbolos, unidades e nomes coerentes do inicio ao fim; separe definicao, exemplo e conclusao; incerto, admita em vez de afirmar.';
+
 // Instrucao curta por contrato (prompt enxuto: so o que o tipo pede).
 function instrucaoContrato(contrato) {
   switch (contrato.tipo) {
@@ -394,7 +401,7 @@ function instrucaoContrato(contrato) {
         'Codigo completo em bloco ``` (sem linguagem apos as crases), explicacao curta fora do bloco, nenhum emoji dentro, sem parar no meio. ' +
         'Explicar: conceito direto + exemplo curto que roda. Corrigir: devolva o trecho inteiro corrigido e diga em 1 linha o que mudou e por que, erro logico inclusive, nao so sintaxe. ' +
         'Nao invente API, funcao ou pacote: nome exato so com base na fonte oficial do assunto; sem base, diga que nao confirmou. ' +
-        'Se o trecho nao bastar pra corrigir com seguranca, admita e peca o resto (erro completo/contexto), sem chutar.';
+        'Se o trecho nao bastar pra corrigir com seguranca, admita e peca o resto (erro completo/contexto), sem chutar.' + RACIOCINIO;
     case 'conceito':
       return '\n[Conceito]: explique o conceito de forma direta' +
         (contrato.detalhado ? ' e detalhada' : ' e curta') +
@@ -402,14 +409,14 @@ function instrucaoContrato(contrato) {
         ' Precisao matematica/tecnica: nao confunda objeto, dominio, contradominio e representacao em coordenadas; carta e o par (aberto, mapa), parametrizacao e o mapa inverso no dominio de parametros (com restricoes de injetividade/periodo), transicao e entre cartas da MESMA variedade, representacao de funcao entre variedades e composicao carta-inversa o funcao o parametrizacao; abertos de espacos diferentes nao se sobrepoem, correspondem pela funcao (encolhendo o dominio se preciso); nao chame vetor de unitario nem afirmacao de norma sem conferir a conta.' +
         (contrato.formato === 'codigo'
           ? ' Exemplo curto em bloco ``` que roda de verdade: confira sintaxe e nomes mentalmente com um caso simples, nenhum emoji dentro do codigo, e nao invente API ou pacote sem base oficial.'
-          : '');
+          : '') + RACIOCINIO;
     case 'matematica':
       return '\n[Matematica]: mostre a conta passo a passo CURTO: no maximo 4 passos curtos e o resultado, e PARE no resultado. Sem derivada seguinte, sem generalizacao longa, sem "quer que eu continue?"' +
         (contrato.detalhadoExtra ? ' (pediram detalhado: pode aprofundar, sem enrolar).' : ' (so aprofunde se pedirem detalhado).') +
         ' Precisao matematica/tecnica: nao confunda objeto, dominio, contradominio e representacao em coordenadas; carta e o par (aberto, mapa), parametrizacao e o mapa inverso no dominio de parametros (com restricoes de injetividade/periodo), transicao e entre cartas da MESMA variedade, representacao de funcao entre variedades e composicao carta-inversa o funcao o parametrizacao; abertos de espacos diferentes nao se sobrepoem, correspondem pela funcao (encolhendo o dominio se preciso); nao chame vetor de unitario nem afirmacao de norma sem conferir a conta.' +
         ' Formula complicada vai sozinha em bloco $$...$$ (vira imagem desenhada), o resto em notacao legivel no WhatsApp sem LaTeX cru, resultado claro no fim. Voce mesmo manda a imagem da formula: nunca sugira Canva, Photoshop ou app de texto-para-imagem.' +
         (contrato.conta ? ' Resultado ja conferido pela calculadora dele: ' +
-          respostaMatematica(contrato.conta) + ' Explique o caminho ate ele sem trocar nenhum numero.' : '');
+          respostaMatematica(contrato.conta) + ' Explique o caminho ate ele sem trocar nenhum numero.' : '') + RACIOCINIO;
     case 'leve':
       return '\n[Conversa leve]: responda curto e direto, sem afirmar fato novo verificavel (nome, data, numero, preco) de cabeca.';
     case 'memoria':
@@ -424,8 +431,8 @@ function instrucaoContrato(contrato) {
         'Nao afirme fato atual novo (preco, data recente, noticia) de cabeca; se pedirem fato atual, diga que nao confirmou.';
     case 'factual':
       return contrato.recomendacao
-        ? '\n[Recomendacao]: responda com o material da busca, atribuindo o ranking/escolha as fontes (ranking e opiniao de quem listou, nao fato absoluto); nome, lugar, data ou numero fora do material nao entra.'
-        : '\n[Factual]: responda somente com o material da busca; nome, data ou numero fora do material nao entra. Lista/classificacao (racas, tipos, grupos, exemplos): cada item so entra se estiver literalmente no material; item sem suporte corta, nao complete a lista de memoria.';
+        ? '\n[Recomendacao]: responda com o material da busca, atribuindo o ranking/escolha as fontes (ranking e opiniao de quem listou, nao fato absoluto); nome, lugar, data ou numero fora do material nao entra.' + RACIOCINIO
+        : '\n[Factual]: responda somente com o material da busca; nome, data ou numero fora do material nao entra. Lista/classificacao (racas, tipos, grupos, exemplos): cada item so entra se estiver literalmente no material; item sem suporte corta, nao complete a lista de memoria.' + RACIOCINIO;
     default:
       return '';
   }
