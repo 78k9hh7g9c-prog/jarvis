@@ -24,13 +24,14 @@ test('gatilhos do menu entram; ajuda com assunto nao', () => {
   }
 });
 
-test('menu e topico por topico com bullet, sem agenda/detetive', () => {
+test('menu e topico por topico com bullet, com agenda e sem detetive', () => {
   const linhas = MENU_FUNCOES.split('\n');
   const topicos = linhas.filter((l) => l.startsWith('• '));
   assert.ok(topicos.length >= 15);
   assert.match(MENU_FUNCOES, /livro em PDF e EPUB em áudio/i);
   assert.match(MENU_FUNCOES, /cotação/i);
-  assert.doesNotMatch(MENU_FUNCOES, /agenda|detetive/i);
+  assert.doesNotMatch(MENU_FUNCOES, /detetive/i);
+  assert.match(MENU_FUNCOES, /\*Agenda\*\n• _Mensagem programada_:/);
   assert.doesNotMatch(MENU_FUNCOES, /código/i);
   assert.match(MENU_FUNCOES, /Explicar assunto/);
   assert.match(MENU_FUNCOES, /Gero imagem.*refaço foto.*baixa qualidade/);

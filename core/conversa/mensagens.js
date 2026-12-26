@@ -69,6 +69,9 @@ const MENU_FUNCOES = [
   '• Boas-vindas a quem chegou (se pedirem): "dá boas-vindas a @pessoa" que eu mando a cartinha',
   '• Continuar no PV: "continua no meu PV" e eu levo o fio pra lá',
   '',
+  '*Agenda*',
+  '• _Mensagem programada_: "agenda uma mensagem" e eu posto na hora marcada; "Jarves, agendas" lista e "cancela a agenda" apaga',
+  '',
   'No grupo é só chamar pelo nome; no PV, é só pedir. Pode chamar. 🙄',
   '(Tudo isso também faço no PV)'
 ].join('\n');

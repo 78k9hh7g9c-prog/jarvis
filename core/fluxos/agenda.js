@@ -23,6 +23,18 @@ const MAX_POR_PESSOA = 5;
 const MAX_PENDENTES_APROVACAO = 10;
 const VALIDADE_PENDENTE_MS = 5 * 60 * 60 * 1000;
 
+// Rodape de toda postagem disparada pela agenda (pedido da Lu):
+// _Mensagem programada_ em italico do WhatsApp, uma vez so.
+const RODAPE_MENSAGEM_PROGRAMADA = '_Mensagem programada_';
+function comRodapeMensagemProgramada(texto) {
+  const corpo = String(texto || '').trimEnd();
+  if (!corpo) return RODAPE_MENSAGEM_PROGRAMADA;
+  if (/(^|\n)\s*_?Mensagem programada_?\s*$/.test(corpo)) {
+    return corpo.replace(/_?Mensagem programada_?\s*$/, RODAPE_MENSAGEM_PROGRAMADA);
+  }
+  return corpo + '\n\n' + RODAPE_MENSAGEM_PROGRAMADA;
+}
+
 const NUMEROS = {
   um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5,
   seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12,
@@ -694,7 +706,7 @@ function criarFluxoAgenda(deps = {}) {
       for (const agenda of store.agendas) {
         if (agenda.ativa === false || agenda.proximaEm > agora) continue;
         try {
-          const texto = await montarPostagem(agenda);
+          const texto = comRodapeMensagemProgramada(await montarPostagem(agenda));
           if (enviarTextoUnico) {
             await enviarTextoUnico(sock, agenda.chatId, texto, null, { chatId: agenda.chatId, ehGrupo: true });
           } else {
@@ -745,5 +757,5 @@ function criarFluxoAgenda(deps = {}) {
 
 module.exports = {
   criarFluxoAgenda, analisarPedidoAgenda, analisarIntencaoAgenda, ehIntencaoAgenda, ehPedidoListaAgendas,
-  analisarPedidoCancelar, formatarQuando, proximaDepois
+  analisarPedidoCancelar, formatarQuando, proximaDepois, comRodapeMensagemProgramada
 };
