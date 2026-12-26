@@ -41,6 +41,7 @@ const { criarFluxoMemoriaContexto } = require('./fluxos/memoria-contexto');
 const { criarFluxoAudioMusica } = require('./fluxos/audio-musica');
 const { criarFluxoDisputa } = require('./fluxos/disputa');
 const { criarFluxoBoasVindas } = require('./fluxos/boas-vindas');
+const { criarFluxoAgenda, analisarPedidoAgenda, ehPedidoListaAgendas, analisarPedidoCancelar } = require('./fluxos/agenda');
 const { criarFluxoPV } = require('./fluxos/pv');
 const { criarFluxoPendentes } = require('./fluxos/pendentes');
 const { criarFluxoFinanceiro } = require('./fluxos/financeiro');
@@ -197,6 +198,11 @@ const { tratarConversaPrincipal, finalizarResposta } = criarFluxoConversa({
   aplicarEmojiReserva, salvarTrocaCurta, registrarFioPV, extrairAssuntoPacote,
   pvMod, registrarOfertaPV, responder, definirPendente, apagarPendente, pendentes,
   falarTextoCurto: (...args) => falarTextoCurto(...args)
+});
+
+const { tratarAgenda, iniciarAgenda } = criarFluxoAgenda({
+  responder, salvarTrocaCurta, avisarDonaPV, eDona,
+  prepararBaseFactual, assuntosMod, llm, errosMod, enviarTextoUnico
 });
 
 const { analisarPedidoLeitura, tratarLeitura, falarTextoCurto } = criarFluxoLeitura({
@@ -385,6 +391,10 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
 
     // Boas-vindas manual: pedido explicito com pessoa marcada/citada.
     if (await tratarBoasVindas(sock, dados, msgOriginal, concluirAmpulheta)) return;
+
+    // Agenda de postagens: dona direto, terceiro espera OK da dona
+    // no PV; lista/cancela com desambiguacao numerada.
+    if (await tratarAgenda(ctx)) return;
 
     // Continuar no PV: aceite/recusa de oferta ou pedido direto.
     if (await tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, concluirAmpulheta)) return;
@@ -586,6 +596,7 @@ function classificarTipoChamada(dados) {
 
     if (temPossivelComandoVozPara(dados)) return { tipo: 'comando voz', recusado: false };
     if (boasVindas.ehPedidoBoasVindas(texto, dados)) return { tipo: 'boas-vindas', recusado: false };
+    if (analisarPedidoAgenda(texto) || ehPedidoListaAgendas(texto) || analisarPedidoCancelar(texto)) return { tipo: 'agenda', recusado: false };
     if (ehPedidoMenu(textoUtil.semNomeBot(textoUtil.normalizar(texto), ''))) {
       return { tipo: 'menu', recusado: false };
     }
@@ -715,4 +726,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarAudioRecente, registrarVideoRecente, pegarVideoRecente, ehAudioMusicaSemPedido, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude, assuntos: assuntosMod, baseOficialPara, prepararBaseFactual };
+module.exports = { orquestrar, iniciarAgenda, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarAudioRecente, registrarVideoRecente, pegarVideoRecente, ehAudioMusicaSemPedido, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude, assuntos: assuntosMod, baseOficialPara, prepararBaseFactual };

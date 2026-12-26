@@ -7,7 +7,7 @@
 
 const { conectar } = require('./whatsapp/conexao');
 const { lerMensagem } = require('./whatsapp/leitor');
-const { orquestrar, temPossivelComandoVozPara, registrarAudioRecente, registrarVideoRecente } = require('./core/orquestrador');
+const { orquestrar, iniciarAgenda, temPossivelComandoVozPara, registrarAudioRecente, registrarVideoRecente } = require('./core/orquestrador');
 const { registrarErro } = require('./servicos/erros');
 const logChamada = require('./core/log-chamada'); // Log console: numero + tipo + fim/erro
 const { enfileirar, jaProcessou } = require('./servicos/fila');
@@ -110,6 +110,13 @@ async function onMensagem(sock, msg) {
   }
 }
 
-conectar(onMensagem, () => {
+let sockAtual = null;
+conectar(onMensagem, (sock) => {
+  sockAtual = sock;
+  // Agenda de postagens: relogio que posta o vencido e sobrevive a
+  // restart (guardado em memoria/agendas.json).
+  try { iniciarAgenda(() => sockAtual); } catch (e) {
+    console.error('[agenda] nao iniciou:', e.message);
+  }
   console.log('Bot pronto para receber mensagem.');
 });

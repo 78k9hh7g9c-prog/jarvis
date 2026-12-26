@@ -214,7 +214,13 @@ function avaliarPedido(entrada = {}) {
     return { ...base, barrar: false, tipo: '', resposta: '', avisarDona: false, resumo: '' };
   }
 
-  if (interno || acao) {
+  // Agenda de postagens (desenho da Lu): terceiro PODE pedir; quem
+  // guarda e o fluxo da agenda, depois do OK da dona no PV. Recado
+  // alegado continua barrado, e agendar outra coisa segue restrito.
+  const pedidoAgendaPostagem = (acao === 'agendar' || acao === 'postar') &&
+    /\b(de\s+\w+\s+em\s+\w+\s+dias?|a cada\s+\w+\s+dias?|daqui\s+(a\s+)?\w+\s+dias?|tod[oa]\s+(domingo|segunda|terca|quarta|quinta|sexta|sabado|dia|semana)|amanha)\b/.test(textoUtil.normalizar(texto)) &&
+    /\b(posta|poste|postar|publica|publique|publicar|agenda|agende|agendar)\b/.test(textoUtil.normalizar(texto));
+  if ((interno || acao) && !(pedidoAgendaPostagem && !alegacaoRecado && !interno)) {
     let resposta;
     if (alegacaoRecado) {
       resposta = 'Se a ' + nome + ' quiser isso, ela me pede direto. Recado de terceiro não vale como ordem dela.' + DEBOCHE;
