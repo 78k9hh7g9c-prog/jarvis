@@ -534,6 +534,18 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       ctx.dados = dados;
     } else if (await tratarLeitura(ctx)) return;
 
+    // Documento sozinho no PV: pergunta a acao pronta, zero token,
+    // sem modelo inventando saudacao (print Lu 2026-12-25). A
+    // resposta seguinte usa o documento recente/citado.
+    if (!dados.ehGrupo && dados.temDocumento && !String(dados.texto || '').trim()) {
+      await responder(sock, dados,
+        'Recebi o documento. 📚 O que tu quer: que eu leia o capítulo 1 em áudio, resuma, ou analise comigo? ' +
+        'Responde "lê o capítulo 1", "resume" ou "analisa comigo".', msgOriginal);
+      salvarTrocaCurta(dados, '[documento recebido, aguardando acao]');
+      await concluirAmpulheta();
+      return;
+    }
+
     // Conversa principal: foto, verificar link, resumo, obra, memoria,
     // leve/conceito/codigo e factual com base.
     ctx.instrucaoLinguagem = instrucaoLinguagem;

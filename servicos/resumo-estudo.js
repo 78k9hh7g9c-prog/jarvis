@@ -33,6 +33,11 @@ function amostrarTexto(texto, limite = LIMITE_TEXTO_ESTUDO) {
 }
 
 function limparTitulo(linha) {
+  // Marcador de capitulo sozinho ("Cap. 1", pagina 12/407 print Lu):
+  // o numero e o capitulo, nao pagina do sumario pra aparar.
+  if (/^\s*(cap\.?|cap[ií]tulo)\s*\d{1,3}\s*$/i.test(String(linha || ''))) {
+    return String(linha).trim();
+  }
   return String(linha || '')
     .replace(/\.{2,}\s*\d*\s*$/, '') // pontinhos do sumario + pagina
     .replace(/\s+\d{1,4}\s*$/, '') // pagina solta no fim
@@ -44,7 +49,7 @@ function ehTituloNumerado(linha) {
   const l = limparTitulo(linha);
   if (l.length < 6 || l.length > 110) return false;
   if (/^\d+(\.\d+){0,3}\.?\s+[-–—]?\s*[A-Za-zÀ-ú]/.test(l) && !/[.!?;]$/.test(l) && l.split(/\s+/).length <= 14) return true;
-  if (/^(cap[ií]tulo|parte|se[cç][aã]o|unidade|m[oó]dulo)\s+\d+/i.test(l)) return true;
+  if (/^(cap\.?|cap[ií]tulo|parte|se[cç][aã]o|unidade|m[oó]dulo)\s*\d+/i.test(l)) return true;
   return false;
 }
 
@@ -148,7 +153,7 @@ const ROMANOS = ['', 'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'
 const ROTULO_SECAO = { capitulo: 'capítulo', secao: 'seção', parte: 'parte', unidade: 'unidade', modulo: 'módulo' };
 
 function detectarPedidoSecao(pedido) {
-  const t = normalizarTexto(String(pedido || ''));
+  const t = normalizarTexto(String(pedido || '')).replace(/\bcap\.?\s*(\d+)\b/g, 'capitulo $1');
   if (!t) return null;
   const extenso = Object.keys(NUMEROS_EXTENSO).join('|');
   const m = t.match(new RegExp('\\b(capitulo|secao|parte|unidade|modulo)\\s+(\\d+(?:\\.\\d+)*|' + extenso + ')\\b'));
@@ -180,12 +185,25 @@ function numeroDoCabecalho(linha) {
   const l = limparTitulo(linha);
   if (!l || /\.{3,}/.test(String(linha || ''))) return null;
   const t = normalizarTexto(l);
-  let m = t.match(/^(capitulo|secao|parte|unidade|modulo)\s+(\d+(?:\.\d+)*|[ivx]+)\b/);
+  let m = t.match(/^(capitulo|cap\.?|secao|parte|unidade|modulo)\s*(\d+(?:\.\d+)*|[ivx]+)\b/);
   if (m) {
     const numero = /^\d/.test(m[2]) ? m[2] : String(ROMANOS.indexOf(m[2]) || '');
     if (numero && numero !== '0') return { numero, principal: parseInt(numero, 10) };
     return null;
   }
+  // Capitulo so com numero sozinho na linha ("1", "2", livro de
+  // capitulos numerados sem titulo) ou por extenso ("um").
+  m = t.match(/^(\d{1,3})\.?$/);
+  if (m) return { numero: m[1], principal: parseInt(m[1], 10) };
+  m = t.match(/^([ivx]{1,6})\.?$/);
+  if (m && ROMANOS.indexOf(m[1]) > 0) {
+    return { numero: String(ROMANOS.indexOf(m[1])), principal: ROMANOS.indexOf(m[1]) };
+  }
+  if (NUMEROS_EXTENSO[t] && t.length <= 9) {
+    return { numero: String(NUMEROS_EXTENSO[t]), principal: NUMEROS_EXTENSO[t] };
+  }
+  m = t.match(/^(capitulo|cap\.?|secao|parte|unidade|modulo)\s+(um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|primeiro|primeira|segundo|segunda|terceiro|terceira)\b/);
+  if (m) return { numero: String(NUMEROS_EXTENSO[m[2]]), principal: NUMEROS_EXTENSO[m[2]] };
   m = t.match(/^(\d+(?:\.\d+)*)\.?\s+[-–—]?\s*[a-z]/);
   if (m && l.length <= 110 && l.split(/\s+/).length <= 14 && !/[.!?;]$/.test(l)) {
     return { numero: m[1], principal: parseInt(m[1], 10) };

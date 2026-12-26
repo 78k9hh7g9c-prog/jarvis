@@ -29,7 +29,9 @@ function criarFluxoLeitura(deps) {
   return { analisarPedidoLeitura, tratarLeitura, falarTextoCurto };
 
   function normalizarPedido(texto) {
-    return textoUtil.semNomeBot(textoUtil.normalizar(String(texto || '')), '').trim();
+    // "Cap. 1"/"cap1" e capitulo (print Lu 2026-12-25).
+    return textoUtil.semNomeBot(textoUtil.normalizar(String(texto || '')), '')
+      .replace(/\bcap\.?\s*(\d+)\b/g, 'capitulo $1').trim();
   }
 
   // Estado antigo (partes como strings) vira objetos com paginas
@@ -121,6 +123,19 @@ function criarFluxoLeitura(deps) {
     }
     // ehLeitura: verbo de leitura + objeto claro. "Leia esse livro
     // pra mim/pra gente" entra aqui e comeca pelo capitulo um.
+    // "Fala o Cap 1 do livro"/"fala o primeiro capitulo por audio"
+    // tambem e leitura em audio, nunca resumo/obra pedindo titulo
+    // (print Lu 2026-12-25); "fala do que se trata" segue resumo.
+    const objetoLivro = /\b(capitulo|secao|parte|livro|pdf|epub|documento|pagina)\b/.test(t);
+    if (/\b(por|em) audio\b/.test(t) && objetoLivro &&
+        !/\b(resume|resumir|resumo|trata|explica|explicar)\b/.test(t)) {
+      return { acao: 'ler' };
+    }
+    if (/\b(fala|falar|conta|contar|narra|narrar|recita|recitar)\b/.test(t) &&
+        objetoLivro &&
+        !/\b(trata|resume|resumir|resumo|explica|explicar|sobre o que|do que)\b/.test(t)) {
+      return { acao: 'ler' };
+    }
     if (/\b(le|ler|leia|lendo)\b/.test(t) &&
         /\b(capitulo|secao|parte|livro|pdf|epub|documento|pagina|pra gente|para gente|pra mim|para mim|em voz alta|clube)\b/.test(t)) {
       return { acao: 'ler' };
@@ -644,6 +659,17 @@ function criarFluxoLeitura(deps) {
     const inteiro = /\b(livro|documento|pdf|epub)\s+(inteiro|todo)\b/.test(t) ||
       /\ble(r|ia)?\s+tudo\b/.test(t);
     let fatia = leituraAudio.fatiaParaLeitura(estado.livro, textoPedido);
+    if (fatia.naoLocalizado && fatia.rotulo === 'capítulo 1') {
+      // Sem titulos/cabecalhos (titulos=0): capitulo 1 comeca no
+      // inicio do corpo, pulando capa/rosto/sumario curtos, e vai
+      // ate o capitulo 2 se ele aparecer; sem capitulo 2, le do
+      // inicio em lotes com confirmacao (nunca pede titulo).
+      fatia = leituraAudio.fatiaInicioLivro(estado.livro);
+      await enviarTextoUnico(sock, dados.chatId,
+        'Não achei o título do capítulo 1 em *' + estado.livro.nome +
+        '*, então começo do início do livro. 📚', msgOriginal, dados);
+      msgOriginal = null;
+    }
     if (fatia.naoLocalizado) {
       const artigoFatia = /^(seção|parte|unidade)\b/.test(fatia.rotulo || '') ? 'a ' : 'o ';
       await responder(sock, dados,

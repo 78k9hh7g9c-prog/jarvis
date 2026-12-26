@@ -456,3 +456,55 @@ test('perguntou por audio, responde com audio (regra da Lu)', () => {
   const orq = fs.readFileSync(require('path').join(__dirname, '..', 'core', 'orquestrador.js'), 'utf8');
   assert.match(orq, /comandoVoz: true,\s*\n(?:.*\n)*?\s*responderEmAudio: true/);
 });
+
+test('fala Cap 1 / primeiro capitulo por audio e leitura, nao resumo', () => {
+  const { fluxo } = montarFluxo();
+  assert.strictEqual(fluxo.analisarPedidoLeitura('Fala o primeiro capítulo do livro por audio').acao, 'ler');
+  assert.strictEqual(fluxo.analisarPedidoLeitura('Fala o Cap 1 do livro').acao, 'ler');
+  assert.strictEqual(fluxo.analisarPedidoLeitura('Fala do que se trata o capitulo 1'), null);
+  const { detectarPedidoSecao } = require('../servicos/resumo-estudo');
+  assert.strictEqual(detectarPedidoSecao('Fala o Cap. 1 do livro').numero, '1');
+});
+
+test('capitulo so com numero sozinho e sem titulos: fatia do capitulo 1', () => {
+  const corpo = 'Era uma vez uma historia longa. '.repeat(60);
+  const livro = { nome: 'Livro', texto: 'Capa\n1\n' + corpo + '\n2\n' + corpo,
+    paginas: 3, paginasReais: true,
+    paginasTexto: [{ numero: 1, texto: 'Capa' },
+      { numero: 2, texto: '1\n' + corpo }, { numero: 3, texto: '2\n' + corpo }] };
+  const fatia = leituraAudio.fatiaParaLeitura(livro, 'capitulo 1');
+  assert.ok(!fatia.naoLocalizado);
+  assert.match(fatia.trecho, /Era uma vez/);
+  const semTitulos = { nome: 'Livro', texto: 'Capa curta\n' + corpo,
+    paginas: 2, paginasReais: true,
+    paginasTexto: [{ numero: 1, texto: 'Capa curta' }, { numero: 2, texto: corpo }] };
+  const inicio = leituraAudio.fatiaInicioLivro(semTitulos);
+  assert.strictEqual(inicio.rotulo, 'capítulo 1');
+  assert.match(inicio.trecho, /Era uma vez/);
+  assert.doesNotMatch(inicio.trecho, /Capa curta/);
+});
+
+test('documento sozinho no PV pergunta acao pronta sem modelo', () => {
+  const orq = fs.readFileSync(path.join(__dirname, '..', 'core', 'orquestrador.js'), 'utf8');
+  assert.match(orq, /temDocumento && !String\(dados\.texto/);
+  assert.match(orq, /leia o capítulo 1 em áudio, resuma, ou analise comigo/);
+});
+
+test('marcador real Cap. 1 pagina 12/407, fim no Cap. 2', () => {
+  const corpo1 = 'Comeco do capitulo um da historia. '.repeat(50);
+  const corpo2 = 'Comeco do capitulo dois diferente. '.repeat(50);
+  const frente = 'Pagina de rosto e sumario. '.repeat(10);
+  const livro = { nome: 'Livro', paginas: 407, paginasReais: true,
+    texto: frente + '\nCap. 1\n' + corpo1 + '\nCap. 2\n' + corpo2,
+    paginasTexto: [{ numero: 11, texto: frente },
+      { numero: 12, texto: 'Cap. 1\n' + corpo1 },
+      { numero: 20, texto: 'Cap. 2\n' + corpo2 }] };
+  const fatia = leituraAudio.fatiaParaLeitura(livro, 'Fala o Cap 1 do livro');
+  assert.ok(!fatia.naoLocalizado);
+  assert.match(fatia.trecho, /capitulo um/);
+  assert.doesNotMatch(fatia.trecho, /capitulo dois/);
+  for (const marcador of ['Capítulo 1', 'Capitulo 1', 'Cap.1']) {
+    const l2 = { ...livro, texto: livro.texto.replace('Cap. 1', marcador) };
+    assert.ok(!leituraAudio.fatiaParaLeitura(l2, 'capitulo 1').naoLocalizado, marcador);
+  }
+});

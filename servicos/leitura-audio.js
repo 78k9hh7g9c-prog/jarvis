@@ -5,6 +5,7 @@
 // palavra. Voz fora do ar: quem chama avisa em texto honesto.
 
 const vozApi = require('../apis/voz');
+const textoUtil = require('../core/texto');
 const { interpretarConteudo, LIMITE_BYTES } = require('./leitura-link');
 const { localizarSecao, extrairTitulosDoTexto, detectarPedidoSecao } = require('./resumo-estudo');
 
@@ -209,6 +210,28 @@ function fatiaParaLeitura(livro, pedido) {
   };
 }
 
+// Inicio do corpo sem titulos: pula paginas curtas de capa/rosto/
+// sumario/dedicatoria e para no capitulo 2 quando ele aparece.
+function fatiaInicioLivro(livro) {
+  garantirPaginas(livro);
+  const paginas = livro.paginasTexto || [];
+  let offset = 0;
+  let inicio = 0;
+  for (const pagina of paginas.slice(0, 30)) {
+    const texto = String(pagina.texto || '');
+    const frente = texto.length < 600 ||
+      /\b(sumario|copyright|direitos autorais|dedicatoria|agradecimentos|ficha catalografica|isbn)\b/i
+        .test(textoUtil.normalizar(texto));
+    if (!frente) { inicio = offset; break; }
+    offset += texto.length + 1;
+    inicio = offset;
+  }
+  const cap2 = fatiaParaLeitura(livro, 'capitulo 2');
+  const fim = (!cap2.naoLocalizado && cap2.inicio > inicio) ? cap2.inicio : livro.texto.length;
+  return { titulo: '', rotulo: 'capítulo 1', trecho: livro.texto.slice(inicio, fim),
+    inicio, fim };
+}
+
 // Divide texto gigante em pedacos de ate 1400 palavras na fronteira
 // de frase (so pagina >2800 palavras passa por aqui).
 function dividirPorPalavras(texto, teto = PALAVRAS_POR_AUDIO) {
@@ -293,6 +316,6 @@ function paginaDoDeslocamento(livro, deslocamento) {
 module.exports = {
   TETO_PARTE_CHARS, TETO_PEDIDO_VOZ, PALAVRAS_POR_AUDIO, PALAVRAS_PAGINA_GIGANTE,
   limparParaFala, linhaLegivel, prepararTextoLivro, contarPalavras,
-  quebrarEmPartes, gerarAudioDaParte, extrairLivro, fatiaParaLeitura,
+  quebrarEmPartes, gerarAudioDaParte, extrairLivro, fatiaParaLeitura, fatiaInicioLivro,
   agruparPaginasParaAudio, garantirPaginas, paginaDoDeslocamento
 };

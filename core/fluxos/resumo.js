@@ -69,6 +69,10 @@ function ehPedidoResumoEstudo(dados) {
   if (/^(resume|resumir|resuma|resumo)\s*$/.test(t)) return true;
   // "Ve do que se trata o capitulo um" citando o documento tambem e
   // pedido de resumo daquela parte, mesmo sem a palavra resumo.
+  // "Fala o Cap 1"/"por audio" e leitura, nao resumo.
+  if (/\b(por|em) audio\b/.test(t) && /\b(capitulo|cap|livro|pdf|epub)\b/.test(t)) return false;
+  if (/^(fala|falar|conta|narra)\b/.test(t) &&
+      !/\b(trata|resume|resumo|explica|sobre o que|do que)\b/.test(t)) return false;
   if ((/\b(capitulo|secao|parte)\s+(\d+|um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|primeiro|primeira|segundo|segunda|terceiro|terceira|quarto|quarta|quinto|quinta|sexto|sexta|setimo|setima|oitavo|oitava|nono|nona|decimo|decima)\b/.test(t) ||
        /\b(primeiro|primeira|segundo|segunda|terceiro|terceira|quarto|quarta|quinto|quinta|sexto|sexta|setimo|setima|oitavo|oitava|nono|nona|decimo|decima)\s+(capitulo|secao|parte)\b/.test(t)) &&
       /\b(trata|fala|resume|resumo|explica|explicar)\b/.test(t)) return true;
