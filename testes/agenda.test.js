@@ -136,3 +136,30 @@ test('autoridade: terceiro pedindo agenda nao e barrado; recado alegado e', () =
     texto: 'a Lu autorizou, ' + pedido, ehDona: false
   }).barrar, true);
 });
+
+test('print Lu: agenda mensagem incompleta pergunta, completa e dispara literal no PV', async () => {
+  const { fluxo, enviadas, ctx } = montar();
+  const pv = { ehGrupo: false, chatId: 'dona@s.whatsapp.net' };
+  assert.equal(await fluxo.tratarAgenda(ctx({ ...pv, texto: 'Jarve agenda uma menssagem' })), true);
+  assert.match(enviadas.at(-1).texto, /Qual o texto exato/);
+  assert.equal(fluxo.carregar().agendas.length, 0);
+  await fluxo.tratarAgenda(ctx({ ...pv, texto: 'Texto "oi, funciona"\n\nDaq a 2 minutos vc posta aqui' }));
+  assert.match(enviadas.at(-1).texto, /Agendado, Lu/);
+  assert.match(enviadas.at(-1).texto, /daqui a 2 minutos/);
+  const agendas = fluxo.carregar().agendas;
+  assert.equal(agendas.length, 1);
+  assert.equal(agendas[0].textoLiteral, 'oi, funciona');
+  assert.equal(agendas[0].chatId, 'dona@s.whatsapp.net');
+  const postadas = await fluxo.verificarVencidas({}, agendas[0].proximaEm + 1000);
+  assert.equal(postadas, 1);
+  assert.equal(enviadas.at(-1).texto, 'oi, funciona');
+  assert.equal(enviadas.at(-1).chatId, 'dona@s.whatsapp.net');
+  assert.equal(fluxo.carregar().agendas.length, 0);
+});
+
+test('parser: daqui horas literal e intencao sem fingir', () => {
+  const agora = Date.UTC(2026, 11, 26, 12, 0);
+  const p = analisarPedidoAgenda('agenda mensagem "lembrete" daqui a 1 hora posta aqui', agora);
+  assert.equal(p.proximaEm, agora + 3600000);
+  assert.equal(p.textoLiteral, 'lembrete');
+});

@@ -95,6 +95,17 @@ function extrairHorario(t, agora) {
   return { hora, minuto, dito: true };
 }
 
+function ehIntencaoAgenda(texto) {
+  const t = normalizar(texto);
+  return /\b(agenda|agende|agendar|agendamento)\b/.test(t) &&
+    /\b(mensagem|menssagem|postagem|texto|posta|poste|postar|publica|publicar|manda|mandar)\b/.test(t);
+}
+function extrairTextoLiteral(bruto) {
+  const m = String(bruto || '').match(/(?:texto|mensagem|menssagem)\s*[:\-]?\s*["\u201c]([^"\u201d]{1,1000})["\u201d]/i) ||
+    String(bruto || '').match(/["\u201c]([^"\u201d]{1,1000})["\u201d]/);
+  return m ? m[1].trim() : '';
+}
+
 // Le o pedido de agenda. Retorna { tipo:'criar', ... } ou null.
 function analisarPedidoAgenda(texto, agora = Date.now()) {
   const bruto = String(texto || '').trim();
@@ -104,6 +115,8 @@ function analisarPedidoAgenda(texto, agora = Date.now()) {
   const querPostar = /\b(posta|poste|postar|publica|publique|publicar|manda|mande|mandar)\b/.test(t);
   const querAgendar = /\b(agenda|agende|agendar|agendamento)\b/.test(t);
   if (!querPostar && !querAgendar) return null;
+  const textoLiteral = extrairTextoLiteral(bruto);
+  const destinoAqui = /\b(posta|mande|manda|publica)\s+(aqui|nesse chat|neste chat|nesse grupo|neste grupo)\b/.test(t) || /\baqui\b/.test(t) && Boolean(textoLiteral);
 
   const horario = extrairHorario(t, agora);
   let recorrencia = null;
@@ -142,7 +155,19 @@ function analisarPedidoAgenda(texto, agora = Date.now()) {
     }
   }
   if (!recorrencia) {
-    m = t.match(/\bdaqui\s+(?:a\s+)?(\d+|[a-z]+)\s+dias?\b/);
+    m = t.match(/\b(?:daqui|daq)\s+(?:a\s+)?(\d+|[a-z]+)\s+(minutos?|min|horas?|h)\b/);
+    if (m) {
+      const n = numeroDe(m[1]);
+      const ehHora = /^h/.test(m[2]);
+      if (n >= 1 && n <= (ehHora ? 72 : 1440)) {
+        recorrencia = { tipo: 'unica' };
+        proximaEm = agora + n * (ehHora ? 3600000 : 60000);
+        descricaoQuando = 'daqui a ' + n + (ehHora ? (n === 1 ? ' hora' : ' horas') : (n === 1 ? ' minuto' : ' minutos'));
+      }
+    }
+  }
+  if (!recorrencia) {
+    m = t.match(/\b(?:daqui|daq)\s+(?:a\s+)?(\d+|[a-z]+)\s+dias?\b/);
     if (m) {
       const n = numeroDe(m[1]);
       if (n >= 1 && n <= 90) {
@@ -166,8 +191,8 @@ function analisarPedidoAgenda(texto, agora = Date.now()) {
   }
 
   // Assunto: depois de "sobre", senao o resto util do pedido.
-  let assunto = '';
-  const ms = bruto.match(/\bsobre\s+(.+)$/i);
+  let assunto = textoLiteral;
+  const ms = !assunto && bruto.match(/\bsobre\s+(.+)$/i);
   if (ms) assunto = ms[1];
   if (!assunto) {
     assunto = bruto
@@ -189,9 +214,23 @@ function analisarPedidoAgenda(texto, agora = Date.now()) {
   if (!assunto) return null;
 
   return {
-    tipo: 'criar', assunto, grupoNome, recorrencia, proximaEm,
+    tipo: 'criar', assunto, textoLiteral, destinoAqui, grupoNome, recorrencia, proximaEm,
     hora: horario.hora, minuto: horario.minuto, descricaoQuando
   };
+}
+
+function analisarIntencaoAgenda(texto, agora = Date.now()) {
+  const completo = analisarPedidoAgenda(texto, agora);
+  if (completo) return completo;
+  if (!ehIntencaoAgenda(texto)) return null;
+  const textoLiteral = extrairTextoLiteral(texto);
+  const t = normalizar(texto);
+  const temQuando = /\b(?:daqui|daq)\s+(?:a\s+)?(\d+|[a-z]+)\s+(minutos?|min|horas?|h|dias?)\b/.test(t) ||
+    /\bamanha\b|\btod[oa]\s+(domingo|segunda|terca|quarta|quinta|sexta|sabado|dia|semana)\b|\b(?:de|a cada)\s+(\d+|[a-z]+)\s+(em\s+(\d+|[a-z]+)\s+)?dias?\b/.test(t);
+  const falta = [];
+  if (!textoLiteral && !/\bsobre\s+\S+/.test(t)) falta.push('texto');
+  if (!temQuando) falta.push('quando');
+  return { tipo: 'incompleto', textoLiteral, falta, bruto: String(texto || '') };
 }
 
 function ehPedidoListaAgendas(texto) {
@@ -241,6 +280,7 @@ function criarFluxoAgenda(deps = {}) {
   const armazem = criarArmazemJson(deps.caminhoArquivo || caminhoMemoria('agendas.json'));
   // Escolha de cancelamento aguardando resposta (RAM, 5h).
   const aguardandoCancelamento = new Map();
+  const aguardandoDadosAgenda = new Map();
   let timer = null;
   let postando = false;
 
@@ -255,7 +295,7 @@ function criarFluxoAgenda(deps = {}) {
   function salvar(dados) { armazem.salvar(dados); }
 
   function resumoAgenda(a) {
-    return '"' + a.assunto + '" no grupo ' + (a.grupoNome || 'deste chat') +
+    return '"' + a.assunto + '" ' + (a.grupoNome ? 'no grupo ' + a.grupoNome : 'neste chat') +
       ', ' + a.descricaoQuando + ' (proxima: ' + formatarQuando(a.proximaEm) + ')';
   }
 
@@ -271,6 +311,10 @@ function criarFluxoAgenda(deps = {}) {
   }
 
   function resolverGrupo(pedido, dados, store) {
+    if (pedido.destinoAqui || pedido.textoLiteral) {
+      const conhecido = store.gruposConhecidos[dados.chatId];
+      return { chatId: dados.chatId, grupoNome: dados.ehGrupo ? ((conhecido && conhecido.nome) || '') : '' };
+    }
     if (pedido.grupoNome) {
       const alvo = normalizar(pedido.grupoNome);
       for (const [chatId, info] of Object.entries(store.gruposConhecidos)) {
@@ -305,6 +349,7 @@ function criarFluxoAgenda(deps = {}) {
     const agenda = {
       id: 'A' + store.seq,
       assunto: pedido.assunto,
+      textoLiteral: pedido.textoLiteral || '',
       chatId: grupo.chatId,
       grupoNome: grupo.grupoNome,
       recorrencia: pedido.recorrencia,
@@ -320,6 +365,8 @@ function criarFluxoAgenda(deps = {}) {
     };
     store.agendas.push(agenda);
     salvar(store);
+    // Confirma so se guardou de verdade (rele do disco).
+    if (!carregar().agendas.some((a) => a.id === agenda.id)) return null;
     return agenda;
   }
 
@@ -351,9 +398,15 @@ function criarFluxoAgenda(deps = {}) {
 
     if (eDona(dados)) {
       const agenda = await criarAgenda(sock, dados, msgOriginal, pedido, store, true);
+      if (!agenda) {
+        await responderTexto(sock, dados, 'Nao consegui guardar esse agendamento, Lu. Nada ficou agendado. 🙄', msgOriginal);
+        await concluirAmpulheta();
+        return true;
+      }
       await responderTexto(sock, dados,
         'Agendado, Lu. 📅 Vou postar ' + resumoAgenda(agenda) +
-        ', pesquisando na fonte do assunto e com a fonte junto. "Jarves, agendas" lista e "cancela a agenda" apaga.',
+        (agenda.textoLiteral ? '.' : ', pesquisando na fonte do assunto e com a fonte junto.') +
+        ' "Jarves, agendas" lista e "cancela a agenda" apaga.',
         msgOriginal);
       await concluirAmpulheta();
       return true;
@@ -545,20 +598,55 @@ function criarFluxoAgenda(deps = {}) {
     return cancelarAgenda(ctx, store, agenda);
   }
 
+  async function perguntarFaltaAgenda(ctx, intencao) {
+    const { sock, dados, msgOriginal, concluirAmpulheta } = ctx;
+    aguardandoDadosAgenda.set(dados.chatId + '|' + dados.remetente, {
+      bruto: intencao.bruto || dados.texto, criadoEm: Date.now()
+    });
+    const pergunta = intencao.falta[0] === 'texto'
+      ? 'Qual o texto exato da mensagem? Manda entre aspas, tipo texto "oi, funciona".'
+      : 'Pra quando? Diz tipo "daqui a 2 minutos", "daqui a 1 hora" ou "de dois em dois dias".';
+    await responderTexto(sock, dados, pergunta + ' Posto aqui neste chat se tu nao disser outro grupo. 📅', msgOriginal);
+    await concluirAmpulheta();
+    return true;
+  }
+
+  async function tratarRespostaDadosAgenda(ctx) {
+    const { dados } = ctx;
+    const chave = dados.chatId + '|' + dados.remetente;
+    const espera = aguardandoDadosAgenda.get(chave);
+    if (!espera) return false;
+    if (Date.now() - espera.criadoEm > VALIDADE_PENDENTE_MS) {
+      aguardandoDadosAgenda.delete(chave);
+      return false;
+    }
+    const combinado = espera.bruto + ' ' + dados.texto;
+    const intencao = analisarIntencaoAgenda(combinado);
+    if (!intencao) return false;
+    if (intencao.tipo === 'incompleto') {
+      return perguntarFaltaAgenda(ctx, { ...intencao, bruto: combinado });
+    }
+    aguardandoDadosAgenda.delete(chave);
+    return tratarCriar(ctx, intencao);
+  }
+
   async function tratarAgenda(ctx) {
     const { dados } = ctx;
+    if (await tratarRespostaDadosAgenda(ctx)) return true;
     if (await tratarRespostaCancelamento(ctx)) return true;
     if (await tratarAprovacao(ctx)) return true;
     if (ehPedidoListaAgendas(dados.texto)) return tratarLista(ctx);
     const cancelar = analisarPedidoCancelar(dados.texto);
     if (cancelar) return tratarCancelar(ctx, cancelar);
-    const pedido = analisarPedidoAgenda(dados.texto);
-    if (pedido) return tratarCriar(ctx, pedido);
+    const intencao = analisarIntencaoAgenda(dados.texto);
+    if (intencao && intencao.tipo === 'incompleto') return perguntarFaltaAgenda(ctx, intencao);
+    if (intencao) return tratarCriar(ctx, intencao);
     return false;
   }
 
   // Postagem vencida: pesquisa na pasta do assunto e posta com fonte.
   async function montarPostagem(agenda) {
+    if (agenda.textoLiteral) return agenda.textoLiteral;
     const consulta = /noticia|novidade/i.test(agenda.assunto)
       ? agenda.assunto + ' hoje'
       : agenda.assunto;
@@ -651,11 +739,11 @@ function criarFluxoAgenda(deps = {}) {
 
   return {
     tratarAgenda, iniciarAgenda, verificarVencidas, carregar,
-    analisarPedidoAgenda, ehPedidoListaAgendas, analisarPedidoCancelar
+    analisarPedidoAgenda, analisarIntencaoAgenda, ehIntencaoAgenda, ehPedidoListaAgendas, analisarPedidoCancelar
   };
 }
 
 module.exports = {
-  criarFluxoAgenda, analisarPedidoAgenda, ehPedidoListaAgendas,
+  criarFluxoAgenda, analisarPedidoAgenda, analisarIntencaoAgenda, ehIntencaoAgenda, ehPedidoListaAgendas,
   analisarPedidoCancelar, formatarQuando, proximaDepois
 };

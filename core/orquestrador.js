@@ -41,7 +41,7 @@ const { criarFluxoMemoriaContexto } = require('./fluxos/memoria-contexto');
 const { criarFluxoAudioMusica } = require('./fluxos/audio-musica');
 const { criarFluxoDisputa } = require('./fluxos/disputa');
 const { criarFluxoBoasVindas } = require('./fluxos/boas-vindas');
-const { criarFluxoAgenda, analisarPedidoAgenda, ehPedidoListaAgendas, analisarPedidoCancelar } = require('./fluxos/agenda');
+const { criarFluxoAgenda, analisarPedidoAgenda, ehIntencaoAgenda, ehPedidoListaAgendas, analisarPedidoCancelar } = require('./fluxos/agenda');
 const { criarFluxoPV } = require('./fluxos/pv');
 const { criarFluxoPendentes } = require('./fluxos/pendentes');
 const { criarFluxoFinanceiro } = require('./fluxos/financeiro');
@@ -596,7 +596,7 @@ function classificarTipoChamada(dados) {
 
     if (temPossivelComandoVozPara(dados)) return { tipo: 'comando voz', recusado: false };
     if (boasVindas.ehPedidoBoasVindas(texto, dados)) return { tipo: 'boas-vindas', recusado: false };
-    if (analisarPedidoAgenda(texto) || ehPedidoListaAgendas(texto) || analisarPedidoCancelar(texto)) return { tipo: 'agenda', recusado: false };
+    if (analisarPedidoAgenda(texto) || ehIntencaoAgenda(texto) || ehPedidoListaAgendas(texto) || analisarPedidoCancelar(texto)) return { tipo: 'agenda', recusado: false };
     if (ehPedidoMenu(textoUtil.semNomeBot(textoUtil.normalizar(texto), ''))) {
       return { tipo: 'menu', recusado: false };
     }
