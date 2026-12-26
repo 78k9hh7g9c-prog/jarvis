@@ -28,11 +28,16 @@ test('menu e topico por topico com bullet, sem agenda/detetive', () => {
   const linhas = MENU_FUNCOES.split('\n');
   const topicos = linhas.filter((l) => l.startsWith('• '));
   assert.ok(topicos.length >= 15);
-  assert.match(MENU_FUNCOES, /ler livro em áudio/i);
+  assert.match(MENU_FUNCOES, /livro em PDF e EPUB em áudio/i);
   assert.match(MENU_FUNCOES, /cotação/i);
   assert.doesNotMatch(MENU_FUNCOES, /agenda|detetive/i);
   assert.doesNotMatch(MENU_FUNCOES, /código/i);
   assert.match(MENU_FUNCOES, /Explicar assunto/);
+  assert.match(MENU_FUNCOES, /Gero imagem.*refaço foto.*baixa qualidade/);
+  assert.match(MENU_FUNCOES, /Resumo vídeo de YouTube, TikTok e Instagram.*baixar a música, o vídeo ou o resumo/);
+  assert.match(MENU_FUNCOES, /Leio livro em PDF e EPUB em áudio, capítulo por capítulo/);
+  assert.match(MENU_FUNCOES, /conta até nível de faculdade.*fórmula complicada em foto/);
+  assert.match(MENU_FUNCOES, /Pesquiso ecologia, direito e leis em tramitação, e ciências nas fontes próprias/);
   assert.match(MENU_FUNCOES, /Boas-vindas a quem chegou \(se pedirem\)/);
   assert.strictEqual(linhas[linhas.length - 1], '(Tudo isso também faço no PV)');
   assert.match(linhas[linhas.length - 2], /Pode chamar/);
