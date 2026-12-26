@@ -27,10 +27,15 @@ const ESCALA_MAX = 0.12;
 const PROPORCAO_QUEBRA = 3.6;
 const MAX_LINHAS = 4;
 
-// Comandos que so fazem sentido desenhados (fracao empilhada, integral
-// com limites, matriz...). Formula simples (E = mc^2, x^2+1) fica so
-// no texto, pra nao poluir a conversa com imagem a toa.
-const RE_COMPLEXA = /\\(frac|dfrac|tfrac|sqrt|int|iint|oint|sum|prod|lim|begin|binom|overline|underline|hat|vec|bar|tilde|partial|nabla|infty|pm|mp|leq|geq|neq|approx|equiv|propto|forall|exists|in|notin|subset|supset|cup|cap|mathbb|mathcal|mathbf|mathrm|text|left|right|cdot|times|div|alpha|beta|gamma|delta|epsilon|varepsilon|theta|lambda|mu|pi|rho|sigma|tau|phi|psi|omega|Delta|Sigma|Omega|Gamma|Lambda|Phi|Psi|sin|cos|tan|log|ln|exp|det|to|rightarrow|leftarrow|Rightarrow|Leftrightarrow)\b/;
+// So vira imagem o que o texto/Unicode NAO mostra direito: fracao
+// empilhada, raiz, integral/somatorio/produtorio, limite com
+// subscrito, matriz/cases, binomio e expoente/indice realmente
+// composto. Simbolo solto com Unicode bom (subset, seta, pertence,
+// grego, relacao, funcao) fica no texto: print 21:19 mandou 3 fotos
+// triviais U⊂M, V⊂N e F:M→N numa explicacao so.
+const RE_ESTRUTURA_DESENHADA = /\\(frac|dfrac|tfrac|sqrt|int|iint|iiint|oint|sum|prod|begin|binom)(?![a-zA-Z])/;
+// Limite so desenhado com o "x -> a" embaixo; \lim solto e texto.
+const RE_LIMITE_COM_SUBSCRITO = /\\lim\s*[_^]/;
 
 function limparLatex(bruto) {
   return String(bruto || '')
@@ -44,11 +49,17 @@ function limparLatex(bruto) {
 function ehFormulaComplexa(latex) {
   const f = limparLatex(latex);
   if (!f || f.length > MAX_CHARS_FORMULA) return false;
-  if (RE_COMPLEXA.test(f)) return true;
+  if (RE_ESTRUTURA_DESENHADA.test(f)) return true;
+  if (RE_LIMITE_COM_SUBSCRITO.test(f)) return true;
   // Fracao escrita com barra e parenteses compostos tambem desenha melhor.
   if (/\([^()]{2,}\)\s*\/\s*\([^()]{2,}\)/.test(f)) return true;
-  // Expoente/indice composto longo.
-  if (/[\^_]\{[^{}]{4,}\}/.test(f)) return true;
+  // Expoente/indice composto de verdade: longo ou com comando dentro
+  // (x^{n+1} e e^{i\pi} ainda leem bem em Unicode, sem foto).
+  const composto = f.match(/[\^_]\{([^{}]+)\}/g) || [];
+  if (composto.some((trecho) => {
+    const dentro = trecho.slice(2, -1);
+    return dentro.length > 6 || /\\(frac|sqrt|sum|int|prod)\b/.test(dentro);
+  })) return true;
   return false;
 }
 
@@ -63,7 +74,11 @@ function extrairFormulasComplexas(texto) {
     if (seg.tipo !== 'latex' || formulas.length >= MAX_FORMULAS) return seg;
     const latex = limparLatex(seg.conteudo);
     if (!ehFormulaComplexa(latex)) return seg;
-    formulas.push(latex);
+    // Mesma formula repetida nao vira album: uma imagem so, e o
+    // bloco repetido sai do texto igual ao primeiro.
+    if (!formulas.some((f) => f.replace(/\s+/g, '') === latex.replace(/\s+/g, ''))) {
+      formulas.push(latex);
+    }
     return { tipo: 'texto', conteudo: '' };
   });
   if (!formulas.length) return { texto: original, formulas: [] };
@@ -236,9 +251,9 @@ function proporcao(desenho) {
 // PNG sempre 1:1 (1080x1080) pra previa do WhatsApp mostrar a
 // formula inteira sem abrir e sem cortar borda: longa quebra em
 // linhas, o resto centraliza com respiro branco em volta.
-function renderizarFormula(latexBruto) {
+function renderizarFormula(latexBruto, maxChars) {
   const latex = limparLatex(latexBruto);
-  if (!latex || latex.length > MAX_CHARS_FORMULA) return null;
+  if (!latex || latex.length > (maxChars || MAX_CHARS_FORMULA)) return null;
   // Sem comando perigoso de arquivo/definicao: formula e so desenho.
   if (/\\(input|include|write|openout|def|newcommand|renewcommand|href|url|includegraphics)\b/.test(latex)) return null;
   try {
@@ -412,10 +427,36 @@ function formulaDaCitada(textoCitado) {
   return '';
 }
 
+
+// Varias formulas complicadas da MESMA resposta numa foto so (pedido
+// da Lu): linhas empilhadas no canvas quadrado, nao album de imagens.
+// Deterministica da conta entra como primeira linha quando houver.
+function juntarFormulas(formulas) {
+  const vistas = new Set();
+  const limpas = (formulas || []).map(limparLatex).filter((f) => {
+    if (!f) return false;
+    const chave = f.replace(/\s+/g, '');
+    if (vistas.has(chave)) return false;
+    vistas.add(chave);
+    return true;
+  }).slice(0, MAX_FORMULAS);
+  if (!limpas.length) return '';
+  if (limpas.length === 1) return limpas[0];
+  return '\\begin{gathered} ' + limpas.join(' \\\\ ') + ' \\end{gathered}';
+}
+
+function renderizarFormulas(formulas) {
+  const junta = juntarFormulas(formulas);
+  if (!junta) return null;
+  return renderizarFormula(junta, MAX_CHARS_FORMULA * MAX_FORMULAS);
+}
+
 module.exports = {
   ehFormulaComplexa,
   extrairFormulasComplexas,
   renderizarFormula,
+  juntarFormulas,
+  renderizarFormulas,
   formulaDoCalculo,
   expressaoParaLatex,
   registrarUltimaFormula,

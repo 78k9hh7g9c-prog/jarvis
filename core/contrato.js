@@ -399,12 +399,14 @@ function instrucaoContrato(contrato) {
       return '\n[Conceito]: explique o conceito de forma direta' +
         (contrato.detalhado ? ' e detalhada' : ' e curta') +
         ', sem afirmar fato atual (preco, data recente, elenco, noticia) de cabeca; se a pergunta pedir fato atual, diga que nao confirmou.' +
+        ' Precisao matematica/tecnica: nao confunda objeto, dominio, contradominio e representacao em coordenadas; carta e o par (aberto, mapa), parametrizacao e o mapa inverso no dominio de parametros (com restricoes de injetividade/periodo), transicao e entre cartas da MESMA variedade, representacao de funcao entre variedades e composicao carta-inversa o funcao o parametrizacao; abertos de espacos diferentes nao se sobrepoem, correspondem pela funcao (encolhendo o dominio se preciso); nao chame vetor de unitario nem afirmacao de norma sem conferir a conta.' +
         (contrato.formato === 'codigo'
           ? ' Exemplo curto em bloco ``` que roda de verdade: confira sintaxe e nomes mentalmente com um caso simples, nenhum emoji dentro do codigo, e nao invente API ou pacote sem base oficial.'
           : '');
     case 'matematica':
       return '\n[Matematica]: mostre a conta passo a passo CURTO: no maximo 4 passos curtos e o resultado, e PARE no resultado. Sem derivada seguinte, sem generalizacao longa, sem "quer que eu continue?"' +
         (contrato.detalhadoExtra ? ' (pediram detalhado: pode aprofundar, sem enrolar).' : ' (so aprofunde se pedirem detalhado).') +
+        ' Precisao matematica/tecnica: nao confunda objeto, dominio, contradominio e representacao em coordenadas; carta e o par (aberto, mapa), parametrizacao e o mapa inverso no dominio de parametros (com restricoes de injetividade/periodo), transicao e entre cartas da MESMA variedade, representacao de funcao entre variedades e composicao carta-inversa o funcao o parametrizacao; abertos de espacos diferentes nao se sobrepoem, correspondem pela funcao (encolhendo o dominio se preciso); nao chame vetor de unitario nem afirmacao de norma sem conferir a conta.' +
         ' Formula complicada vai sozinha em bloco $$...$$ (vira imagem desenhada), o resto em notacao legivel no WhatsApp sem LaTeX cru, resultado claro no fim. Voce mesmo manda a imagem da formula: nunca sugira Canva, Photoshop ou app de texto-para-imagem.' +
         (contrato.conta ? ' Resultado ja conferido pela calculadora dele: ' +
           respostaMatematica(contrato.conta) + ' Explique o caminho ate ele sem trocar nenhum numero.' : '');

@@ -86,6 +86,48 @@ test('extrai so formula complexa; simples fica no texto', () => {
   assert.strictEqual(formula.ehFormulaComplexa(String.raw`\frac{a}{b}`), true);
 });
 
+test('print 21:19: subset/seta/variavel trivial nao vira foto', () => {
+  // Explicacao de foto de matematica com "Explica": texto ok, mas
+  // sairam 3 imagens triviais. Simbolo com Unicode bom fica no texto.
+  const texto = [
+    'Sejam $$U \\subset M$$ e $$V \\subset N$$ abertos, com',
+    '$$F : M \\to N$$ diferenciavel. Entao F leva U em V.'
+  ].join('\n');
+  const r = formula.extrairFormulasComplexas(texto);
+  assert.strictEqual(r.formulas.length, 0);
+  assert.strictEqual(r.texto, texto);
+  for (const simples of [
+    String.raw`U \subset M`, String.raw`V \subset N`,
+    String.raw`F : M \to N`, String.raw`x \in \mathbb{R}`,
+    String.raw`\alpha + \beta = \gamma`, String.raw`a \leq b`,
+    String.raw`\sin^2 x + \cos^2 x = 1`, String.raw`e^{i\pi} + 1 = 0`,
+    String.raw`\forall \epsilon > 0`, String.raw`A \cup B \cap C`
+  ]) {
+    assert.strictEqual(formula.ehFormulaComplexa(simples), false, simples);
+  }
+  // Complicada de verdade continua desenhando.
+  for (const complexa of [
+    String.raw`\frac{-b \pm \sqrt{b^2-4ac}}{2a}`,
+    String.raw`\sqrt{x^2+1}`,
+    String.raw`\int_0^{\pi} \sin(x)\,dx`,
+    String.raw`\sum_{k=1}^{n} k^2`,
+    String.raw`\lim_{x \to 1} \frac{x^2-1}{x-1}`,
+    String.raw`\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}`,
+    String.raw`\binom{n}{k}`
+  ]) {
+    assert.strictEqual(formula.ehFormulaComplexa(complexa), true, complexa);
+  }
+  // Misturada: so a complicada sai pra imagem, a trivial fica.
+  const mista = formula.extrairFormulasComplexas(
+    'Com $$U \\subset M$$, vale $$\\frac{1}{2} + \\frac{1}{3} = \\frac{5}{6}$$ aqui.');
+  assert.strictEqual(mista.formulas.length, 1);
+  assert.ok(mista.texto.includes('U \\subset M'), mista.texto);
+  // Repetida nao vira album.
+  const repetida = formula.extrairFormulasComplexas(
+    '$$\\frac{a}{b}$$ e de novo $$\\frac{a}{b}$$ fim.');
+  assert.strictEqual(repetida.formulas.length, 1);
+});
+
 test('calculadora: formula desenhada do calculo conferido', () => {
   const casos = [
     ['integral de sen(x) de 0 a pi', /\\int/],
@@ -290,4 +332,25 @@ test('print 18:59: determinante e integral deterministicos mandam imagem; diagno
     assert.ok(enviadas.some((e) => e.image && e.mimetype === 'image/png'),
       'imagem acompanha: ' + texto);
   }
+});
+
+
+test('varias complicadas numa foto so, linhas empilhadas', () => {
+  const junta = formula.juntarFormulas([
+    String.raw`\frac{a}{b} = \frac{c}{d}`,
+    String.raw`\int_0^1 x^2\,dx = \frac{1}{3}`,
+    String.raw`\frac{a}{b}=\frac{c}{d}`
+  ]);
+  assert.ok(junta.includes('gathered'), junta);
+  assert.strictEqual((junta.match(/frac\{a\}/g) || []).length, 1, junta);
+  const foto = formula.renderizarFormulas([
+    String.raw`\frac{a}{b} = \frac{c}{d}`,
+    String.raw`\sum_{k=1}^{n} k = \frac{n(n+1)}{2}`
+  ]);
+  assert.ok(foto && foto.png && foto.png.length > 1000, 'png empilhado');
+  assert.strictEqual(foto.largura, 1080);
+  assert.strictEqual(foto.altura, 1080);
+  // Uma so continua ela mesma, sem gathered a toa.
+  assert.strictEqual(formula.juntarFormulas([String.raw`\frac{1}{2}`]),
+    String.raw`\frac{1}{2}`);
 });

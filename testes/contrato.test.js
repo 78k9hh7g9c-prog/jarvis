@@ -336,3 +336,17 @@ test('meta-conversa: citada dele + comentario curto e leve, citada sozinha nao f
     'E ainda tem coisas sobre conspirações da alta sociedade né?', ctxObra).tipo, 'factual');
   assert.strictEqual(contrato.classificarContrato('quem foi Marie Curie?', citadaDele).exigeFonte, true);
 });
+
+test('precisao variedades: carta x parametrizacao x transicao (print 21:19)', () => {
+  const latex = require('../linguagens/latex');
+  const instrucao = contrato.instrucaoContrato(
+    contrato.classificarContrato('explica variedades, cartas e funcao suave entre toro e esfera'));
+  assert.match(instrucao, /carta e o par \(aberto, mapa\)/);
+  assert.match(instrucao, /transicao e entre cartas da MESMA variedade/);
+  assert.match(instrucao, /abertos de espacos diferentes nao se sobrepoem/);
+  assert.match(instrucao, /nao chame vetor de unitario/);
+  // Composicao sai legivel, sem "circ" cru do print.
+  assert.strictEqual(
+    latex.converterLatexParaWhatsapp(String.raw`$S^{-1} \circ F \circ T$`),
+    'S⁻¹ ∘ F ∘ T');
+});

@@ -408,16 +408,20 @@ async function finalizarResposta(ctx) {
           return true;
         }).slice(0, formulaImagem.MAX_FORMULAS);
         if (formulas.length) {
-          const renderizadas = formulas.map((f) => formulaImagem.renderizarFormula(f));
-          imagensFormula = renderizadas.filter(Boolean);
-          // So tira a formula do texto se TODAS renderizaram; senao o
-          // pipeline converte o LaTeX pra legivel e a imagem acompanha.
-          if (extraido.formulas.length && imagensFormula.length === formulas.length &&
+          // Uma foto so por resposta (pedido da Lu): complicadas
+          // empilhadas em linhas no canvas quadrado, deterministica
+          // incluida como linha; nunca album de imagens.
+          const junta = formulaImagem.juntarFormulas(formulas);
+          const renderizada = formulaImagem.renderizarFormulas(formulas);
+          imagensFormula = renderizada ? [renderizada] : [];
+          // So tira a formula do texto se a foto saiu; senao o
+          // pipeline converte o LaTeX pra legivel como sempre.
+          if (extraido.formulas.length && imagensFormula.length &&
               extraido.texto) {
             textoResposta = extraido.texto;
           }
-          if (imagensFormula.length && formulas.length) {
-            formulaImagem.registrarUltimaFormula(dados.chatId, formulas[0]);
+          if (imagensFormula.length && junta) {
+            formulaImagem.registrarUltimaFormula(dados.chatId, junta);
           }
         }
       } catch (e) {

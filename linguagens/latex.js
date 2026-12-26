@@ -61,6 +61,7 @@ const MAPA_COMANDOS = [
   [/\\notin\b/g, '∉'],
   [/\\in\b/g, '∈'],
   [/\\subset\b/g, '⊂'],
+  [/\\circ\b/g, '∘'],
   [/\\cup\b/g, '∪'],
   [/\\cap\b/g, '∩']
 ];
