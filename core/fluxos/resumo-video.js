@@ -104,12 +104,50 @@ function criarFluxoResumoVideo(deps) {
     } catch { return ''; }
   }
 
+  // Titulo limpo: rotulo interno do download ("midia-social") e
+  // cabecalho generico do modelo ("Resumo do video") nunca saem.
+  function limparTituloResumo(titulo) {
+    const limpo = limparMarkdownWhatsApp(String(titulo || '').trim()
+      .replace(/^\*+|\*+$/g, ''))
+      .replace(/^midia[-_ ]social$/i, '')
+      .replace(/^resumo do v[ií]deo:?$/i, '').trim();
+    return limpo;
+  }
+
+  // Markdown do modelo -> WhatsApp: **negrito** vira *negrito*,
+  // * solto/sem par sai, titulo sem asterisco sobrando.
+  function limparMarkdownWhatsApp(texto) {
+    let limpo = String(texto || '')
+      .replace(/\*\*([^*\n]+)\*\*/g, '*$1*')
+      .replace(/__([^_\n]+)__/g, '*$1*');
+    // Asterisco solto: linha que abre e nao fecha, ou * no fim.
+    limpo = limpo.split('\n').map((linha) => {
+      const pares = (linha.match(/\*/g) || []).length;
+      if (pares % 2 === 1) {
+        // Remove o ultimo * sem par da linha.
+        const idx = linha.lastIndexOf('*');
+        linha = linha.slice(0, idx) + linha.slice(idx + 1);
+      }
+      return linha.replace(/\*\s*$/, '').replace(/^\*\s+/, '');
+    }).join('\n');
+    return limpo.replace(/\*\*/g, '').trim();
+  }
+
+  function limparResumoVideo(texto) {
+    return limparMarkdownWhatsApp(String(texto || '').trim()
+      .replace(/^(🎬\s*)?\*?midia[-_ ]social\*?\s*\n?/i, '')
+      .replace(/^(🎬\s*)?\*?resumo do v[ií]deo\*?:?\s*\n?/i, ''));
+  }
+
   async function resumirComBase(sock, dados, msgOriginal, base) {
-    const prompt = resumoVideo.montarPromptResumoVideo(base);
-    const resumo = await llm.responder(prompt, '', { maxTokens: 600, semPersonalidade: true });
-    const titulo = base.titulo ? '*' + base.titulo + '*\n' : '';
+    const tituloLimpo = limparTituloResumo(base.titulo);
+    const prompt = resumoVideo.montarPromptResumoVideo(
+      { ...base, titulo: tituloLimpo });
+    const resumo = limparResumoVideo(
+      await llm.responder(prompt, '', { maxTokens: 600, semPersonalidade: true }));
+    const titulo = tituloLimpo ? '*' + tituloLimpo + '*\n' : '';
     await enviarTextoEmPartes(sock, dados,
-      '🎬 ' + titulo + String(resumo || '').trim() + ' 🍿', msgOriginal);
+      '🎬 ' + titulo + resumo + ' 🍿', msgOriginal);
     salvarTrocaCurta(dados, '[resumo de video] ' + (base.titulo || 'video'));
   }
 

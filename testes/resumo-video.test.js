@@ -26,7 +26,7 @@ function montarFluxo(opcoes = {}) {
   const fluxo = criarFluxoResumoVideo({
     downloads: opcoes.downloads,
     letraMod: { transcreverAudio: opcoes.transcrever || (async () => ({ texto: 'A pessoa explica como plantar tomate em vaso, regando todo dia de manha e colhendo em noventa dias.' })) },
-    llm: { responder: async (prompt) => { prompts.push(prompt); return 'Resumo fiel do video.'; } },
+    llm: { responder: async (prompt) => { prompts.push(prompt); return opcoes.respostaLlm || 'Resumo fiel do video.'; } },
     responder: async (sock, dados, texto) => { enviados.push(texto); },
     enviarTextoEmPartes: async (sock, dados, texto) => { enviados.push(texto); },
     salvarTrocaCurta: () => {},
@@ -232,4 +232,26 @@ test('grupo chamando sem especificar pergunta; sem chamar guarda link', async ()
     { extendedTextMessage: { text: 'Jarves' } }));
   assert.strictEqual(tratou, true);
   assert.ok(enviados[0].includes('musica, video ou resumo'), enviados[0]);
+});
+
+
+test('cabecalho limpo: midia-social e Resumo do video nunca saem', async () => {
+  const downloads = { processarDownload: async () => {
+    const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-video-titulo-'));
+    const caminho = path.join(pasta, 'a.mp3');
+    fs.writeFileSync(caminho, Buffer.from('mp3'));
+    return { titulo: 'midia-social', pasta, arquivos: [{ tipo: 'musica', caminho }] };
+  }, apagarPasta: (p) => fs.rmSync(p, { recursive: true, force: true }) };
+  const { fluxo, enviados } = montarFluxo({
+    downloads, respostaLlm: '*Resumo do vídeo*\n**A pessoa** explica *tomate em vaso* e rega todo dia.*\n* solto no comeco'
+  });
+  await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-titulo', texto: 'resume esse video https://youtu.be/abc' },
+    { extendedTextMessage: { text: 'resume' } }));
+  assert.ok(!enviados[0].includes('midia-social'), enviados[0]);
+  assert.ok(!/Resumo do v/i.test(enviados[0]), enviados[0]);
+  assert.ok(enviados[0].startsWith('🎬 *A pessoa* explica *tomate em vaso*'), enviados[0]);
+  assert.ok(!enviados[0].includes('**'), 'sem markdown duplo: ' + enviados[0]);
+  assert.ok(!enviados[0].includes('dia.*'), 'sem asterisco solto no fim: ' + enviados[0]);
+  assert.ok(!/^\* solto/m.test(enviados[0]), 'sem asterisco solto no comeco: ' + enviados[0]);
 });
