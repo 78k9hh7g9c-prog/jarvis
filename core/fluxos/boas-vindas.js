@@ -6,7 +6,8 @@ function criarFluxoBoasVindas(deps) {
   return { tratarBoasVindas };
 
 // Boas-vindas MANUAL: so quando chamam ele pedindo ("da bem-vinda a
-// @pessoa, jarv"), qualquer membro pode pedir. Nunca automatico pra
+// @pessoa, jarv", qualquer membro) ou na saudacao curta da dona
+// ("Bem vindo @pessoa (Jarv)", so ela). Nunca automatico pra
 // quem entra, nunca em conversa comum. Alvo: pessoa marcada
 // (mentionedJid, LID<->telefone resolvido em pessoas.js); sem marcacao,
 // autor da mensagem citada; sem alvo no grupo, pergunta quem e. Varias

@@ -2,14 +2,17 @@
 // Boas-vindas MANUAL: ele nunca recebe quem entra sozinho. So manda a
 // cartinha quando chamam ele pedindo, no formato da dona:
 // "da bem-vinda a @pessoa, jarv" (variacoes naturais aceitas).
-// Qualquer membro pode pedir: e so uma cartinha, sem trava de dona.
+// Qualquer membro pode pedir nesse formato explicito: e so uma
+// cartinha, sem trava de dona. A saudacao curta da dona tambem vale:
+// "Bem vindo @pessoa (Jarv)" — essa, so ela comanda, porque saudacao
+// de terceiro e conversa comum e nao pode disparar cartinha.
 //
 // A cartinha abaixo e texto da dona (Luares), editado por ela palavra
 // por palavra. Nao reescrever, nao corrigir pontuacao e nao trocar
 // emoji sem ela pedir. O unico trecho substituido no envio e
 // "@pessoa", que vira a mencao real de quem foi marcado.
 
-const { normalizarSeparadores, temNomeBot } = require('../texto'); // Nome do bot mora em core/texto.js
+const { normalizarSeparadores, temNomeBot, NOME_BOT } = require('../texto'); // Nome do bot mora em core/texto.js
 
 const CARTINHA = [
   '💌 *Seja bem-vindo(a), @pessoa!*',
@@ -59,11 +62,24 @@ const RE_PEDIDO = new RegExp(
   '(?:\\s+\\S+){0,4}?\\s+' + BOAS_VINDAS + '\\b'
 );
 const RE_SUBSTANTIVO = /\bboas vindas\b/;
+// Saudacao curta da dona: comeca com bem-vindo(a) (seja opcional) e
+// fecha com o nome dele entre parenteses — "Bem vindo @pessoa (Jarv)".
+// Sem o parenteses e saudacao comum; com outro nome, idem.
+const RE_SAUDACAO_DONA = new RegExp(
+  '^(?:seja\\s+)?bem vind[oa]s?\\b.*\\(\\s*@?' + NOME_BOT + '\\s*\\)\\s*[!.]*$'
+);
+
+function ehSaudacaoCartinha(texto) {
+  return RE_SAUDACAO_DONA.test(normalizarSeparadores(texto));
+}
 
 // E um pedido manual de boas-vindas dirigido a ele?
 function ehPedidoBoasVindas(texto, dados) {
   const t = normalizarSeparadores(texto);
   if (!t) return false;
+  // Saudacao curta: so a dona comanda (ehDona de quem enviou, ja
+  // verificado no leitor). Terceiro saudando nao dispara nada.
+  if (RE_SAUDACAO_DONA.test(t)) return !!(dados && dados.ehDona === true);
   if (!chamouEle(t, dados)) return false;
   // Negacao colada no pedido: "nao da bem-vinda pra ele, jarv".
   if (/\bnao\s+(?:da|dar|manda|mandar|faz|fazer|recebe|receber|acolhe|acolher)\b/.test(t)) return false;
@@ -72,4 +88,4 @@ function ehPedidoBoasVindas(texto, dados) {
   return false;
 }
 
-module.exports = { CARTINHA, montarCartinha, ehPedidoBoasVindas };
+module.exports = { CARTINHA, montarCartinha, ehPedidoBoasVindas, ehSaudacaoCartinha };

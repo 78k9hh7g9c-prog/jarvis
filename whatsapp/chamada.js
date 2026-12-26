@@ -25,6 +25,7 @@
 // pergunta/pedido, resposta/citacao a fala dele e PV.
 
 const { normalizarFrase, NOME_BOT, temNomeBot, semVocativo } = require('../core/texto'); // Nome do bot mora em core/texto.js
+const { ehSaudacaoCartinha } = require('../core/conversa/boas-vindas'); // Saudacao curta da dona: "Bem vindo @pessoa (Jarv)"
 
 const NOME = NOME_BOT;
 
@@ -171,7 +172,9 @@ function pedidoNaCitacao(t) {
 }
 
 // Classifica a chamada. Entrada:
-// { texto, textoCitado, ehGrupo, mencaoReal, respondeuBot, temMidia, encaminhada }
+// { texto, textoCitado, ehGrupo, mencaoReal, respondeuBot, temMidia,
+//   encaminhada, ehDona } — ehDona de quem enviou, so pra saudacao
+// curta da cartinha, que so a dona comanda.
 // mencaoReal = @ real ao bot (mentionedJid exato), sem o fallback de
 // digitos (esse segue como estava, fora do escopo desta regra).
 // Saida: { nivel, motivo, chamado, reagir }
@@ -190,7 +193,18 @@ function classificarChamada(entrada = {}) {
     return resultado('nao-e-pra-ele', 'nao-e-pra-ele');
   }
 
-  const voc = nomeNoTexto && vocativo(t);
+  // Saudacao curta da cartinha ("Bem vindo @pessoa (Jarv)"): so a
+  // dona comanda. De terceiro e saudacao comum: silencio total, sem
+  // reacao — nao vira conversa com ele. @ real nele ou citar fala
+  // dele segue chamando pelas regras de sempre.
+  const saudacaoCartinha = ehSaudacaoCartinha(textoOriginal);
+  if (saudacaoCartinha && entrada.ehDona !== true &&
+      !entrada.mencaoReal && !entrada.respondeuBot) {
+    return resultado('sem-chamada', 'saudacao-sem-dona');
+  }
+
+  const voc = nomeNoTexto && (vocativo(t) ||
+    (saudacaoCartinha && entrada.ehDona === true));
   const terceira = nomeNoTexto && !voc && terceiraPessoa(t);
   const outro = dirigidoAOutro(textoOriginal, t, entrada.nomesConhecidos);
 

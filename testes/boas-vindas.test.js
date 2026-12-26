@@ -19,6 +19,7 @@ const { lerMensagem } = require('../whatsapp/leitor');
 
 const BOT = '5511999990000@s.whatsapp.net';
 const REMETENTE = '5511999990001@s.whatsapp.net';
+const DONA = '5511999990002@s.whatsapp.net'; // bate com DONA_NUMERO ficticio acima
 const ALVO = '5511999990003@s.whatsapp.net';
 const ALVO2 = '5511999990004@s.whatsapp.net';
 const GRUPO = '120363000000000000@g.us';
@@ -45,9 +46,9 @@ function sockFake(enviadas) {
   };
 }
 
-function msgGrupo(texto, contextInfo) {
+function msgGrupo(texto, contextInfo, remetente) {
   return {
-    key: { remoteJid: GRUPO, id: 'm' + Math.random(), fromMe: false, participant: REMETENTE },
+    key: { remoteJid: GRUPO, id: 'm' + Math.random(), fromMe: false, participant: remetente || REMETENTE },
     pushName: 'Quem Pediu',
     messageTimestamp: Math.floor(Date.now() / 1000),
     message: { extendedTextMessage: { text: texto, contextInfo: contextInfo || {} } }
@@ -240,4 +241,78 @@ test('porta do grupo: negativos nao viram boas-vindas automatica', () => {
   assert.ok(encaminhada);
   assert.strictEqual(encaminhada.foiChamado, false);
   assert.strictEqual(encaminhada.soReagir, false);
+});
+
+test('saudacao curta da dona: detector so com ehDona e parenteses dele', () => {
+  const dona = { ehGrupo: true, ehDona: true, mencionados: [ALVO], idsBot: [BOT] };
+  assert.strictEqual(boasVindas.ehPedidoBoasVindas('Bem vindo @participante (Jarv)', dona), true);
+  assert.strictEqual(boasVindas.ehPedidoBoasVindas('Bem-vinda, @participante! (Jarves)', dona), true);
+  assert.strictEqual(boasVindas.ehPedidoBoasVindas('seja bem-vindos @participante (jarvis)', dona), true);
+  assert.strictEqual(boasVindas.ehPedidoBoasVindas('Bem vindo (Jarv)', dona), true);
+  // Terceiro saudando nao comanda; sem parenteses ou com outro nome, idem.
+  assert.strictEqual(boasVindas.ehPedidoBoasVindas('Bem vindo @participante (Jarv)',
+    { ...dona, ehDona: false }), false);
+  assert.strictEqual(boasVindas.ehPedidoBoasVindas('Bem vindo @participante (Jarv)',
+    { ehGrupo: true, mencionados: [ALVO], idsBot: [BOT] }), false);
+  assert.strictEqual(boasVindas.ehPedidoBoasVindas('Bem vindo @participante', dona), false);
+  assert.strictEqual(boasVindas.ehPedidoBoasVindas('Bem vindo @participante (gente)', dona), false);
+  assert.strictEqual(boasVindas.ehPedidoBoasVindas('ela é bem-vinda aqui (Jarv)', dona), false);
+});
+
+test('grupo: dona manda "Bem vindo @pessoa (Jarv)" e sai a cartinha marcando', async () => {
+  for (const texto of [
+    'Bem vindo @5511999990003 (Jarv)',
+    'Bem-vinda @5511999990003 (Jarves)'
+  ]) {
+    const enviadas = [];
+    const sock = sockFake(enviadas);
+    const msg = msgGrupo(texto, { mentionedJid: [ALVO] }, DONA);
+    const dados = lerMensagem(sock, msg);
+    assert.ok(dados && dados.foiChamado && dados.ehDona, texto);
+    assert.strictEqual(orquestrador.classificarTipoChamada(dados).tipo, 'boas-vindas', texto);
+    await orquestrador.orquestrar(sock, dados, msg);
+    const enviadasCartinha = cartinhas(enviadas);
+    assert.strictEqual(enviadasCartinha.length, 1, texto);
+    assert.deepStrictEqual(enviadasCartinha[0].conteudo.mentions, [ALVO], texto);
+  }
+});
+
+test('grupo: terceiro com a mesma saudacao fica em silencio total', () => {
+  const sock = sockFake([]);
+  const msg = msgGrupo('Bem vindo @5511999990003 (Jarv)', { mentionedJid: [ALVO] });
+  assert.strictEqual(lerMensagem(sock, msg), null);
+  const janela = lerMensagem(sock, msg, { paraJanela: true });
+  assert.ok(janela);
+  assert.strictEqual(janela.foiChamado, false);
+  assert.strictEqual(janela.soReagir, false);
+  assert.strictEqual(boasVindas.ehPedidoBoasVindas(janela.texto, janela), false);
+});
+
+test('grupo: dona sem marcar ninguem pergunta quem e, sem cartinha', async () => {
+  const enviadas = [];
+  const sock = sockFake(enviadas);
+  const msg = msgGrupo('Bem vindo (Jarv)', {}, DONA);
+  const dados = lerMensagem(sock, msg);
+  assert.ok(dados && dados.foiChamado && dados.ehDona);
+  await orquestrador.orquestrar(sock, dados, msg);
+  assert.strictEqual(cartinhas(enviadas).length, 0);
+  const textos = enviadas.map((e) => e.conteudo && e.conteudo.text).filter(Boolean);
+  assert.ok(textos.some((t) => t.includes('Marca a pessoa')), textos.join(' | '));
+});
+
+test('PV: dona manda a saudacao curta e recebe a cartinha', async () => {
+  const enviadas = [];
+  const sock = sockFake(enviadas);
+  const msg = {
+    key: { remoteJid: DONA, id: 'pv-dona', fromMe: false },
+    pushName: 'Luares',
+    messageTimestamp: Math.floor(Date.now() / 1000),
+    message: { conversation: 'Bem vinda (Jarv)' }
+  };
+  const dados = lerMensagem(sock, msg);
+  assert.ok(dados && dados.ehDona);
+  await orquestrador.orquestrar(sock, dados, msg);
+  const enviadasCartinha = cartinhas(enviadas);
+  assert.strictEqual(enviadasCartinha.length, 1);
+  assert.deepStrictEqual(enviadasCartinha[0].conteudo.mentions, [DONA]);
 });

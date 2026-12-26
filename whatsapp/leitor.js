@@ -7,6 +7,7 @@ const chamadaMod = require('./chamada'); // Chamado de verdade x so citado (terc
 const { normalizarSemCorte, citadaEhPerguntaOuPedido, desembruhar, pegarContexto, ehEncaminhada, extrairTextoDeConteudo, extrairTextoCitado } = require('./citada'); // Citada/encaminhada/contexto/desembrulhar
 const { ehDetalhado } = require('../core/pistas'); // Definicao unica de detalhado (teto do grupo = orcamento)
 const { palavraComecaComJarv, temNomePrefixo, NOME_BOT_COM_DIGITOS } = require('../core/texto'); // Nome do bot mora em core/texto.js
+const donaMod = require('../core/regras/dona'); // Dona por numero/LID (saudacao curta da cartinha so ela comanda)
 
 let INICIO = Date.now(); // Marca o instante de inicializacao para ignorar mensagens antigas
 
@@ -228,6 +229,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
   // so janela das 10 — encaminhada ou nao, midia com legenda curta,
   // contexto quente ou pendente aberto nao chamam ele. Terceira
   // pessoa clara com o nome so reage 🙂; "nao e pra vc" cala tudo.
+  const ehDona = donaMod.ehDona({ remetente, remetenteAlt, participante: participant, participantAlt });
   let classificacao = null;
   try {
     const classificar = opcoes.classificadorChamada || chamadaMod.classificarChamada;
@@ -238,6 +240,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       mencaoReal,
       respondeuBot,
       encaminhada,
+      ehDona,
       nomesConhecidos: pessoas.map((p) => p.nome),
       temMidia: temFoto || temVideo || temAudio || temDocumento || temFigurinha
     });
@@ -395,6 +398,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
     textoCitado,
     textoCitadoUso: textoCitado ? 'explicacao' : '',
     ehGrupo,
+    ehDona,
     foiMarcado,
     foiChamado,
     foiChamadoPorNome,
