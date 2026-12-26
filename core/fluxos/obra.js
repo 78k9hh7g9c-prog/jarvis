@@ -133,7 +133,7 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
     descricaoFoto,
     texto,
     textoCitado: dados.textoCitado,
-    contextoConversa: montarContextoMemoria(dados).contexto
+    contextoConversa: montarContextoMemoria(dados, { tipo: 'factual' }).contexto
   });
   const prompt = obraMod.montarPromptObra({
     texto, titulo, descricaoFoto, contextoFotoFala, baseFactual, continuacao,
@@ -141,7 +141,7 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
   }) + instrucaoLinguagem;
   // 🎬...🍿 deterministico aqui, sem depender do LLM/pos-ajuste.
   const textoResposta = obraMod.aplicarEmojiObra(
-    await llm.responder(prompt, dados.textoCitado));
+    await llm.responder(prompt, '', { maxTokens: 900 })); // citada ja no contextoFotoFala; teto sinopse
   return {
     textoResposta,
     contextoInvariantes: {

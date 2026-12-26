@@ -224,6 +224,15 @@ async function executarGroq(opcoes) {
       }
       const dados = await resp.json();
       registrarRespostaGroq(item.estado, resp, dados);
+      // Uso REAL da API (separado da estimativa/teto do log de
+      // entrada): e o que de fato contou na cota.
+      const uso = dados && dados.usage;
+      if (uso && (uso.prompt_tokens || uso.completion_tokens || uso.total_tokens)) {
+        console.log('[GROQ] usoReal fluxo=' + opcoes.fluxo +
+          ' entrada=' + (uso.prompt_tokens || 0) +
+          ' saida=' + (uso.completion_tokens || 0) +
+          ' total=' + (uso.total_tokens || 0));
+      }
       const veredito = opcoes.validar(dados);
       if (veredito && veredito.ok) return veredito.valor;
       if (veredito && veredito.erro) ultimoErro = veredito.erro;
@@ -285,8 +294,8 @@ async function chamarGroq(mensagens, opcoes = {}) {
   const timeoutMs = Number(opcoes.timeoutMs) > 0 ? Number(opcoes.timeoutMs) : GROQ_TIMEOUT_MS;
   // Log so de tamanhos/modelo (sem conteudo nem chave): diagnostico de 413/429.
   console.log('[GROQ] modelo=' + modelo +
-    ' charsMensagens=' + charsMensagens + ' tokensEst=' + Math.ceil(charsMensagens / 2.5) +
-    ' maxTokens=' + maxTokens + ' totalEst=' + (Math.ceil(charsMensagens / 2.5) + maxTokens));
+    ' charsMensagens=' + charsMensagens + ' tokensEntradaEst=' + Math.ceil(charsMensagens / 2.5) +
+    ' tetoSaida=' + maxTokens + ' totalComTetoEst=' + (Math.ceil(charsMensagens / 2.5) + maxTokens));
   return chamarGroqChat({
     fluxo: 'conversa',
     modelo,

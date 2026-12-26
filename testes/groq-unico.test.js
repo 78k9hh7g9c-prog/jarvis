@@ -269,3 +269,22 @@ test('log e erro mostram numero/folga, nunca o valor da chave', async () => {
     assert.ok(!tudo.includes('chave-falsa'), 'valor de chave nao pode ir pro log');
   } finally { restaurar(); log.restaurar(); }
 });
+
+test('log tokens: estimativa/teto separados do uso real da API (print 21:19)', async () => {
+  llm._limparEstadoGroq();
+  const { restaurar } = instalarFetch(() => resposta(200, {
+    choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 1234, completion_tokens: 56, total_tokens: 1290 }
+  }));
+  const log = capturarLog();
+  try {
+    await llm.responder('Explica a foto', '', { maxTokens: 550 });
+  } finally { log.restaurar(); restaurar(); }
+  const texto = log.linhas.join('\n');
+  assert.match(texto, /tokensEntradaEst=\d+ tetoSaida=550 totalComTetoEst=\d+/);
+  assert.match(texto, /usoReal fluxo=conversa entrada=1234 saida=56 total=1290/);
+  // Foto explicada nao cai no teto padrao 3000: contrato manda.
+  const conversa = fs.readFileSync(path.join(__dirname, '..', 'core', 'fluxos', 'conversa.js'), 'utf8');
+  assert.match(conversa, /montarContextoMemoria\(dados, contratoAtual\)/);
+  assert.match(conversa, /maxTokens: \(contratoAtual\.orcamento/);
+});

@@ -59,7 +59,7 @@ async function tratarConversaPrincipal(ctx) {
               descricaoFoto: descricao,
               texto: dados.texto || 'o que tem aqui?',
               textoCitado: dados.textoCitado,
-              contextoConversa: montarContextoMemoria(dados).contexto
+              contextoConversa: montarContextoMemoria(dados, contratoAtual).contexto
             });
             // Roteamento com foto/contexto: se a foto/fala cai numa
             // pasta de assunto, confere a fonte principal dela.
@@ -84,13 +84,16 @@ async function tratarConversaPrincipal(ctx) {
               (fotoServico.INSTRUCAO_ATRIBUICAO_FOTO || '') +
               '\nVoce mesmo gera imagem aqui no WhatsApp: nunca sugira DALL-E, Stable Diffusion, Midjourney, Canva ou Photoshop, nem diga que nao consegue editar/gerar imagem. Nunca finja uma foto em texto com placeholder tipo "[imagem gerada: ...]": imagem de verdade sai pelo fluxo de imagem, nao nesta resposta.' +
               instrucaoLinguagem,
-              dados.textoCitado
+              // Citada ja vai dentro do contextoFotoFala: nao duplicar.
+              // Teto de saida do contrato (conceito 550/detalhado 1200),
+              // nunca o padrao 3000 do llm (print 21:19 assustou a Lu).
+              '', { maxTokens: (contratoAtual.orcamento && contratoAtual.orcamento.maxTokens) || 700 }
             );
           }
         } else if (obraMod.ehPedidoSinopseObra(dados.texto, { temFoto: true })) {
           textoResposta = obraMod.respostaSemBaseObra('');
         } else {
-          textoResposta = await llm.responder((dados.texto || 'Descreva essa foto') + instrucaoLinguagem, dados.textoCitado); // Fallback direto no LLM
+          textoResposta = await llm.responder((dados.texto || 'Descreva essa foto') + instrucaoLinguagem, dados.textoCitado, { maxTokens: (contratoAtual.orcamento && contratoAtual.orcamento.maxTokens) || 700 }); // Fallback direto no LLM, teto do contrato
         }
       } else if (ehPedidoVerificarLink(dados) && busca && typeof busca.verificarLink === 'function') {
         const linkVerificar = busca.extrairLink(dados.texto, { textoCitado: dados.textoCitado });
