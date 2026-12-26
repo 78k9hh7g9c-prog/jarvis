@@ -159,6 +159,19 @@ function converterTrechoLatex(trecho) {
   t = t.replace(/\b(de|para|com|em|\u00e9)(x[\u00b2\u00b3\u00b9\u2070\u2074-\u2079\u207a\u207b\u207f])/g, '$1 $2');
   t = t.replace(/([A-Za-z\u00c0-\u00ff]{2,}|[\u00c0-\u00ff])([0-9]+x(?=[\u00b2\u00b3\u00b9\u2070\u2074-\u2079\u207a\u207b\u207f+\-=:,.):;\s]|$))/g, '$1 $2');
   t = t.replace(/([A-Za-z\u00c0-\u00ff]{2,})(f\()/g, '$1 $2');
+  // Variavel isolada colada na palavra (print 21:26 variedades:
+  // "toroM", "maiorR", "esferaN", "setaF", "deU", "emV",
+  // "*carta*U⊂ M"): maiuscula solta no fim da palavra e variavel,
+  // nao parte dela. CamelCase normal (WhatsApp, iPhone, McDonald)
+  // nao casa: a maiuscula la e seguida de minuscula, nao de
+  // fronteira/simbolo.
+  t = t.replace(/([a-z\u00e0-\u00ff]{2,})([A-Z])(?=[\s.,;:!?)\]\u2282\u2208\u2192=]|$)/g, '$1 $2');
+  t = t.replace(/(\*)([A-Z])(?=[\u2282\u2208])/g, '$1 $2');
+  // Minuscula solta depois de substantivo matematico ("tubor.",
+  // "pontop esta", "pontoq ("): so letras-variavel, nunca o "s"
+  // do plural ("pontos", "tubos", "cartas" ficam intactos).
+  t = t.replace(/\b(tubo|ponto|raio|vetor|conjunto|aberto|mapa|carta|esfera|toro|funcao|fun\u00e7\u00e3o|variavel|vari\u00e1vel|angulo|\u00e2ngulo)([pqrxyznmktuvfgh])(?=[\s.,;:!?)\]]|$)/g,
+    '$1 $2');
   t = t.replace(/[ \t]{2,}/g, ' ');
   t = t.replace(/\n{3,}/g, '\n\n');
 

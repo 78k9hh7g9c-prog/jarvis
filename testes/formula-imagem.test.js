@@ -218,6 +218,29 @@ test('prints 18:32: placeholder orfao some e LaTeX cru limpa sem comer espaco', 
   assert.match(ajustado, /termos x\^3 e 2x/);
 });
 
+test('print 21:26: variavel isolada nao cola na palavra (toroM, tubor, carta*U)', () => {
+  const { converterLatexParaWhatsapp } = require('../linguagens/latex');
+  const { limparFinal } = require('../core/regras/travas');
+  // Raiz: limparFinal aparava o fim de cada segmento de texto e
+  // comia o respiro antes do $...$ protegido.
+  assert.strictEqual(
+    limparFinal('vemos o toro $M$ com raio maior $R$ e tubo $r$.'),
+    'vemos o toro $M$ com raio maior $R$ e tubo $r$.');
+  // Texto ja colado tambem e restaurado na conversao.
+  const restaurado = converterLatexParaWhatsapp(
+    'vemos o toroM com raio maiorR e raio do tubor. O pontop está ' +
+    'marcado e é a *carta*U⊂ M: esferaN com pontoq (polo norte) e ' +
+    '*carta*V⊂ N. A setaF leva cada ponto deU ao correspondente emV.');
+  assert.strictEqual(restaurado,
+    'vemos o toro M com raio maior R e raio do tubo r. O ponto p está ' +
+    'marcado e é a *carta* U⊂ M: esfera N com ponto q (polo norte) e ' +
+    '*carta* V⊂ N. A seta F leva cada ponto de U ao correspondente em V.');
+  // Palavra normal nao quebra: camelCase e plural intactos.
+  assert.strictEqual(
+    converterLatexParaWhatsapp('WhatsApp no iPhone, pontos e tubos e cartas, McDonald'),
+    'WhatsApp no iPhone, pontos e tubos e cartas, McDonald');
+});
+
 test('print 18:32: passo a passo com aspas manda texto + imagem deterministica', async () => {
   const orquestrador = require('../core/orquestrador');
   const enviadas = [];
