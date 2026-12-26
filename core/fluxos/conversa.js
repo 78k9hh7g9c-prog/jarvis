@@ -110,13 +110,19 @@ async function tratarConversaPrincipal(ctx) {
             contradicoes: trechos.contradicoes,
             linksPermitidos: [linkVerificar, leitura.urlFinal, ...trechos.linksPermitidos].filter(Boolean)
           };
+          // Citada entra UMA vez, dentro do prompt (a afirmacao pode
+          // estar nela); teto de saida do contrato factual, nunca o
+          // padrao 3000 do llm (varredura de tokens da Lu).
+          const citadaVerificar = String(dados.textoCitado || '').trim();
           textoResposta = await llm.responder(
             'A pessoa perguntou se isso e verdade e mandou um link. Confira usando SOMENTE o conteudo lido do link e os trechos de busca abaixo. Diga o que o link afirma, se a busca confirma, contradiz ou nao confirma, sem inventar.' +
             '\n\nPergunta: ' + dados.texto +
+            (citadaVerificar && citadaVerificar !== String(dados.texto || '').trim()
+              ? '\n\nMensagem citada (afirmacao a conferir):\n' + citadaVerificar.slice(0, 800) : '') +
             '\n\nConteudo lido do link (' + leitura.tipo + '):\n' + leitura.texto.slice(0, 6000) +
             (trechos.blocoRefinado ? '\n\nTrechos de busca:\n' + trechos.blocoRefinado : '\n\nBusca nao trouxe trecho util pra confirmar por fora.') +
             instrucaoLinguagem,
-            dados.textoCitado
+            '', { maxTokens: (contratoAtual.orcamento && contratoAtual.orcamento.maxTokens) || 450 }
           );
         }
       } else if (ehPedidoResumoEstudo(dados)) {

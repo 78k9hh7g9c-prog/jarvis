@@ -578,13 +578,12 @@ async function tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLingu
       '(transcrição do áudio, pode ter erro de ouvido) 🙄\n\n' + ouvida.texto, msgOriginal);
     salvarTrocaCurta(dados, 'Transcrição de áudio pedida');
   } else if (pedido.acao === 'resumir') {
+    // Tarefa utilitaria: systemCurto sem personalidade (~990 tokens
+    // a menos por chamada); qualidade/formato na instrucao curta e
+    // emoji deterministico na saida, como sempre.
     const resumo = await llm.responder(
-      'Resuma SOMENTE a transcricao de audio abaixo, em portugues, direto ao ponto. ' +
-      'Nao invente nada que nao esteja nela, nao complete trecho faltando e mantenha ' +
-      'nomes e termos tecnicos exatamente como aparecem. Se a transcricao estiver ' +
-      'confusa, diga isso em vez de chutar.\n\nTRANSCRICAO:\n' +
-      amostraTranscricao(ouvida.texto, 12000) + (instrucaoLinguagem || ''),
-      '', { maxTokens: 700 });
+      amostraTranscricao(ouvida.texto, 12000),
+      '', { maxTokens: 700, systemCurto: 'Resuma somente a transcricao recebida, em portugues brasileiro, direto ao ponto e sem markdown. Nao invente nada fora dela, nao complete trecho faltando, mantenha nomes e termos tecnicos exatamente como aparecem; transcricao confusa, diga isso em vez de chutar.' });
     await enviarTextoEmPartes(sock, dados, String(resumo || '').trim() + ' 🙄', msgOriginal);
     salvarTrocaCurta(dados, 'Resumo de áudio pedido');
   } else { // traduzir
@@ -593,11 +592,8 @@ async function tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLingu
         'Esse áudio já tá em português. 🙄\n\n' + ouvida.texto, msgOriginal);
     } else {
       const traducao = await llm.responder(
-        'Traduza SOMENTE a transcricao de audio abaixo para portugues brasileiro, ' +
-        'mantendo o sentido e os nomes/termos exatamente como estao. Nao invente ' +
-        'trecho faltando, nao comente, devolva so a traducao.\n\nTRANSCRICAO:\n' +
         amostraTranscricao(ouvida.texto, 8000),
-        '', { maxTokens: 2500 });
+        '', { maxTokens: 2500, systemCurto: 'Traduza somente a transcricao recebida para portugues brasileiro, mantendo sentido, nomes e termos exatamente como estao. Nao invente trecho faltando, nao comente nem use markdown: devolva so a traducao.' });
       await enviarTextoEmPartes(sock, dados,
         '(tradução do áudio, pode ter erro de ouvido) 🙄\n\n' + String(traducao || '').trim(), msgOriginal);
     }
