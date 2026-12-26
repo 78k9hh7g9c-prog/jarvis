@@ -103,12 +103,14 @@ function vocativo(t) {
     if (!resto) return true;
     if (RE_PEDIDO.test(resto) || PERGUNTAS.test(resto)) return true; // "Jarves baixa isso"
     if (/^(sinopse|resumo|letra|traducao|preco|cotacao|musica|filme|serie|anime|manga|link|audio|foto|video)\b/.test(resto)) return true; // "Jarver sinopse da serie feliz"
+    if (/^(menu|funcoes|comandos)( por favor)?[?!.]*$/.test(resto)) return true; // "Jarvis menu" sem virgula (print Lu 2026-12-26)
     if (SEGUNDA_PESSOA.test(resto)) return true; // "Jarvis voce errou nisso"
     if (t.includes('?')) return true; // "Jarvis quanto e 2+2?"
     return false;
   }
   // "..., Jarvis, ..." / "..., Jarvis?" / "baixa isso, Jarvis"
   if (new RegExp(',\\s*@?' + NOME + '\\b\\s*([,?!.]|$)').test(t)) return true;
+  if (new RegExp('^(menu|funcoes|comandos)\\s+@?' + NOME + '[?!.]*$').test(t)) return true; // "menu Jarvis"
   if (new RegExp('\\b' + NOME + '\\s*\\?\\s*$').test(t) && !terceiraPessoa(t)) return true;
   return false;
 }

@@ -71,3 +71,13 @@ test('PV e grupo chamando recebem o menu; grupo sem chamar, silencio', async () 
   });
   assert.strictEqual(grupoSemChamar.length, 0);
 });
+
+test('grupo: "Jarvis menu" sem virgula chama; "menu" sozinho cala (print Lu)', () => {
+  const { classificarChamada } = require('../whatsapp/chamada');
+  for (const texto of ['Jarvis menu', 'Jarves menu', 'Jarv menu', 'Jarvis, menu', 'menu Jarvis', 'Jarvis funcoes']) {
+    assert.strictEqual(classificarChamada({ texto, ehGrupo: true }).chamado, true, texto);
+  }
+  for (const texto of ['menu', 'funcoes', 'Jarvis menu do restaurante', 'o menu do Jarvis']) {
+    assert.strictEqual(classificarChamada({ texto, ehGrupo: true }).chamado, false, texto);
+  }
+});
