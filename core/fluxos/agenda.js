@@ -24,13 +24,13 @@ const MAX_PENDENTES_APROVACAO = 10;
 const VALIDADE_PENDENTE_MS = 5 * 60 * 60 * 1000;
 
 // Rodape de toda postagem disparada pela agenda (pedido da Lu):
-// _Mensagem programada_ em italico do WhatsApp, uma vez so.
-const RODAPE_MENSAGEM_PROGRAMADA = '_Mensagem programada_';
+// *Mensagem programada* em negrito do WhatsApp, uma vez so.
+const RODAPE_MENSAGEM_PROGRAMADA = '*Mensagem programada*';
 function comRodapeMensagemProgramada(texto) {
   const corpo = String(texto || '').trimEnd();
   if (!corpo) return RODAPE_MENSAGEM_PROGRAMADA;
-  if (/(^|\n)\s*_?Mensagem programada_?\s*$/.test(corpo)) {
-    return corpo.replace(/_?Mensagem programada_?\s*$/, RODAPE_MENSAGEM_PROGRAMADA);
+  if (/(^|\n)\s*[*_]?Mensagem programada[*_]?\s*$/.test(corpo)) {
+    return corpo.replace(/[*_]?Mensagem programada[*_]?\s*$/, RODAPE_MENSAGEM_PROGRAMADA);
   }
   return corpo + '\n\n' + RODAPE_MENSAGEM_PROGRAMADA;
 }

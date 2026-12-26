@@ -31,7 +31,11 @@ test('menu e topico por topico com bullet, com agenda e sem detetive', () => {
   assert.match(MENU_FUNCOES, /livro em PDF e EPUB em áudio/i);
   assert.match(MENU_FUNCOES, /cotação/i);
   assert.doesNotMatch(MENU_FUNCOES, /detetive/i);
-  assert.match(MENU_FUNCOES, /\*Agenda\*\n• _Mensagem programada_:/);
+  assert.match(MENU_FUNCOES, /\*Agenda\*\n• \*Mensagem programada\*:/);
+  assert.match(MENU_FUNCOES, /• \*Postagem agendada\*:.*de dois em dois dias.*toda segunda às 9h.*com a fonte/);
+  assert.match(MENU_FUNCOES, /• \*Outra pessoa agendando\*:.*OK da minha dona/);
+  assert.match(MENU_FUNCOES, /• \*Listar e cancelar\*:.*Jarves, agendas.*cancela a agenda.*pergunto qual/);
+  assert.doesNotMatch(MENU_FUNCOES, /_[^_\n]+_/);
   assert.doesNotMatch(MENU_FUNCOES, /código/i);
   assert.match(MENU_FUNCOES, /Explicar assunto/);
   assert.match(MENU_FUNCOES, /Gero imagem.*refaço foto.*baixa qualidade/);

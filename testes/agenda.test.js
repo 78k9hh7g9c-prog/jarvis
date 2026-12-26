@@ -125,7 +125,7 @@ test('lista agendas e postagem vencida com fonte, recorrente reagenda', async ()
     { groupMetadata: async () => ({ subject: 'Grupo SD' }) },
     agenda.proximaEm + 1000);
   assert.equal(postadas, 1);
-  assert.match(enviadas.at(-1).texto, /Fonte: https:\/\/exemplo\.org\/fonte\n\n_Mensagem programada_$/);
+  assert.match(enviadas.at(-1).texto, /Fonte: https:\/\/exemplo\.org\/fonte\n\n\*Mensagem programada\*$/);
   assert.ok(fluxo.carregar().agendas[0].proximaEm > agenda.proximaEm);
 });
 
@@ -152,7 +152,7 @@ test('print Lu: agenda mensagem incompleta pergunta, completa e dispara literal 
   assert.equal(agendas[0].chatId, 'dona@s.whatsapp.net');
   const postadas = await fluxo.verificarVencidas({}, agendas[0].proximaEm + 1000);
   assert.equal(postadas, 1);
-  assert.equal(enviadas.at(-1).texto, 'oi, funciona\n\n_Mensagem programada_');
+  assert.equal(enviadas.at(-1).texto, 'oi, funciona\n\n*Mensagem programada*');
   assert.equal(enviadas.at(-1).chatId, 'dona@s.whatsapp.net');
   assert.equal(fluxo.carregar().agendas.length, 0);
 });
@@ -164,8 +164,9 @@ test('parser: daqui horas literal e intencao sem fingir', () => {
   assert.equal(p.textoLiteral, 'lembrete');
 });
 
-test('rodape _Mensagem programada_ uma vez so, sem duplicar', () => {
-  assert.equal(comRodapeMensagemProgramada('oi'), 'oi\n\n_Mensagem programada_');
-  assert.equal(comRodapeMensagemProgramada('oi\n\n_Mensagem programada_'), 'oi\n\n_Mensagem programada_');
-  assert.equal(comRodapeMensagemProgramada('oi\nMensagem programada'), 'oi\n_Mensagem programada_');
+test('rodape *Mensagem programada* em negrito, uma vez so, sem duplicar', () => {
+  assert.equal(comRodapeMensagemProgramada('oi'), 'oi\n\n*Mensagem programada*');
+  assert.equal(comRodapeMensagemProgramada('oi\n\n*Mensagem programada*'), 'oi\n\n*Mensagem programada*');
+  assert.equal(comRodapeMensagemProgramada('oi\n\n_Mensagem programada_'), 'oi\n\n*Mensagem programada*');
+  assert.equal(comRodapeMensagemProgramada('oi\nMensagem programada'), 'oi\n*Mensagem programada*');
 });

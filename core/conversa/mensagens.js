@@ -70,7 +70,10 @@ const MENU_FUNCOES = [
   '• Continuar no PV: "continua no meu PV" e eu levo o fio pra lá',
   '',
   '*Agenda*',
-  '• _Mensagem programada_: "agenda uma mensagem" e eu posto na hora marcada; "Jarves, agendas" lista e "cancela a agenda" apaga',
+  '• *Mensagem programada*: "agenda uma mensagem" e eu pergunto o texto exato e a hora, e posto na hora marcada',
+  '• *Postagem agendada*: "de dois em dois dias posta nesse grupo sobre ecologia" ou "toda segunda às 9h posta nesse grupo as últimas notícias de tecnologia" — pesquiso o assunto e posto com a fonte',
+  '• *Outra pessoa agendando*: pode pedir, mas só vale depois do OK da minha dona no PV dela',
+  '• *Listar e cancelar*: "Jarves, agendas" lista tudo; "cancela a agenda" apaga — se tiver mais de uma, eu pergunto qual',
   '',
   'No grupo é só chamar pelo nome; no PV, é só pedir. Pode chamar. 🙄',
   '(Tudo isso também faço no PV)'
