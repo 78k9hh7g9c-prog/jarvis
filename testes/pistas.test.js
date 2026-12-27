@@ -164,3 +164,12 @@ test('regressao e2e: detalhado grupo 1663 chars, emoji nas pontas, sem corte', a
   assert.match(textos[0].trim(), /\p{Extended_Pictographic}(?:\uFE0F)?$/u, 'emoji no fechamento');
   assert.match(textos[0], /Resumo\./, 'paragrafo final preservado');
 });
+
+test('pistas: hipotese conceitual nao cai na pista factual (print Everett/escalas)', () => {
+  const r = pistas.classificarPista(
+    'Jarvis para solucionar a teoria do everett poderíamos usar uma explicação que isso só funciona em certas escalas?');
+  assert.strictEqual(r.pista, 'leve');
+  assert.strictEqual(r.motivo, 'hipotese-conceitual');
+  assert.strictEqual(pistas.classificarPista('Jarvis, quem foi Hugh Everett?').pista, 'factual');
+  assert.strictEqual(pistas.classificarPista('Jarvis, poderia pesquisar a notícia de hoje?').pista, 'factual');
+});

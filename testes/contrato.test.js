@@ -364,3 +364,28 @@ test('raciocinio geral: scaffold enxuto so em conceito/matematica/codigo/factual
     assert.ok(!contrato.instrucaoContrato({ tipo }).includes('Raciocinio invisivel'), tipo);
   }
 });
+
+test('contrato: hipotese conceitual raciocina sem busca nem recusa de fonte (print Everett/escalas)', () => {
+  const everett = contrato.classificarContrato(
+    'Jarvis para solucionar a teoria do everett poderíamos usar uma explicação que isso só funciona em certas escalas?');
+  assert.strictEqual(everett.tipo, 'conceito');
+  assert.strictEqual(everett.hipotese, true);
+  assert.strictEqual(everett.exigeFonte, false);
+  assert.strictEqual(everett.fonteOficial, null, 'hipotese nao consulta pasta/busca');
+  assert.match(contrato.instrucaoContrato(everett), /hipotese\/interpretacao ainda nao comprovada/);
+  assert.match(contrato.instrucaoContrato(everett), /nao recuse por falta de fonte/);
+  for (const pergunta of [
+    'Jarvis, e se a gravidade só funcionasse em certas escalas?',
+    'Jarvis, supondo que o tempo seja discreto, o que aconteceria com a causalidade?',
+    'Jarvis, faz sentido dizer que a consciência emerge do cérebro?'
+  ]) {
+    const k = contrato.classificarContrato(pergunta);
+    assert.strictEqual(k.tipo, 'conceito', pergunta);
+    assert.strictEqual(k.hipotese, true, pergunta);
+  }
+  // Fato atual/especifico continua factual com fonte, mesmo com "poderia".
+  assert.strictEqual(contrato.classificarContrato('Jarvis, quem foi Hugh Everett?').tipo, 'factual');
+  assert.strictEqual(contrato.classificarContrato('Jarvis, poderia pesquisar a notícia de hoje sobre física?').tipo, 'factual');
+  assert.strictEqual(contrato.classificarContrato('Jarvis, é verdade que a teoria do Everett foi comprovada?').tipo, 'factual');
+  assert.strictEqual(contrato.classificarContrato('Jarvis, qual é o preço do dólar hoje?').exigeFonte, true);
+});

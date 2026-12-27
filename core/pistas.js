@@ -49,6 +49,22 @@ const FACTUAL = [
 // que ele ja falou, citando a fala dele (respondeuBot + explica).
 // Orcamento de tokens (contrato) e teto do grupo (leitor/responder)
 // consultam esta mesma decisao; nenhum modulo tem regex propria.
+// Pergunta hipotetica/conceitual/de raciocinio (print Lu 2026-12-27:
+// "para solucionar a teoria do Everett poderiamos usar uma
+// explicacao que isso so funciona em certas escalas?" recusou por
+// fonte). Hipotese nao e fato verificavel: raciocina marcando
+// hipotese x fato estabelecido, sem busca e sem recusa de fonte.
+// Fato atual/especifico nomeado (quem/quando/preco/noticia/confere)
+// continua factual com fonte, mesmo com "poderia" na frase.
+const RE_HIPOTESE = /\b(poderiamos|poderia|podemos|daria pra|seria possivel)\b[^.?!]{0,50}\b(usar|explicar|explicacao|pensar|considerar|resolver|solucionar|dizer|imaginar|supor|aplicar|funcionar|que)\b|\b(hipotese|hipoteticamente|supondo|suponha|imagine|imaginando|cenario hipotetico|aconteceria se|o que aconteceria|em teoria|faz sentido|faria sentido|funcionaria)\b|\be se\b|\bse (a gente|nos|eu|voce|vc)? ?(usar|usasse|considerar|considerasse|supor|imaginar|assumir|aplicar|pensar|explicar)\b|\busar uma explicacao que\b|\bso funciona(ria)? em certas escalas\b|\bpara (solucionar|resolver) (a |o |esse |essa )?(teoria|problema|paradoxo)\b/;
+const RE_FACTUAL_ESPECIFICO = /\b(quem (e|foi|era|sao|criou|inventou|descobriu|escreveu|dirigiu|fundou|ganhou)|quando (foi|aconteceu|nasceu|morreu|comecou|terminou|estreou|lancou)|onde (fica|foi|nasceu|aconteceu)|quant[oa]s?|capital de|populacao|temperatura|previsao do tempo|preco|cotacao|quanto (custa|vale|esta)|noticia|aconteceu hoje|ultimas noticias|elenco|temporada|episodio|estreia|lancamento|presidente|governador|prefeito|e verdade que|isso e verdade|confere|pesquisa|busca|procura|na fonte|qual (e|foi|era) (o|a|os|as) (capital|presidente|nome|ano|data))\b/;
+
+function ehHipoteseConceitual(texto) {
+  const t = semVocativo(texto);
+  if (!t || RE_FACTUAL_ESPECIFICO.test(t)) return false;
+  return RE_HIPOTESE.test(t);
+}
+
 const RE_DETALHADO_EXPLICITO = new RegExp(String.raw`\b(detalha|detalhad\w*|aprofund\w*|completo|completa|tudo sobre|passo a passo|bem explicado|explica bem)\b|\b(fala|fale|conta|conte) mais\b|\b(queria|quero|manda|me manda) (a )?continuacao\b|\bcontinuando (isso|disso|o assunto)\b|\bmais (disso|desse assunto|dessa explicacao)\b|^\s*(${NOME_BOT_COM_DIGITOS}[,! ]*)?(continua|continuar)\b|\bcontinua (isso|disso|dai|daqui|a explicacao|o assunto)\b`);
 const RE_PEDIDO_EXPLICAR = /\b(explica|explicar|explicacao)\b/;
 
@@ -84,6 +100,11 @@ function classificarPista(texto, opcoes = {}) {
   // Identidade dele mesmo nao e busca factual: verdade do codigo.
   if (ehIdentidadePropria(t, { porTrasDisso: true })) {
     return { pista: 'leve', incerto: false, detalhado, motivo: 'identidade-propria' };
+  }
+  // Hipotese/raciocinio conceitual antes do sinal factual generico
+  // ("explicacao", "teoria"): nao e fato a confirmar na fonte.
+  if (ehHipoteseConceitual(bruto)) {
+    return { pista: 'leve', incerto: false, detalhado, motivo: 'hipotese-conceitual' };
   }
   if (FACTUAL.some((re) => re.test(t))) {
     return { pista: 'factual', incerto: false, detalhado, motivo: 'sinal-factual' };
@@ -373,6 +394,7 @@ function criarCacheAssunto(ttlMs = 3 * 60 * 60 * 1000) {
 
 module.exports = {
   ehDetalhado,
+  ehHipoteseConceitual,
   classificarPista,
   respostaGenerica,
   portaSaidaFactual,

@@ -150,6 +150,7 @@ function montarContrato(tipo, extras = {}) {
     modulo: extras.modulo || null,
     explicito: Boolean(extras.explicito),
     recomendacao: Boolean(extras.recomendacao),
+    hipotese: Boolean(extras.hipotese),
     continuacao: Boolean(extras.continuacao),
     incerto: Boolean(extras.incerto),
     detalhado,
@@ -182,7 +183,9 @@ function classificarContrato(texto, opcoes = {}) {
       (opcoes.assuntoAtivo && opcoes.assuntoAtivo.assunto) || ''
   });
   // Generico/matematica/modulo com dono proprio nao consultam pasta.
-  if (fonteOficial && !['generico', 'matematica', 'modulo', 'memoria'].includes(contrato.tipo)) {
+  // Hipotese conceitual tambem nao: raciocinio sem busca, sem fonte
+  // oficial e sem recusa (print Everett/escalas, 2026-12-27).
+  if (fonteOficial && !contrato.hipotese && !['generico', 'matematica', 'modulo', 'memoria'].includes(contrato.tipo)) {
     contrato.fonteOficial = fonteOficial;
   } else {
     contrato.fonteOficial = null;
@@ -336,6 +339,16 @@ function classificarContratoInterno(texto, opcoes = {}) {
   if (RE_ATUAL.test(t) || RE_FACTUAL_EXPLICITO.test(t)) {
     return montarContrato('factual', { explicito: true, detalhado, motivo: 'fato-atual' });
   }
+  // 6b) Hipotese/conceitual/raciocinio ("poderiamos usar uma
+  // explicacao que so funciona em certas escalas?"): conceito sem
+  // busca, marcando hipotese x fato; nunca recusa de fonte. Fato
+  // atual/especifico ja caiu no passo 6 acima e segue com fonte.
+  if (!RE_LEVE.test(t) && pistas.ehHipoteseConceitual(bruto)) {
+    return montarContrato('conceito', {
+      explicito: true, detalhado, hipotese: true, formato: 'texto',
+      motivo: 'hipotese-conceitual'
+    });
+  }
   // 7) Conceito estavel: explica sem fonte (promise, fotossintese...).
   if (RE_CONCEITO.test(t) || detalhado) {
     const formato = RE_CONCEITO_CODIGO.test(t) ? 'codigo' : 'texto';
@@ -406,6 +419,9 @@ function instrucaoContrato(contrato) {
       return '\n[Conceito]: explique o conceito de forma direta' +
         (contrato.detalhado ? ' e detalhada' : ' e curta') +
         ', sem afirmar fato atual (preco, data recente, elenco, noticia) de cabeca; se a pergunta pedir fato atual, diga que nao confirmou.' +
+        (contrato.hipotese
+          ? ' Pergunta hipotetica/de raciocinio: responda raciocinando sobre a hipotese proposta, separando o que e fato estabelecido do que e hipotese/interpretacao ainda nao comprovada; teste onde a ideia funciona e onde quebra (escala, limite, caso simples); nao recuse por falta de fonte e nao apresente a hipotese como verdade confirmada.'
+          : '') +
         ' Precisao matematica/tecnica: nao confunda objeto, dominio, contradominio e representacao em coordenadas; carta e o par (aberto, mapa), parametrizacao e o mapa inverso no dominio de parametros (com restricoes de injetividade/periodo), transicao e entre cartas da MESMA variedade, representacao de funcao entre variedades e composicao carta-inversa o funcao o parametrizacao; abertos de espacos diferentes nao se sobrepoem, correspondem pela funcao (encolhendo o dominio se preciso); nao chame vetor de unitario nem afirmacao de norma sem conferir a conta.' +
         (contrato.formato === 'codigo'
           ? ' Exemplo curto em bloco ``` que roda de verdade: confira sintaxe e nomes mentalmente com um caso simples, nenhum emoji dentro do codigo, e nao invente API ou pacote sem base oficial.'
