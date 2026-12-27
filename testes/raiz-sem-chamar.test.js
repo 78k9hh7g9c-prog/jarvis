@@ -152,8 +152,8 @@ test('classificacao: sem vocativo/@/citada dele com pedido, nao chamou', () => {
     assert.strictEqual(r.chamado, false, entrada.texto);
     assert.strictEqual(r.reagir, false, entrada.texto);
   }
-  assert.strictEqual(classificarChamada({ texto: 'Jarves, oi', ehGrupo: true }).chamado, true);
-  assert.strictEqual(classificarChamada({ texto: 'oi', ehGrupo: true, mencaoReal: true }).chamado, true);
+  assert.strictEqual(classificarChamada({ texto: 'Jarves, oi', ehGrupo: true }).reagirCom, '🥰'); // saudacao leve: so reage (Lu 2026-12-27)
+  assert.strictEqual(classificarChamada({ texto: 'oi', ehGrupo: true, mencaoReal: true }).reagirCom, '🥰');
   assert.strictEqual(classificarChamada({ texto: 'fala mais', ehGrupo: true, respondeuBot: true }).chamado, true);
 });
 

@@ -92,7 +92,6 @@ test('chamado de verdade continua chamando', () => {
     { texto: 'da bem-vinda a @pessoa, jarv' },
     { texto: 'Jarves, sim' },
     { texto: 'Jarves' },
-    { texto: 'oi', mencaoReal: true },
     { texto: 'e o elenco?', respondeuBot: true, textoCitado: 'sinopse dele' },
     { texto: 'voce mentiu', respondeuBot: true, textoCitado: 'afirmacao dele' },
     { texto: 'qualquer coisa', ehGrupo: false },

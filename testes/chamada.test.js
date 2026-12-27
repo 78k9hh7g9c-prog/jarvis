@@ -300,3 +300,55 @@ test('ponta a ponta: reacao, silencio, resposta e classificacao quebrada', async
   );
   assert.strictEqual(dadosFalhaVocativo.foiChamado, true, 'vocativo chama mesmo com classificacao quebrada');
 });
+
+test('saudacao leve dirigida a ele: so reage 🥰, sem texto (Lu 2026-12-27)', () => {
+  const saudacoes = [
+    'Jarvis, Jarvis bom dia', 'Jarvis bom dia', 'bom dia Jarvis',
+    'Jarvis, bom dia', 'oi Jarvis', 'Jarvis oi', 'Jarves, oi',
+    'Jarvis, tudo bem?', 'Jarvis tudo bem', 'e aí Jarvis',
+    'Jarvis e aí', 'boa noite Jarvis', 'Jarvis, boa tarde',
+    'Jarvis, boa noite, tudo bem?'
+  ];
+  for (const texto of saudacoes) {
+    const r = classificarChamada({ texto, ehGrupo: true });
+    assert.strictEqual(r.nivel, 'saudacao-leve', texto);
+    assert.strictEqual(r.chamado, false, texto);
+    assert.strictEqual(r.reagir, true, texto);
+    assert.strictEqual(r.reagirCom, '🥰', texto);
+  }
+  // @ real ou citar fala dele com saudacao tambem so reage.
+  for (const entrada of [
+    { texto: 'oi', mencaoReal: true },
+    { texto: 'bom dia', respondeuBot: true }
+  ]) {
+    const r = classificarChamada({ ...entrada, ehGrupo: true });
+    assert.strictEqual(r.nivel, 'saudacao-leve', entrada.texto);
+    assert.strictEqual(r.reagirCom, '🥰', entrada.texto);
+  }
+  // Saudacao solta ou nome so no citado: silencio total, sem 🥰.
+  for (const entrada of [
+    { texto: 'bom dia pessoal' },
+    { texto: 'bom dia' },
+    { texto: 'oi' },
+    { texto: 'bom dia', textoCitado: 'Jarvis mentiu ontem' },
+    { texto: 'Jarvis bom dia', encaminhada: true },
+    { texto: 'Jarvis bom dia pra Maria' }
+  ]) {
+    const r = classificarChamada({ ...entrada, ehGrupo: true });
+    assert.strictEqual(r.chamado, false, entrada.texto);
+    assert.strictEqual(r.reagir, false, entrada.texto);
+  }
+  // Terceira pessoa continua 🙂, nao 🥰.
+  for (const texto of ['o Jarvis bom dia', 'bom dia pro Jarvis', 'Jarvis mentiu']) {
+    const r = classificarChamada({ texto, ehGrupo: true });
+    assert.strictEqual(r.nivel, 'terceira-pessoa', texto);
+    assert.strictEqual(r.reagirCom, '🙂', texto);
+  }
+  // Saudacao + pedido/pergunta continua chamado de verdade.
+  for (const texto of [
+    'Jarvis, bom dia, quanto é 2+2?', 'Jarvis bom dia, baixa isso',
+    'bom dia Jarvis, baixa isso', 'Jarvis menu'
+  ]) {
+    assert.strictEqual(nivel(texto), 'chamado', texto);
+  }
+});

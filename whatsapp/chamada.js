@@ -102,6 +102,11 @@ function vocativo(t) {
     if (inicio[1]) return true; // "Jarvis, ..." / "Jarvis! ..."
     if (!resto) return true;
     if (RE_PEDIDO.test(resto) || PERGUNTAS.test(resto)) return true; // "Jarves baixa isso"
+    // Saudacao antes do pedido nao esconde o pedido:
+    // "Jarvis bom dia, baixa isso" continua chamado de verdade.
+    const restoSemSaudacao = resto.replace(/^(bom dia|boa tarde|boa noite|oi|ola|opa|e ai|eai|tudo bem)[,!?\s]+/, '');
+    if (restoSemSaudacao !== resto &&
+        (RE_PEDIDO.test(restoSemSaudacao) || PERGUNTAS.test(restoSemSaudacao))) return true;
     if (/^(sinopse|resumo|letra|traducao|preco|cotacao|musica|filme|serie|anime|manga|link|audio|foto|video)\b/.test(resto)) return true; // "Jarver sinopse da serie feliz"
     if (/^(menu|funcoes|comandos)( por favor)?[?!.]*$/.test(resto)) return true; // "Jarvis menu" sem virgula (print Lu 2026-12-26)
     if (SEGUNDA_PESSOA.test(resto)) return true; // "Jarvis voce errou nisso"
@@ -143,12 +148,42 @@ function dirigidoAOutro(textoOriginal, t, nomesConhecidos) {
   return !vocativo(t);
 }
 
+// Saudacao leve dirigida a ele ("Jarvis, Jarvis bom dia", "Jarvis
+// bom dia", "bom dia Jarvis", "oi Jarvis", "Jarvis, tudo bem?"):
+// nao responde texto, so reage 🥰 (decisao da Lu, 2026-12-27).
+// Vale so quando a mensagem inteira, fora o nome dele, e saudacao;
+// saudacao + pedido/pergunta continua chamado de verdade. Nome com
+// artigo/preposicao antes ("bom dia pro Jarvis", "o Jarvis...") e
+// terceira pessoa, nao saudacao pra ele.
+const SAUDACAO_LEVE = new RegExp(
+  '^(' +
+  '(oi|ola|opa|eai|e ai|hey|ei|alo|salve|fala ai|fala)' +
+  '|(bom dia|boa tarde|boa noite|boa madrugada)' +
+  '|(tudo bem|tudo certo|como (voce|vc|tu) (ta|esta)|como vai|beleza|de boa|suave|tranquilo)' +
+  ')( (tudo bem|tudo certo|beleza|de boa|suave|tranquilo))?' +
+  '( (pra|para) (voce|vc|ti))?( (pessoal|gente|galera))?$'
+);
+
+function ehSaudacaoLeve(t) {
+  const resto = t
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .replace(new RegExp('\\b' + NOME + '\\b', 'g'), ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!resto || !SAUDACAO_LEVE.test(resto)) return false;
+  // Artigo/preposicao colado no nome: falando dele, nao com ele.
+  if (new RegExp('\\b(o|a|esse|essa|este|esta|aquele|aquela|meu|minha|do|da|de|pro|pra|para|ao|no|na)\\s+@?' + NOME + '\\b').test(t)) return false;
+  return true;
+}
+
 function resultado(nivel, motivo) {
   return {
     nivel,
     motivo,
     chamado: nivel === 'chamado',
-    reagir: nivel === 'terceira-pessoa'
+    reagir: nivel === 'terceira-pessoa' || nivel === 'saudacao-leve',
+    reagirCom: nivel === 'saudacao-leve' ? '🥰'
+      : nivel === 'terceira-pessoa' ? '🙂' : ''
   };
 }
 
@@ -209,12 +244,19 @@ function classificarChamada(entrada = {}) {
     (saudacaoCartinha && entrada.ehDona === true));
   const terceira = nomeNoTexto && !voc && terceiraPessoa(t);
   const outro = dirigidoAOutro(textoOriginal, t, entrada.nomesConhecidos);
+  // Saudacao leve so e pra ele com nome no texto, @ real ou citando
+  // fala dele; saudacao solta no grupo ("bom dia pessoal") e dos
+  // outros: silencio. Dirigida a outra pessoa, nao e dele.
+  const saudacaoLeve = !outro && ehSaudacaoLeve(t) &&
+    (nomeNoTexto || entrada.mencaoReal || entrada.respondeuBot);
 
   // Encaminhada em grupo sem chamar ele: silencio total, so janela
   // das 10. Nem reacao 🙂, nem fail-open do ambiguo: quem encaminha
   // nao esta falando com ele. Excecoes: vocativo jarv*, @ real ao
   // bot e citar fala dele com pedido/pergunta/continuacao.
   if (entrada.encaminhada) {
+    // Saudacao encaminhada nao e falar com ele: silencio, sem 🥰.
+    if (saudacaoLeve) return resultado('encaminhada-sem-chamada', 'encaminhada-sem-chamada');
     if (voc) return resultado('chamado', 'encaminhada-vocativo');
     if (entrada.mencaoReal && !terceira) return resultado('chamado', 'encaminhada-mencao-real');
     if (entrada.respondeuBot && pedidoNaCitacao(t)) return resultado('chamado', 'encaminhada-citou-bot-pedido');
@@ -226,9 +268,15 @@ function classificarChamada(entrada = {}) {
   // outros: silencio. Dirigido a outra pessoa, so reage 🙂.
   if (entrada.respondeuBot) {
     if (outro && !voc) return resultado('terceira-pessoa', 'dirigido-a-outro');
+    if (saudacaoLeve) return resultado('saudacao-leve', 'saudacao-leve');
     if (voc || pedidoNaCitacao(t)) return resultado('chamado', 'respondeu-bot-pedido');
     return resultado('sem-chamada', 'citou-bot-sem-pedido');
   }
+
+  // Saudacao leve dirigida a ele: so reage 🥰, sem texto e sem
+  // token — mesmo nas variacoes sem virgula que antes calavam
+  // ("Jarvis bom dia", "Jarvis oi", "Jarvis tudo bem").
+  if (saudacaoLeve) return resultado('saudacao-leve', 'saudacao-leve');
 
   if (voc) return resultado('chamado', 'vocativo');
 
