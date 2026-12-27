@@ -12,6 +12,9 @@
 // (porta unica do orquestrador); PV normal. Zero token na leitura
 // (token so no "analisa comigo", que e resumo).
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const leituraAudio = require('../../servicos/leitura-audio');
 const { criarArmazemJson, caminhoMemoria } = require('../../memoria/base');
 
@@ -90,6 +93,22 @@ function criarFluxoLeitura(deps) {
   // Intervalo/quantidade de paginas (Lu 2026-12-27). Retorna
   // {inicio, fim} ou {quantidade, inicio} (inicio 0 = marcador).
   function faixaPaginasPedida(t) {
+    // Lista: "leia a pagina 1,2 e 3", "paginas um, dois e tres"
+    // (print Lu 2026-12-27). Extenso composto com "e" nao entra na
+    // lista pra nao confundir separador com "vinte e um".
+    const NUM_LISTA = '(?:\\d{1,4}|' + NUM_PALAVRAS_RE + ')';
+    // A normalizacao troca virgula por espaco: "1,2 e 3" vira
+    // "1 2 e 3" -- separador e espaco/virgula/"e".
+    const mLista = t.match(new RegExp(
+      '\\bpaginas?\\s+(' + NUM_LISTA +
+      '(?:(?:\\s*,\\s*|\\s+)' + NUM_LISTA + ')*\\s+e\\s+' + NUM_LISTA + ')\\b'));
+    if (mLista) {
+      const lista = mLista[1].split(/\s*,\s*|\s+e\s+|\s+/).map(numeroDe).filter(Boolean);
+      // "pagina vinte e um" e composto, nao lista: 2 itens so com
+      // digito ("pagina 1 e 2"); extenso precisa de 3+ itens.
+      const doisDigitos = /^\d+\s+e\s+\d+$/.test(mLista[1].trim());
+      if (lista.length >= 3 || doisDigitos) return { lista: [...new Set(lista)] };
+    }
     let m = t.match(new RegExp(
       '\\b(?:da|de)\\s+pagina\\s+(' + NUM_RE + ')\\s+(?:a|ate|para)\\s+(?:a\\s+)?pagina\\s+(' + NUM_RE + ')\\b')) ||
       t.match(new RegExp(
@@ -150,7 +169,7 @@ function criarFluxoLeitura(deps) {
     // Quantidade/intervalo de paginas: "le cinco paginas a partir
     // da pagina 20", "le da pagina sete a pagina 14" (Lu 2026-12-27).
     const faixa = faixaPaginasPedida(t);
-    if (faixa && (faixa.inicio || faixa.quantidade) &&
+    if (faixa && (faixa.inicio || faixa.quantidade || faixa.lista) &&
         /\b(le|ler|leia|fala|falar|narra|narrar|recita|recitar|continua|vai|comeca)\b/.test(t)) {
       return { acao: 'ler-paginas', ...faixa };
     }
@@ -387,7 +406,41 @@ function criarFluxoLeitura(deps) {
     let estado = estadoDoChat(dados.chatId);
     if (msgDocumento) {
       let buffer = null;
-      try { buffer = await baixarBufferDocumento(sock, msgDocumento); } catch {}
+      // Livro grande: baixa em fluxo pra arquivo temporario com
+      // teto, le uma vez e apaga o bruto (nunca concatena pedacos
+      // na RAM). Sem fluxo, caminho antigo do buffer.
+      try {
+        const bruto = sock && typeof sock.downloadMediaMessage === 'function'
+          ? await sock.downloadMediaMessage(msgDocumento, 'stream') : null;
+        if (bruto && (typeof bruto.on === 'function' ||
+            typeof bruto[Symbol.asyncIterator] === 'function')) {
+          const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-livro-'));
+          const caminho = path.join(dir, 'livro.bin');
+          try {
+            let total = 0;
+            const saida = fs.createWriteStream(caminho);
+            for await (const pedaco of bruto) {
+              const parte = Buffer.isBuffer(pedaco) ? pedaco : Buffer.from(pedaco);
+              total += parte.length;
+              if (total > leituraAudio.LIMITE_BYTES_LIVRO) {
+                saida.destroy();
+                throw Object.assign(new Error('grande'), { motivo: 'arquivo_grande_demais' });
+              }
+              if (!saida.write(parte)) await new Promise((r) => saida.once('drain', r));
+            }
+            await new Promise((r, rej) => saida.end((e) => (e ? rej(e) : r())));
+            buffer = fs.readFileSync(caminho);
+          } finally {
+            try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+          }
+        } else if (Buffer.isBuffer(bruto)) buffer = bruto;
+      } catch (e) {
+        if (e && e.motivo) return { erro: e.motivo };
+        buffer = null;
+      }
+      if (!buffer) {
+        try { buffer = await baixarBufferDocumento(sock, msgDocumento); } catch {}
+      }
       const docMeta = (msgDocumento.message && msgDocumento.message.documentMessage) ||
         msgDocumento.documento || {};
       const livro = buffer ? leituraAudio.extrairLivro(buffer, {
@@ -459,6 +512,35 @@ function criarFluxoLeitura(deps) {
   // invertido pergunta antes; alem do fim avisa e le ate a ultima.
   async function lerFaixaPaginas(sock, dados, msgOriginal, estado, concluirAmpulheta, pedido) {
     const total = (estado.livro.paginasTexto || []).length;
+    if (Array.isArray(pedido.lista) && pedido.lista.length) {
+      const validas = pedido.lista.filter((n) => n >= 1 && n <= total);
+      if (!validas.length) {
+        estado.aguardando = { tipo: 'ultima-pagina', paginaPedida: pedido.lista[0], criadoEm: Date.now() };
+        salvarEstado(dados.chatId, estado);
+        await responder(sock, dados,
+          'Esse livro só tem ' + total + ' páginas, quer a última? 📚', msgOriginal);
+        await concluirAmpulheta();
+        return true;
+      }
+      if (validas.length < pedido.lista.length) {
+        await enviarTextoUnico(sock, dados.chatId,
+          'Esse livro só tem ' + total + ' páginas, então leio só as que existem: ' +
+          validas.join(', ') + '. 📚', msgOriginal, dados);
+        msgOriginal = null;
+      }
+      estado.titulo = '';
+      estado.rotulo = 'páginas ' + validas.join(', ').replace(/, ([^,]*)$/, ' e $1');
+      estado.partes = validas.flatMap((n) => {
+        const trecho = offsetsPagina(estado.livro, n);
+        return leituraAudio.agruparPaginasParaAudio(estado.livro, trecho.inicio, trecho.fim);
+      });
+      estado.parte = 0;
+      delete estado.checkpoint; delete estado.aguardando; delete estado.terminou;
+      estado.atualizadoEm = Date.now();
+      salvarEstado(dados.chatId, estado);
+      await avisarPuladas(sock, dados, estado);
+      return comecarSequencia(sock, dados, msgOriginal, estado, concluirAmpulheta, false);
+    }
     let inicio = pedido.inicio || estado.paginaAtual || 1;
     let fim = pedido.fim || (inicio + (pedido.quantidade || 1) - 1);
     if (inicio > fim) {

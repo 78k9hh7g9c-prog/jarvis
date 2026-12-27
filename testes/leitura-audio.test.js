@@ -571,3 +571,59 @@ test('intervalo invertido pergunta; alem do fim avisa e le ate a ultima', async 
     /só tem 30 páginas, então leio da página 25 até a última/);
   assert.strictEqual(m2.armazem.carregar()['grupo-clube'].rotulo, 'páginas 25 a 30');
 });
+
+test('lista de paginas 1,2 e 3 e por extenso (print Lu 2026-12-27)', async () => {
+  const m = montarFluxo();
+  assert.deepStrictEqual(
+    m.fluxo.analisarPedidoLeitura('Leia a página 1,2 e 3 pra mim'),
+    { acao: 'ler-paginas', lista: [1, 2, 3] });
+  assert.deepStrictEqual(
+    m.fluxo.analisarPedidoLeitura('le as paginas um, dois e tres'),
+    { acao: 'ler-paginas', lista: [1, 2, 3] });
+  semearLivro30(m);
+  await m.fluxo.tratarLeitura(m.ctx('Leia a página 1,2 e 3 pra mim'));
+  const estado = m.armazem.carregar()['grupo-clube'];
+  assert.strictEqual(estado.rotulo, 'páginas 1, 2 e 3');
+  await confirmar(m);
+  const falado = m.textosSintetizados.join('\n');
+  assert.match(falado, /PAGINA-1/);
+  assert.match(falado, /PAGINA-3/);
+  assert.doesNotMatch(falado, /PAGINA-4/);
+});
+
+test('PDF grande ilustrado acima de 20MB extrai sem decodificar imagem', () => {
+  const textoPagina = (n) => 'Pagina ' + n + ' do manual de animacao com texto legivel. '.repeat(30);
+  const conteudo = (n) => zlib.deflateSync(Buffer.from(
+    'BT /F1 12 Tf 72 720 Td (' + textoPagina(n) + ') Tj ET', 'latin1'));
+  const imagem = Buffer.alloc(26 * 1024 * 1024, 0x61); // > teto antigo de 20MB
+  const partes = [Buffer.from('%PDF-1.4\n', 'latin1')];
+  const obj = (num, dic, stream) => {
+    partes.push(Buffer.from(num + ' 0 obj<<' + dic + '>>', 'latin1'));
+    if (stream) {
+      partes.push(Buffer.from('stream\n', 'latin1'), stream,
+        Buffer.from('\nendstream', 'latin1'));
+    }
+    partes.push(Buffer.from(' endobj\n', 'latin1'));
+  };
+  obj(1, '/Type/Catalog/Pages 2 0 R');
+  obj(2, '/Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/Count 3');
+  obj(3, '/Type/Page/Parent 2 0 R/Contents 6 0 R');
+  obj(4, '/Type/Page/Parent 2 0 R/Contents 7 0 R');
+  obj(5, '/Type/Page/Parent 2 0 R/Contents 8 0 R');
+  [6, 7, 8].forEach((num, i) => {
+    const c = conteudo(i + 1);
+    obj(num, '/Length ' + c.length + '/Filter/FlateDecode', c);
+  });
+  obj(9, '/Type/XObject/Subtype/Image/Width 2000/Height 2000' +
+    '/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ' + imagem.length,
+    imagem);
+  partes.push(Buffer.from('%%EOF', 'latin1'));
+  const pdf = Buffer.concat(partes);
+  assert.ok(pdf.length > 20 * 1024 * 1024);
+  assert.ok(pdf.length < leituraAudio.LIMITE_BYTES_LIVRO);
+  const livro = leituraAudio.extrairLivro(pdf, { nomeArquivo: 'manual.pdf' });
+  assert.strictEqual(livro.ok, true, livro.motivo);
+  assert.strictEqual(livro.paginas, 3);
+  assert.match(livro.paginasTexto[0].texto, /Pagina 1 do manual/);
+  assert.match(livro.paginasTexto[2].texto, /Pagina 3 do manual/);
+});

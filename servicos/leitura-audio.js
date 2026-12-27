@@ -6,7 +6,10 @@
 
 const vozApi = require('../apis/voz');
 const textoUtil = require('../core/texto');
-const { interpretarConteudo, LIMITE_BYTES } = require('./leitura-link');
+const { interpretarConteudo } = require('./leitura-link');
+// Livro grande (manual ilustrado 52MB, print Lu 2026-12-27): teto
+// proprio da leitura, bem acima do teto de link/resumo.
+const LIMITE_BYTES_LIVRO = 100 * 1024 * 1024;
 const { localizarSecao, extrairTitulosDoTexto, detectarPedidoSecao } = require('./resumo-estudo');
 
 // Modelo da Lu: parte de ate 10 min (~1400 palavras ~ 9000 chars),
@@ -142,7 +145,7 @@ function estimarPaginas(texto, totalPaginas) {
 function extrairLivro(buffer, opcoes = {}) {
   let buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
   if (!buf.length) return { ok: false, motivo: 'vazio' };
-  if (buf.length > (opcoes.limiteBytes || LIMITE_BYTES)) return { ok: false, motivo: 'arquivo_grande_demais' };
+  if (buf.length > (opcoes.limiteBytes || LIMITE_BYTES_LIVRO)) return { ok: false, motivo: 'arquivo_grande_demais' };
   const leitura = interpretarConteudo(buf, opcoes.mimetype || 'application/pdf', opcoes.nomeArquivo || 'livro.pdf');
   buf = null;
   if (!leitura.ok || !leitura.texto) return { ok: false, motivo: leitura.motivo || 'sem_texto' };
@@ -314,7 +317,7 @@ function paginaDoDeslocamento(livro, deslocamento) {
 }
 
 module.exports = {
-  TETO_PARTE_CHARS, TETO_PEDIDO_VOZ, PALAVRAS_POR_AUDIO, PALAVRAS_PAGINA_GIGANTE,
+  TETO_PARTE_CHARS, TETO_PEDIDO_VOZ, LIMITE_BYTES_LIVRO, PALAVRAS_POR_AUDIO, PALAVRAS_PAGINA_GIGANTE,
   limparParaFala, linhaLegivel, prepararTextoLivro, contarPalavras,
   quebrarEmPartes, gerarAudioDaParte, extrairLivro, fatiaParaLeitura, fatiaInicioLivro,
   agruparPaginasParaAudio, garantirPaginas, paginaDoDeslocamento

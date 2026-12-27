@@ -485,8 +485,19 @@ function extrairObjetosPdf(bruto) {
         const fimStream = resto.lastIndexOf('endstream');
         dadosTexto = (fimStream >= 0 ? resto.slice(0, fimStream) : resto).replace(/\r?\n$/, '');
       }
-      const dados = Buffer.from(dadosTexto, 'latin1');
-      stream = decodificarStreamPdf(dicionario, dados).toString('latin1');
+      // Imagem (capa/ilustracao de livro grande) nao tem texto:
+      // nao decodifica nem guarda -- era o que estourava a memoria
+      // num PDF de 52MB cheio de imagem (print Lu 2026-12-27).
+      const ehImagem = /\/Subtype\s*\/Image\b/.test(dicionario) ||
+        /\/Filter\s*(\[[^\]]*)?\/(DCTDecode|JPXDecode|JBIG2Decode|CCITTFaxDecode)\b/.test(dicionario);
+      if (!ehImagem) {
+        const dados = Buffer.from(dadosTexto, 'latin1');
+        stream = decodificarStreamPdf(dicionario, dados).toString('latin1');
+        // Stream decodificado gigante sem ser ObjStm/fonte nao e
+        // texto de pagina: solta pra nao segurar a hospedagem.
+        if (stream.length > 8 * 1024 * 1024 &&
+            !/\/Type\s*\/ObjStm\b|\/FontFile/.test(dicionario)) stream = null;
+      }
     }
     objetos.set(num, { dicionario, stream });
     re.lastIndex = idxEnd + 6;
@@ -971,6 +982,22 @@ function extrairPdfDetalhado(buffer, limite = LIMITE_TEXTO_PDF) {
     while ((m = reStream.exec(bruto))) {
       streams.push(decodificarStreamPdf('', Buffer.from(m[1], 'latin1')).toString('latin1'));
     }
+  }
+  // Paginas reais primeiro: livro grande nao varre todos os
+  // streams duas vezes (memoria/tempo na hospedagem).
+  const porPaginaCedo = extrairPaginasPdf(objetos, fontes);
+  if (porPaginaCedo.paginas.length && porPaginaCedo.legiveis >= 180) {
+    const partesCedo = porPaginaCedo.paginas.map((pg) => pg.texto).filter(Boolean);
+    const textoCedo = partesCedo.join('\n')
+      .replace(/([a-zà-ÿ])-[ \t]*\n[ \t]*([a-zà-ÿ])/g, '$1$2')
+      .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim().slice(0, limite);
+    return {
+      texto: textoCedo, paginas: porPaginaCedo.paginas.length,
+      paginasTexto: porPaginaCedo.paginas, paginasReais: true,
+      charsLegiveis: porPaginaCedo.legiveis,
+      charsIlegiveis: porPaginaCedo.ilegiveis,
+      modo: porPaginaCedo.ilegiveis === 0 ? 'legivel' : 'parcial'
+    };
   }
   const partes = [];
   let charsLegiveis = 0, charsIlegiveis = 0, streamsTexto = 0;
