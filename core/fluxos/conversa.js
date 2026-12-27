@@ -1,6 +1,7 @@
 // core/fluxos/conversa.js
 // Conversa principal e pipeline unico de saida (porta factual, invariantes, pos-ajuste/emoji).
 const { RECUSA_FONTE } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
+const { revisarResposta } = require('../revisao'); // Revisao enxuta: factual com fonte/conceito com fato novo
 const formulaImagem = require('../../servicos/formula-imagem'); // Formula complicada desenhada em PNG
 const { removerSugestaoFerramentaExterna, removerImagemFingida } = require('./imagem'); // Ele mesmo gera imagem: nada de mandar pra fora nem fingir foto em texto
 
@@ -376,6 +377,24 @@ async function tratarConversaPrincipal(ctx) {
 }
 async function finalizarResposta(ctx) {
   let { sock, dados, msgOriginal, chave, pendente, contratoAtual, contextoLinguagem, contextoInvariantes, textoResposta, concluirAmpulheta } = ctx;
+    // Revisao enxuta antes do pipeline: so factual com fonte e
+    // conceito que afirma fato novo (core/revisao.js decide). Falha
+    // da revisao mantem a original; recusa pronta nao revisa.
+    if (textoResposta && textoResposta !== RECUSA_FONTE &&
+        !contratoAtual.respostaPronta) {
+      const revisao = await revisarResposta({
+        tipo: (contextoInvariantes && contextoInvariantes.pista === 'factual' &&
+          contextoInvariantes.base) ? 'factual' : contratoAtual.tipo,
+        pergunta: dados.texto,
+        resposta: textoResposta,
+        base: (contextoInvariantes && contextoInvariantes.base) || '',
+        llm, recusaFonte: RECUSA_FONTE
+      });
+      textoResposta = revisao.texto;
+      if (revisao.veredito === 'recusou') {
+        dados.semBase = true; dados.comBase = false;
+      }
+    }
     // Pipeline unico de saida do contrato, nesta ordem e so nesta:
     // normalizar cercas -> porta factual -> invariantes -> posAjuste
     // linguagens/emoji UMA vez. Codigo/LaTeX protegido em todas.
