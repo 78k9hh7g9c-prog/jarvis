@@ -50,7 +50,10 @@ function criarFluxoLeitura(deps) {
 
   function normalizarPedido(texto) {
     // "Cap. 1"/"cap1" e capitulo (print Lu 2026-12-25).
-    return textoUtil.semNomeBot(textoUtil.normalizar(String(texto || '')), '')
+    // "paginas 15-19": hifen entre digitos vira "ate" antes da
+    // normalizacao apagar o sinal (print Lu 2026-12-27).
+    const comIntervalo = String(texto || '').replace(/(\d)\s*[-–]\s*(\d)/g, '$1 ate $2');
+    return textoUtil.semNomeBot(textoUtil.normalizar(comIntervalo), '')
       .replace(/\bcap\.?\s*(\d+)\b/g, 'capitulo $1').trim();
   }
 
@@ -109,10 +112,19 @@ function criarFluxoLeitura(deps) {
       const doisDigitos = /^\d+\s+e\s+\d+$/.test(mLista[1].trim());
       if (lista.length >= 3 || doisDigitos) return { lista: [...new Set(lista)] };
     }
+    // Variantes do intervalo (print Lu 2026-12-27: citado o PDF,
+    // "Agora le as paginas do 15 ao 19" caia na recusa factual):
+    // "da pagina sete a pagina 14", "paginas do 15 ao 19",
+    // "paginas quinze ate dezenove", "paginas 15-19", "do 15 ao 19"
+    // (este ultimo so com "pagina(s)" na frase, pra nao sequestrar
+    // conversa de numero solto). Sem acento ja vem normalizado.
     let m = t.match(new RegExp(
-      '\\b(?:da|de)\\s+pagina\\s+(' + NUM_RE + ')\\s+(?:a|ate|para)\\s+(?:a\\s+)?pagina\\s+(' + NUM_RE + ')\\b')) ||
+      '\\b(?:da|do|de)\\s+paginas?\\s+(' + NUM_RE + ')\\s+(?:ao|a|ate|para)\\s+(?:a\\s+)?(?:paginas?\\s+)?(' + NUM_RE + ')\\b')) ||
       t.match(new RegExp(
-        '\\bpaginas?\\s+(' + NUM_RE + ')\\s*(?:a|ate|-|–)\\s*(?:pagina\\s+)?(' + NUM_RE + ')\\b'));
+        '\\bpaginas?\\s+(?:do\\s+|da\\s+|de\\s+)?(' + NUM_RE + ')\\s*(?:ao|a|ate|para|-|–)\\s*(?:a\\s+)?(?:paginas?\\s+)?(' + NUM_RE + ')\\b')) ||
+      (/\bpaginas?\b/.test(t) && (t.match(new RegExp(
+        '\\b(?:do|da)\\s+(' + NUM_RE + ')\\s+(?:ao|a|ate)\\s+(?:a\\s+)?(' + NUM_RE + ')\\b')) ||
+        t.match(new RegExp('\\b(' + NUM_RE + ')\\s*[-–]\\s*(' + NUM_RE + ')\\b'))));
     if (m) return { inicio: numeroDe(m[1]), fim: numeroDe(m[2]) };
     m = t.match(new RegExp(
       '\\b(' + NUM_RE + ')\\s+paginas?\\b[^.]*?\\b(?:a partir d[ae]|desde(?: a)?|comecando n[ae]|da)\\s+pagina\\s+(' + NUM_RE + ')\\b')) ||
@@ -170,7 +182,7 @@ function criarFluxoLeitura(deps) {
     // da pagina 20", "le da pagina sete a pagina 14" (Lu 2026-12-27).
     const faixa = faixaPaginasPedida(t);
     if (faixa && (faixa.inicio || faixa.quantidade || faixa.lista) &&
-        /\b(le|ler|leia|fala|falar|narra|narrar|recita|recitar|continua|vai|comeca)\b/.test(t)) {
+        /\b(le|ler|leia|fala|falar|narra|narrar|recita|recitar|continua|continuar|segue|seguir|vai|comeca)\b/.test(t)) {
       return { acao: 'ler-paginas', ...faixa };
     }
     // Pagina especifica: "le a pagina 12", "vai pra pagina 12".

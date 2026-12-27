@@ -546,6 +546,36 @@ test('quantidade e intervalo de paginas: detector numero palavra e digito', () =
   assert.strictEqual(fluxo.analisarPedidoLeitura('resume cinco paginas'), null);
 });
 
+test('intervalo variantes do/da X ao/a/ate Y (print Lu 2026-12-27)', async () => {
+  const m = montarFluxo();
+  const casos = [
+    'Agora le as paginas do 15 ao 19',
+    'le as páginas da 15 a 19',
+    'continua nas paginas 15 ate 19',
+    'le paginas quinze ao dezenove',
+    'leia as paginas 15-19',
+    'segue do 15 ao 19 nas paginas',
+    'le da pagina 15 ao 19'
+  ];
+  for (const caso of casos) {
+    assert.deepStrictEqual(m.fluxo.analisarPedidoLeitura(caso),
+      { acao: 'ler-paginas', inicio: 15, fim: 19 }, caso);
+  }
+  // Sem verbo de leitura ou resumo nao sequestra.
+  assert.strictEqual(m.fluxo.analisarPedidoLeitura('esse livro tem paginas do 15 ao 19'), null);
+  assert.strictEqual(m.fluxo.analisarPedidoLeitura('resume as paginas do 15 ao 19'), null);
+  assert.strictEqual(m.fluxo.analisarPedidoLeitura('vai do 15 ao 19'), null);
+  // Fluxo inteiro: confirma sequencia 15 a 19 e le so essas.
+  semearLivro30(m);
+  await m.fluxo.tratarLeitura(m.ctx('Agora le as paginas do 15 ao 19'));
+  assert.strictEqual(m.armazem.carregar()['grupo-clube'].rotulo, 'páginas 15 a 19');
+  await confirmar(m);
+  const falado = m.textosSintetizados.join('\n');
+  assert.match(falado, /PAGINA-15/);
+  assert.match(falado, /PAGINA-19/);
+  assert.doesNotMatch(falado, /PAGINA-14|PAGINA-20/);
+});
+
 function semearLivro30(m) {
   const paginasTexto = Array.from({ length: 30 }, (_, i) => ({
     numero: i + 1,
