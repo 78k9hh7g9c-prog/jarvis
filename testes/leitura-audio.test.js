@@ -376,6 +376,27 @@ test('confirmacao negada e obrigado param; sem pendente nao sequestra', async ()
   assert.strictEqual(m2.enviados.filter((e) => e.tipo === 'audio').length, 0);
 });
 
+test('Ok sem citar recolhe confirmacao; variantes e janela', async () => {
+  // Print Lu 2026-12-27: paginas 12-15, "OK?", "Ok" so reagia 🫶.
+  for (const resposta of ['Ok', 'sim', 'pode', 'manda', 'Jarvis ok']) {
+    const m = montarFluxo();
+    await m.fluxo.tratarLeitura(m.ctx('leia a pagina 1,2 e 3 pra mim', { temDocumento: true }));
+    assert.strictEqual(m.fluxo.temConfirmacaoLeituraPendente(
+      { chatId: 'grupo-clube', texto: resposta }), true, resposta);
+    await m.fluxo.tratarLeitura(m.ctx(resposta));
+    assert.ok(m.enviados.some((e) => e.tipo === 'audio'), resposta);
+  }
+  const m = montarFluxo();
+  assert.strictEqual(m.fluxo.temConfirmacaoLeituraPendente(
+    { chatId: 'grupo-clube', texto: 'ok' }), false, 'sem pendente nao sequestra');
+  await m.fluxo.tratarLeitura(m.ctx('le o capitulo um', { temDocumento: true }));
+  const dados = m.armazem.carregar();
+  dados['grupo-clube'].aguardando.criadoEm = Date.now() - 6 * 60 * 60 * 1000;
+  m.armazem.salvar(dados);
+  assert.strictEqual(m.fluxo.temConfirmacaoLeituraPendente(
+    { chatId: 'grupo-clube', texto: 'ok' }), false, 'pendente velha nao ressuscita');
+});
+
 test('pendente de confirmacao expira em 5h fixas', async () => {
   const m = montarFluxo();
   await m.fluxo.tratarLeitura(m.ctx('le o capitulo um', { temDocumento: true }));

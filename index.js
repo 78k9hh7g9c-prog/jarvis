@@ -7,7 +7,7 @@
 
 const { conectar } = require('./whatsapp/conexao');
 const { lerMensagem } = require('./whatsapp/leitor');
-const { orquestrar, iniciarAgenda, temPossivelComandoVozPara, registrarAudioRecente, registrarVideoRecente } = require('./core/orquestrador');
+const { orquestrar, iniciarAgenda, temPossivelComandoVozPara, temConfirmacaoLeituraPendente, registrarAudioRecente, registrarVideoRecente } = require('./core/orquestrador');
 const { registrarErro } = require('./servicos/erros');
 const logChamada = require('./core/log-chamada'); // Log console: numero + tipo + fim/erro
 const { enfileirar, jaProcessou } = require('./servicos/fila');
@@ -52,6 +52,16 @@ async function onMensagem(sock, msg) {
     // ressuscitam conversa que nao era com ele. Unica checagem interna
     // e a voz curta: transcreve so pra saber se comeca chamando ele;
     // se nao chamar, silencio do mesmo jeito.
+    // "Ok" sem citar apos o "OK?" da leitura: pendente valida
+    // recolhe antes da reacao generica. No grupo so chamando ele
+    // (vocativo/@/citada dele = motivoReacao 'reacao' ou foiChamado);
+    // "ok" solto no grupo e terceira pessoa seguem como eram.
+    if (typeof temConfirmacaoLeituraPendente === 'function' &&
+        temConfirmacaoLeituraPendente(dados) &&
+        (!dados.ehGrupo || dados.foiChamado || dados.motivoReacao === 'reacao')) {
+      dados.soReagir = false;
+      dados.foiChamado = true;
+    }
     const possivelVoz = typeof temPossivelComandoVozPara === 'function' && temPossivelComandoVozPara(dados);
     if (dados.ehGrupo && !dados.foiChamado && !dados.soReagir && !possivelVoz) return;
 

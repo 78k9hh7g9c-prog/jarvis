@@ -46,7 +46,7 @@ function criarFluxoLeitura(deps) {
   const armazem = deps.armazemLeitura ||
     criarArmazemJson(caminhoMemoria('leitura.json'));
   const sintetizar = deps.sintetizar; // gancho de teste; producao: voz do Edge
-  return { analisarPedidoLeitura, tratarLeitura, falarTextoCurto };
+  return { analisarPedidoLeitura, tratarLeitura, falarTextoCurto, temConfirmacaoLeituraPendente };
 
   function normalizarPedido(texto) {
     // "Cap. 1"/"cap1" e capitulo (print Lu 2026-12-25).
@@ -597,6 +597,24 @@ function criarFluxoLeitura(deps) {
     return mandarPartes(sock, dadosPV, null, estado, concluirAmpulheta);
   }
 
+  // Resposta curta a pergunta de confirmacao da leitura. So vale
+  // com pendente aberta e dentro da janela fixa de 5h: sem isso,
+  // "ok" segue reacao/conversa e pendente velha nao ressuscita.
+  function respostaConfirmacao(t) {
+    const confirmou = /^(sim|ok|beleza|pode|pode mandar|manda|comeca|vai|confirmo|quero|continua|continue|isso|aham|uhum)[.! ]*$/.test(t);
+    const negou = /^(nao|agora nao|deixa|depois|chega|para)[.! ]*$/.test(t);
+    const pediuPV = /\bmanda(r)? (isso |o resto )?no (meu |seu )?pv\b/.test(t);
+    return { confirmou, negou, pediuPV };
+  }
+  function temConfirmacaoLeituraPendente(dados) {
+    if (!dados || !dados.chatId) return false;
+    const estado = estadoDoChat(dados.chatId);
+    const aguardando = estado && estado.aguardando;
+    if (!aguardando || Date.now() - aguardando.criadoEm > PENDENTE_MS) return false;
+    const r = respostaConfirmacao(normalizarPedido(dados.texto));
+    return r.confirmou || r.negou || r.pediuPV;
+  }
+
   async function tratarLeitura(ctx) {
     const { sock, dados, msgOriginal, concluirAmpulheta } = ctx;
     // extrairCorrecao da Lu: o trecho corrigido e o comando, e a
@@ -612,10 +630,9 @@ function criarFluxoLeitura(deps) {
     const estadoPendente = estadoDoChat(dados.chatId);
     const aguardando = estadoPendente && estadoPendente.aguardando;
     if (aguardando && !corrigindo) {
-      const confirmou = /^(sim|ok|beleza|pode|pode mandar|manda|comeca|vai|confirmo|quero|continua|continue|isso|aham|uhum)[.! ]*$/.test(t);
-      const negou = /^(nao|agora nao|deixa|depois|chega|para)[.! ]*$/.test(t);
+      const { confirmou, negou } = respostaConfirmacao(t);
       const pediuPV = (pedido && pedido.acao === 'mandar-pv') ||
-        /\bmanda(r)? (isso |o resto )?no (meu |seu )?pv\b/.test(t);
+        respostaConfirmacao(t).pediuPV;
       if (confirmou || negou || (pedido && pedido.acao === 'parar-continuacao') || pediuPV) {
         if (Date.now() - aguardando.criadoEm > PENDENTE_MS) {
           delete estadoPendente.aguardando;

@@ -205,7 +205,7 @@ const { tratarAgenda, iniciarAgenda } = criarFluxoAgenda({
   prepararBaseFactual, assuntosMod, llm, errosMod, enviarTextoUnico
 });
 
-const { analisarPedidoLeitura, tratarLeitura, falarTextoCurto } = criarFluxoLeitura({
+const { analisarPedidoLeitura, tratarLeitura, falarTextoCurto, temConfirmacaoLeituraPendente } = criarFluxoLeitura({
   textoUtil, responder, enviarTextoUnico, salvarTrocaCurta,
   pegarMsgDocumentoCitada, pegarDocumentoRecente, baixarBufferDocumento,
   logChamada, ehCorrecao, extrairCorrecao, pessoasUtil,
@@ -388,6 +388,10 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
 
     // Acusacao citando fala dele: confere antes de qualquer outro fluxo.
     if (await tratarAcusacao(sock, dados, msgOriginal, concluirAmpulheta)) return;
+
+    // Confirmacao da leitura ("Ok" apos "OK?") antes de qualquer
+    // pendente generico/reacao: so com pendente valida (5h).
+    if (temConfirmacaoLeituraPendente(dados) && await tratarLeitura(ctx)) return;
 
     // Boas-vindas manual: pedido explicito com pessoa marcada/citada.
     if (await tratarBoasVindas(sock, dados, msgOriginal, concluirAmpulheta)) return;
@@ -578,6 +582,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
 function classificarTipoChamada(dados) {
   const texto = String((dados && dados.texto) || '');
   try {
+    if (temConfirmacaoLeituraPendente(dados)) return { tipo: 'leitura-audio', recusado: false };
     if (!temPossivelComandoVozPara(dados) && (dados.soReagir || dados.nivelChamada === 'terceira-pessoa' ||
         dados.nivelChamada === 'nao-e-pra-ele' ||
         (dados.ehGrupo && !dados.foiChamado))) {
@@ -726,4 +731,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, iniciarAgenda, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarAudioRecente, registrarVideoRecente, pegarVideoRecente, ehAudioMusicaSemPedido, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude, assuntos: assuntosMod, baseOficialPara, prepararBaseFactual };
+module.exports = { orquestrar, iniciarAgenda, temConfirmacaoLeituraPendente, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarAudioRecente, registrarVideoRecente, pegarVideoRecente, ehAudioMusicaSemPedido, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude, assuntos: assuntosMod, baseOficialPara, prepararBaseFactual };
