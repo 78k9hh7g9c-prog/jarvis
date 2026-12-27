@@ -508,3 +508,66 @@ test('marcador real Cap. 1 pagina 12/407, fim no Cap. 2', () => {
     assert.ok(!leituraAudio.fatiaParaLeitura(l2, 'capitulo 1').naoLocalizado, marcador);
   }
 });
+
+test('quantidade e intervalo de paginas: detector numero palavra e digito', () => {
+  const { fluxo } = montarFluxo();
+  assert.deepStrictEqual(
+    fluxo.analisarPedidoLeitura('Jarvis lê cinco páginas a partir da página 20'),
+    { acao: 'ler-paginas', quantidade: 5, inicio: 20 });
+  assert.deepStrictEqual(
+    fluxo.analisarPedidoLeitura('Jarvis lê da página sete a página 14'),
+    { acao: 'ler-paginas', inicio: 7, fim: 14 });
+  assert.deepStrictEqual(
+    fluxo.analisarPedidoLeitura('le 5 paginas desde a pagina vinte e um'),
+    { acao: 'ler-paginas', quantidade: 5, inicio: 21 });
+  assert.strictEqual(fluxo.analisarPedidoLeitura('le a pagina vinte').pagina, 20);
+  assert.strictEqual(fluxo.analisarPedidoLeitura('esse livro tem cinco paginas'), null);
+  assert.strictEqual(fluxo.analisarPedidoLeitura('resume cinco paginas'), null);
+});
+
+function semearLivro30(m) {
+  const paginasTexto = Array.from({ length: 30 }, (_, i) => ({
+    numero: i + 1,
+    texto: 'PAGINA-' + (i + 1) + ' ' + ('conteudo da pagina numero ' + (i + 1) + '. ').repeat(20)
+  }));
+  m.armazem.salvar({
+    'grupo-clube': {
+      livro: { nome: 'Livro Teste', texto: paginasTexto.map((p) => p.texto).join('\n'),
+        paginasTexto, paginas: 30, paginasReais: true },
+      titulo: '', rotulo: '', partes: [], parte: 0
+    }
+  });
+}
+
+test('le cinco paginas a partir da 20: paginas inteiras e marcador', async () => {
+  const m = montarFluxo();
+  semearLivro30(m);
+  await m.fluxo.tratarLeitura(m.ctx('Jarvis lê cinco páginas a partir da página 20'));
+  const estado = m.armazem.carregar()['grupo-clube'];
+  assert.strictEqual(estado.rotulo, 'páginas 20 a 24');
+  await confirmar(m);
+  assert.ok(m.enviados.some((e) => e.tipo === 'audio'));
+  const falado = m.textosSintetizados.join('\n');
+  assert.match(falado, /PAGINA-20/);
+  assert.match(falado, /PAGINA-24/);
+  assert.doesNotMatch(falado, /PAGINA-19|PAGINA-25/);
+  assert.match(m.enviados.map((e) => e.texto || '').join('\n'), /Parei na página 24/);
+});
+
+test('intervalo invertido pergunta; alem do fim avisa e le ate a ultima', async () => {
+  const m = montarFluxo();
+  semearLivro30(m);
+  await m.fluxo.tratarLeitura(m.ctx('Jarvis lê da página 14 a página sete'));
+  assert.match(m.enviados.map((e) => e.texto || '').join('\n'),
+    /Quer que eu leia da página 7 até a página 14\?/);
+  assert.strictEqual(m.enviados.filter((e) => e.tipo === 'audio').length, 0);
+  await confirmar(m);
+  assert.strictEqual(m.armazem.carregar()['grupo-clube'].rotulo, 'páginas 7 a 14');
+
+  const m2 = montarFluxo();
+  semearLivro30(m2);
+  await m2.fluxo.tratarLeitura(m2.ctx('le dez paginas a partir da pagina 25'));
+  assert.match(m2.enviados.map((e) => e.texto || '').join('\n'),
+    /só tem 30 páginas, então leio da página 25 até a última/);
+  assert.strictEqual(m2.armazem.carregar()['grupo-clube'].rotulo, 'páginas 25 a 30');
+});

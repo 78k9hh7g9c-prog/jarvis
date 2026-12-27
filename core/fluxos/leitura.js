@@ -19,6 +19,23 @@ const PARTES_POR_CHAMADA = 10;
 const PENDENTE_MS = 5 * 60 * 60 * 1000; // pendente fixa: 5h, sem renovar
 const ERRO_AUDIO = 'Não consegui gerar o áudio. Pede para minha dona checar o que houve. 🙄';
 
+// Numero por extenso (pedido da Lu 2026-12-27): "cinco paginas a
+// partir da pagina 20", "da pagina sete a pagina 14". Composto
+// com "e" ("vinte e um") e centenas entram; digito tambem.
+const NUM_PALAVRA = {
+  um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5,
+  seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12,
+  treze: 13, catorze: 14, quatorze: 14, quinze: 15, dezesseis: 16,
+  dezessete: 17, dezoito: 18, dezenove: 19, vinte: 20, trinta: 30,
+  quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70, oitenta: 80,
+  noventa: 90, cem: 100, cento: 100, duzentos: 200, trezentos: 300,
+  quatrocentos: 400, quinhentos: 500, seiscentos: 600, setecentos: 700,
+  oitocentos: 800, novecentos: 900
+};
+const NUM_PALAVRAS_RE = '(?:' + Object.keys(NUM_PALAVRA).join('|') + ')';
+const NUM_RE = '(?:\\d{1,4}|' + NUM_PALAVRAS_RE +
+  '(?:\\s+e\\s+' + NUM_PALAVRAS_RE + '){0,2})';
+
 function criarFluxoLeitura(deps) {
   const { textoUtil, responder, enviarTextoUnico, salvarTrocaCurta,
     pegarMsgDocumentoCitada, pegarDocumentoRecente, baixarBufferDocumento,
@@ -56,9 +73,45 @@ function criarFluxoLeitura(deps) {
     armazem.salvar(dados);
   }
 
+  function numeroDe(texto) {
+    const s = String(texto || '').trim();
+    if (/^\d+$/.test(s)) return parseInt(s, 10);
+    let total = 0;
+    for (const parte of s.split(/\s+e\s+/)) {
+      if (!(parte in NUM_PALAVRA)) return 0;
+      total += NUM_PALAVRA[parte];
+    }
+    return total;
+  }
   function paginaPedida(t) {
-    const m = t.match(/\bpagina\s+(\d{1,4})\b/);
-    return m ? parseInt(m[1], 10) : 0;
+    const m = t.match(new RegExp('\\bpagina\\s+(' + NUM_RE + ')\\b'));
+    return m ? numeroDe(m[1]) : 0;
+  }
+  // Intervalo/quantidade de paginas (Lu 2026-12-27). Retorna
+  // {inicio, fim} ou {quantidade, inicio} (inicio 0 = marcador).
+  function faixaPaginasPedida(t) {
+    let m = t.match(new RegExp(
+      '\\b(?:da|de)\\s+pagina\\s+(' + NUM_RE + ')\\s+(?:a|ate|para)\\s+(?:a\\s+)?pagina\\s+(' + NUM_RE + ')\\b')) ||
+      t.match(new RegExp(
+        '\\bpaginas?\\s+(' + NUM_RE + ')\\s*(?:a|ate|-|–)\\s*(?:pagina\\s+)?(' + NUM_RE + ')\\b'));
+    if (m) return { inicio: numeroDe(m[1]), fim: numeroDe(m[2]) };
+    m = t.match(new RegExp(
+      '\\b(' + NUM_RE + ')\\s+paginas?\\b[^.]*?\\b(?:a partir d[ae]|desde(?: a)?|comecando n[ae]|da)\\s+pagina\\s+(' + NUM_RE + ')\\b')) ||
+      t.match(new RegExp(
+        '\\b(?:a partir d[ae]|desde(?: a)?|comecando n[ae])\\s+pagina\\s+(' + NUM_RE + ')\\b[^.]*?\\b(' + NUM_RE + ')\\s+paginas?\\b'));
+    if (m) {
+      // Na segunda forma os grupos trocam de lugar.
+      const qtdPrimeiro = new RegExp('^' + NUM_RE + '\\s+paginas?\\b').test(
+        t.slice(t.indexOf(m[0])));
+      return qtdPrimeiro
+        ? { quantidade: numeroDe(m[1]), inicio: numeroDe(m[2]) }
+        : { quantidade: numeroDe(m[2]), inicio: numeroDe(m[1]) };
+    }
+    m = t.match(new RegExp('\\b(' + NUM_RE + ')\\s+paginas?\\b'));
+    if (m && /\b(le|ler|leia|fala|narra|recita|continua)\b/.test(t)) {
+      return { quantidade: numeroDe(m[1]), inicio: 0 };
+    }
+    return null;
   }
 
   // Detector estrito: so comando de leitura claro entra. "le" solto,
@@ -93,6 +146,13 @@ function criarFluxoLeitura(deps) {
     // ehLeitura transcrevendo: texto da pagina/capitulo, sem audio.
     if (/\btranscreve(r)?\b/.test(t) && /\b(pagina|capitulo|secao|parte|livro)\b/.test(t)) {
       return { acao: 'transcrever', pagina: paginaPedida(t) };
+    }
+    // Quantidade/intervalo de paginas: "le cinco paginas a partir
+    // da pagina 20", "le da pagina sete a pagina 14" (Lu 2026-12-27).
+    const faixa = faixaPaginasPedida(t);
+    if (faixa && (faixa.inicio || faixa.quantidade) &&
+        /\b(le|ler|leia|fala|falar|narra|narrar|recita|recitar|continua|vai|comeca)\b/.test(t)) {
+      return { acao: 'ler-paginas', ...faixa };
     }
     // Pagina especifica: "le a pagina 12", "vai pra pagina 12".
     const pagina = paginaPedida(t);
@@ -394,6 +454,47 @@ function criarFluxoLeitura(deps) {
       { titulo: '', rotulo: 'página ' + pagina, inicio: trecho.inicio, fim: trecho.fim }, true);
   }
 
+  // Quantidade/intervalo (Lu 2026-12-27): paginas inteiras, lote de
+  // ate 10 audios e marcador, igual ao resto da leitura. Intervalo
+  // invertido pergunta antes; alem do fim avisa e le ate a ultima.
+  async function lerFaixaPaginas(sock, dados, msgOriginal, estado, concluirAmpulheta, pedido) {
+    const total = (estado.livro.paginasTexto || []).length;
+    let inicio = pedido.inicio || estado.paginaAtual || 1;
+    let fim = pedido.fim || (inicio + (pedido.quantidade || 1) - 1);
+    if (inicio > fim) {
+      estado.aguardando = {
+        tipo: 'intervalo-invertido', inicio: fim, fim: inicio, criadoEm: Date.now()
+      };
+      salvarEstado(dados.chatId, estado);
+      await responder(sock, dados,
+        'Tu pediu da página ' + inicio + ' até a página ' + fim +
+        ', que vem antes. Quer que eu leia da página ' + fim +
+        ' até a página ' + inicio + '? 📚', msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+    if (inicio > total) {
+      estado.aguardando = { tipo: 'ultima-pagina', paginaPedida: inicio, criadoEm: Date.now() };
+      salvarEstado(dados.chatId, estado);
+      await responder(sock, dados,
+        'Esse livro só tem ' + total + ' páginas, quer a última? 📚', msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+    if (fim > total) {
+      await enviarTextoUnico(sock, dados.chatId,
+        'Esse livro só tem ' + total + ' páginas, então leio da página ' +
+        inicio + ' até a última. 📚', msgOriginal, dados);
+      msgOriginal = null;
+      fim = total;
+    }
+    const trechoInicio = offsetsPagina(estado.livro, inicio);
+    const trechoFim = offsetsPagina(estado.livro, fim);
+    return montarEComecar(sock, dados, msgOriginal, estado, concluirAmpulheta,
+      { titulo: '', rotulo: 'páginas ' + inicio + ' a ' + fim,
+        inicio: trechoInicio.inicio, fim: trechoFim.fim }, false);
+  }
+
   async function mandarRestoNoPV(sock, dados, msgOriginal, estado, concluirAmpulheta) {
     const jidPV = pessoasUtil && pessoasUtil.resolverJidPV
       ? await pessoasUtil.resolverJidPV(sock, dados) : '';
@@ -459,6 +560,10 @@ function criarFluxoLeitura(deps) {
         if (aguardando.tipo === 'ultima-pagina') {
           const total = (estadoPendente.livro.paginasTexto || []).length;
           return lerPaginaEspecifica(sock, dados, msgOriginal, estadoPendente, concluirAmpulheta, total);
+        }
+        if (aguardando.tipo === 'intervalo-invertido') {
+          return lerFaixaPaginas(sock, dados, msgOriginal, estadoPendente, concluirAmpulheta,
+            { inicio: aguardando.inicio, fim: aguardando.fim });
         }
         return mandarPartes(sock, dados, msgOriginal, estadoPendente, concluirAmpulheta);
       }
@@ -582,6 +687,9 @@ function criarFluxoLeitura(deps) {
 
     if (pedido.acao === 'ler-pagina') {
       return lerPaginaEspecifica(sock, dados, msgOriginal, estado, concluirAmpulheta, pedido.pagina);
+    }
+    if (pedido.acao === 'ler-paginas') {
+      return lerFaixaPaginas(sock, dados, msgOriginal, estado, concluirAmpulheta, pedido);
     }
 
     if (pedido.acao === 'transcrever') {
