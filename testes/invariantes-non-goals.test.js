@@ -19,7 +19,10 @@ const foraDeEscopo = require('../core/regras/fora-de-escopo');
 const { ajustarFormatacao } = require('../linguagens/formatacao');
 
 test('listas mortas sumiram: exports sao so as pecas vivas', () => {
-  assert.deepStrictEqual(Object.keys(invariantes), ['aplicarTravasContexto']);
+  // Brecha 13: trava unica viva tambem fora da conversa (alias +
+  // pecas dela), nada de lista morta.
+  assert.deepStrictEqual(Object.keys(invariantes),
+    ['aplicarTravasContexto', 'aplicarTravaSaidaUnica', 'removerSegredos', 'extrairUrls']);
   assert.deepStrictEqual(
     Object.keys(foraDeEscopo).sort(),
     ['ehForaDoEscopo', 'mensagemForaDoEscopo']

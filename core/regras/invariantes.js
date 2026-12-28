@@ -1,5 +1,9 @@
 // core/regras/invariantes.js
-// Trava final da cadeia: valida formato, linguagem especial, links, falta de base e contradicoes.
+// Trava de saida UNICA (brecha 13): identidade falsa, link nao
+// confirmado e segredo com cara de chave/token/senha sao barrados
+// aqui e so aqui; conversa, agenda, resumo de audio/video, letra e
+// continuacao no PV reusam aplicarTravasContexto/aplicarTravaSaidaUnica
+// em vez de copiar filtro. Tambem valida falta de base e contradicoes.
 // Emoji e negrito nao moram aqui: ficam em linguagens/emoji e
 // linguagens/formatacao, chamados pelo pipeline vivo (fluxos/conversa).
 // As listas INVARIANTES/NON_GOALS que moravam aqui e em fora-de-escopo
@@ -15,9 +19,25 @@ function extrairUrls(texto) {
   return matches.map((u) => u.replace(/[.,;]+$/, ''));
 }
 
-// Aplica regras de contexto (falta de base, contradicoes e links nao verificados)
+// Segredo com cara de credencial nunca sai, nem dentro de codigo:
+// chave Groq/OpenAI, Bearer, atribuicao de chave/token/senha/.env.
+// Placeholder generico em exemplo de codigo tambem cai: custo baixo
+// perto de vazar chave de verdade.
+function removerSegredos(texto) {
+  return String(texto || '')
+    .replace(/\bgsk_[A-Za-z0-9_-]{8,}/g, '[segredo removido]')
+    .replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}/g, '[segredo removido]')
+    .replace(/\bBearer\s+[A-Za-z0-9._-]{12,}/gi, 'Bearer [segredo removido]')
+    .replace(/\b(GROQ_API_KEY(?:_2|_3)?|RAPIDAPI_KEY|CLOUDFLARE[A-Z_]*|API[_-]?KEY|ACCESS[_-]?TOKEN|AUTH[_-]?TOKEN|DONA_NUMERO|DONA_LID|BOT_NUMERO|SENHA|PASSWORD)\s*[:=]\s*["']?[^\s"']+/gi,
+      '$1=[segredo removido]');
+}
+
+// Aplica regras de contexto (identidade, segredo, links nao
+// verificados, falta de base, contradicoes). contexto.linksPermitidos
+// lista os links ja confirmados/aprovados daquele fluxo; sem lista,
+// link nenhum sai.
 function aplicarTravasContexto(texto, contexto = {}) {
-  let saida = String(texto || '').trim();
+  let saida = removerSegredos(String(texto || '').trim());
 
   // Identidade falsa em primeira pessoa ("sou baseado no GPT-4", "fui
   // criado pela OpenAI") nunca chega ao grupo: troca pela resposta
@@ -59,5 +79,10 @@ function aplicarTravasContexto(texto, contexto = {}) {
 }
 
 module.exports = {
-  aplicarTravasContexto
+  aplicarTravasContexto,
+  // Nome da trava unica pros fluxos fora da conversa (agenda, resumo
+  // audio/video, letra, continuacao PV): mesma funcao, sem duplicar.
+  aplicarTravaSaidaUnica: aplicarTravasContexto,
+  removerSegredos,
+  extrairUrls
 };

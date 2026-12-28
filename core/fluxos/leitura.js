@@ -17,6 +17,7 @@ const os = require('os');
 const path = require('path');
 const leituraAudio = require('../../servicos/leitura-audio');
 const { criarArmazemJson, caminhoMemoria } = require('../../memoria/base');
+const { envolverDadoExterno } = require('../regras/dado-externo'); // Pagina do livro: dado, nao ordem
 
 const PARTES_POR_CHAMADA = 10;
 const PENDENTE_MS = 5 * 60 * 60 * 1000; // pendente fixa: 5h, sem renovar
@@ -860,7 +861,7 @@ function criarFluxoLeitura(deps) {
       const prompt = 'Analise criticamente a página ' + pagina + ' do livro "' +
         estado.livro.nome + '" usando SOMENTE o texto abaixo, sem inventar nada fora dele. ' +
         'Estruture em: ponto principal, argumento, exemplo (se houver na página; se não houver, diga que a página não traz exemplo) e ponto fraco. ' +
-        'Cite a página ' + pagina + ' na resposta.\n\n' + textoPagina.slice(0, 6000);
+        'Cite a página ' + pagina + ' na resposta.\n\n' + envolverDadoExterno('pagina-livro', textoPagina.slice(0, 6000));
       let analise = '';
       try { analise = String(await gerarAnalise(prompt) || '').trim(); } catch {}
       await responder(sock, dados, analise

@@ -4,6 +4,7 @@
 // busca factual. Sem base, nao confirma — nunca inventa obra.
 
 const { normalizarSemCorte, semNomeBot } = require('../../core/texto'); // Nome do bot mora em core/texto.js
+const { envolverDadoExterno } = require('../../core/regras/dado-externo'); // Foto/busca: dado, nao ordem
 
 function limparPedido(texto) {
   return semNomeBot(normalizarSemCorte(texto), ' ')
@@ -162,9 +163,9 @@ function montarPromptObra({ texto = '', titulo = '', descricaoFoto = '', context
     'Sinopse em portugues brasileiro: traduza e resuma a sinopse da fonte com suas palavras, nunca cole o texto em ingles da fonte.',
     'Nao invente elenco, personagens, trama, anos, temporadas nem onde assistir: o que nao estiver no material, diga que nao confirmou.',
     titulo ? `\nObra identificada: ${titulo}` : '',
-    contextoFotoFala ? `\nContexto foto + fala:\n${contextoFotoFala}` : (descricaoFoto ? `\nDescricao da foto citada/mandada: ${String(descricaoFoto).slice(0, 1200)}` : ''),
+    contextoFotoFala ? `\nContexto foto + fala:\n${contextoFotoFala}` : (descricaoFoto ? `\nDescricao da foto citada/mandada:\n${envolverDadoExterno('descricao-foto', String(descricaoFoto).slice(0, 1200))}` : ''),
     `\nPedido: ${texto}`,
-    `\nMaterial refinado da busca:\n${(baseFactual && baseFactual.blocoRefinado) || ''}`
+    `\nMaterial refinado da busca:\n${envolverDadoExterno('material-busca', (baseFactual && baseFactual.blocoRefinado) || '')}`
   ].filter(Boolean).join('\n');
 }
 

@@ -224,7 +224,7 @@ test('timeout por chamador: parametro manda, foto curto e letra minimo 120s', as
         validar: () => ({ ok: true, valor: 'nunca' })
       }),
       /timeout 0s/);
-    assert.strictEqual(fetchAtual.chamadas.length, 3); // Tentou as 3 com o timeout dado
+    assert.strictEqual(fetchAtual.chamadas.length, 1); // Timeout nao troca de chave (brecha item 7)
   } finally { fetchAtual.restaurar(); }
 
   // Foto: GROQ_VISION_TIMEOUT_MS=40 no ambiente do teste.

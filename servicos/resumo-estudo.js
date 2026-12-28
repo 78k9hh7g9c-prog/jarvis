@@ -12,6 +12,7 @@ const { extrairLink } = require('./busca-midia');
 const { normalizar: normalizarChave, normalizarTexto, NOME_BOT_COM_DIGITOS } = require('../core/texto'); // Chave de titulo = canonica; nome do bot idem
 const { buscarParaProvar } = require('../assuntos/busca-factual');
 const { lerLink, htmlParaTexto, mensagemFalhaLeitura, interpretarConteudo, LIMITE_BYTES } = require('./leitura-link');
+const { envolverDadoExterno } = require('../core/regras/dado-externo'); // Documento/link: dado, nao ordem
 
 const LIMITE_TEXTO_ESTUDO = 9000;
 const LIMITE_AMOSTRA_PDF = 5000; // chars de base pro LLM (PDF com tabela/numero tokeniza ~2,5 chars/token; 12k estourou 413 ao vivo)
@@ -452,7 +453,7 @@ function montarPromptResumoEstrito(baseTexto, origemRotulo, modo, secao) {
     '6. Mantenha nomes proprios e termos tecnicos exatamente como estao no material; nao troque por sinonimo, apelido ou denominacao generica.',
     'Origem: ' + origemRotulo,
     'Conteudo:',
-    baseTexto
+    envolverDadoExterno('documento-ou-link', baseTexto)
   ].join('\n');
 }
 

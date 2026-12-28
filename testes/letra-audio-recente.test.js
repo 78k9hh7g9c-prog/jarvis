@@ -64,6 +64,7 @@ function wavMono16(segundos, taxa = 44100, amplitude = 0.5) {
 let shazamIdentifica = true;
 const chamadas = [];
 const fetchOriginal = global.fetch;
+const restaurarMidiaHttp = require('./mock-midia-http').instalarMockMidiaHttp();
 global.fetch = async (url, opcoes = {}) => {
   const u = new URL(String(url));
   chamadas.push({ host: u.hostname, caminho: u.pathname, query: u.searchParams.get('query') || '' });
@@ -84,14 +85,6 @@ global.fetch = async (url, opcoes = {}) => {
   if (u.hostname === 'mp3-teste.p.rapidapi.com' && u.pathname === '/dl') {
     return { ok: true, status: 200, json: async () => ({ link: 'http://93.184.216.34/audio.mp3', title: 'Musica Teste' }) };
   }
-  if (u.hostname === '93.184.216.34') {
-    const buffer = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(100)]);
-    return {
-      ok: true, status: 200,
-      headers: { get: (n) => (n.toLowerCase() === 'content-type' ? 'audio/mpeg' : null) },
-      arrayBuffer: async () => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.length)
-    };
-  }
   if (u.hostname === 'api.groq.com' && u.pathname === '/openai/v1/audio/transcriptions') {
     return { ok: true, status: 200, json: async () => ({
       language: 'portuguese',
@@ -101,7 +94,7 @@ global.fetch = async (url, opcoes = {}) => {
   }
   throw new Error('fetch nao mockado: ' + u.hostname + u.pathname);
 };
-test.after(() => { global.fetch = fetchOriginal; });
+test.after(() => { global.fetch = fetchOriginal; restaurarMidiaHttp(); });
 
 const PN = '5511999990001@s.whatsapp.net';
 function sockFalso(enviadas) {

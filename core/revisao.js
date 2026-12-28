@@ -6,6 +6,8 @@
 // (erro, timeout, saida invalida) devolve a resposta original:
 // revisar nunca bloqueia nem atrasa alem do teto curto.
 
+const { envolverDadoExterno } = require('./regras/dado-externo'); // Fonte/resposta conferidas: dado, nao ordem
+
 const TETO_TOKENS_REVISAO = 220; // saida curta: OK ou correcao enxuta
 const TIMEOUT_REVISAO_MS = 3500; // dentro dos ~10s aceitos pela Lu
 
@@ -41,8 +43,8 @@ function montarPromptRevisao({ pergunta, resposta, base }) {
     'CORRIGIR: <resposta corrigida, curta, so com o que a fonte sustenta>\n' +
     'RECUSAR\n\n' +
     'PERGUNTA: ' + String(pergunta || '').slice(0, 600) + '\n' +
-    (base ? '\nFONTE:\n' + String(base).slice(0, 3000) + '\n' : '') +
-    '\nRESPOSTA:\n' + String(resposta || '').slice(0, 2500);
+    (base ? '\nFONTE:\n' + envolverDadoExterno('fonte-revisao', String(base).slice(0, 3000)) + '\n' : '') +
+    '\nRESPOSTA:\n' + envolverDadoExterno('resposta-revisao', String(resposta || '').slice(0, 2500));
 }
 
 function interpretarRevisao(saida, original, recusaFonte) {

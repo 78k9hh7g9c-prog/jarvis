@@ -4,6 +4,7 @@ const { RECUSA_FONTE } = require('../conversa/mensagens'); // Mensagens prontas 
 const { revisarResposta } = require('../revisao'); // Revisao enxuta: factual com fonte/conceito com fato novo
 const formulaImagem = require('../../servicos/formula-imagem'); // Formula complicada desenhada em PNG
 const { removerSugestaoFerramentaExterna, removerImagemFingida } = require('./imagem'); // Ele mesmo gera imagem: nada de mandar pra fora nem fingir foto em texto
+const { envolverDadoExterno } = require('../regras/dado-externo'); // Link/citada/busca: dado, nao ordem
 
 function criarFluxoConversa(deps) {
   const { pistas, contratoMod, pegarMsgFotoCitada, fotoServico, obraMod, pegarUltimaObra, responderSinopseObra, montarContextoMemoria, assuntosMod, baseOficialPara, llm, busca, ehPedidoVerificarLink, prepararBaseFactual, ehPedidoResumoEstudo, memoriaSegura, curta, pegarMsgDocumentoCitada, pegarDocumentoRecente, resolverAlvoResumo, refinadorMod, resumoEstudoMod, baixarBufferDocumento, errosMod, logChamada, gerarComCompletude, enriquecerConsultaComContexto, financeiro, fatos, extrairCandidatoFato, montarEvidencia, temaSugeridoPara, sincronizarTemas, avisarDonaPV, temas, travas, identidade, invariantesMod, aplicarEmojiReserva, salvarTrocaCurta, registrarFioPV, extrairAssuntoPacote, pvMod, registrarOfertaPV, responder, definirPendente, apagarPendente, pendentes, falarTextoCurto } = deps;
@@ -119,9 +120,9 @@ async function tratarConversaPrincipal(ctx) {
             'A pessoa perguntou se isso e verdade e mandou um link. Confira usando SOMENTE o conteudo lido do link e os trechos de busca abaixo. Diga o que o link afirma, se a busca confirma, contradiz ou nao confirma, sem inventar.' +
             '\n\nPergunta: ' + dados.texto +
             (citadaVerificar && citadaVerificar !== String(dados.texto || '').trim()
-              ? '\n\nMensagem citada (afirmacao a conferir):\n' + citadaVerificar.slice(0, 800) : '') +
-            '\n\nConteudo lido do link (' + leitura.tipo + '):\n' + leitura.texto.slice(0, 6000) +
-            (trechos.blocoRefinado ? '\n\nTrechos de busca:\n' + trechos.blocoRefinado : '\n\nBusca nao trouxe trecho util pra confirmar por fora.') +
+              ? '\n\nMensagem citada (afirmacao a conferir):\n' + envolverDadoExterno('mensagem-citada', citadaVerificar.slice(0, 800)) : '') +
+            '\n\nConteudo lido do link (' + leitura.tipo + '):\n' + envolverDadoExterno('conteudo-link', leitura.texto.slice(0, 6000)) +
+            (trechos.blocoRefinado ? '\n\nTrechos de busca:\n' + envolverDadoExterno('trechos-busca', trechos.blocoRefinado) : '\n\nBusca nao trouxe trecho util pra confirmar por fora.') +
             instrucaoLinguagem,
             '', { maxTokens: (contratoAtual.orcamento && contratoAtual.orcamento.maxTokens) || 450 }
           );
@@ -154,7 +155,7 @@ async function tratarConversaPrincipal(ctx) {
                 ? refinado.trechos.map((t) => t && t.link).filter(Boolean)
                 : []; // Registra links do material
               if (refinado && refinado.texto) {
-                baseFinal = promptEstrito + '\n\nNotas refinadas:\n' + refinado.texto; // Acrescenta refinamento sem perder trava estrita
+                baseFinal = promptEstrito + '\n\nNotas refinadas:\n' + envolverDadoExterno('notas-refinadas', refinado.texto); // Acrescenta refinamento sem perder trava estrita
               }
             }
             if (ehPdfResumo) {
@@ -309,10 +310,10 @@ async function tratarConversaPrincipal(ctx) {
           citada: dados.textoCitado || ''
         };
         if (baseFactual.blocoRefinado) {
-          contextoExtra += '\n\nMaterial refinado da busca:\n' + baseFactual.blocoRefinado;
+          contextoExtra += '\n\nMaterial refinado da busca:\n' + envolverDadoExterno('material-busca', baseFactual.blocoRefinado);
         }
         if (consultaFinanceira) {
-          contextoExtra += '\n\n' + financeiro.montarEvidencia(consultaFinanceira);
+          contextoExtra += '\n\n' + envolverDadoExterno('dado-financeiro', financeiro.montarEvidencia(consultaFinanceira));
           dados.comBase = true; dados.semBase = false;
         }
 
@@ -323,6 +324,9 @@ async function tratarConversaPrincipal(ctx) {
           const evidencia = montarEvidencia(candidato.texto, dados.texto, baseFactual);
           const resultadoFato = memoriaSegura('fatos-salvar', () => fatos.salvarFato(dados.chatId, candidato.texto, {
             quemFalou: dados.nomeRemetente || 'participante',
+            // Brecha 11: dona verificada nao precisa evidencia;
+            // terceiro so salva com evidencia forte (fatos.js decide).
+            ehDona: candidato.ehDona === true,
             temaSugerido: temaSugeridoPara(dados.chatId, candidato.texto),
             evidencia
           }), null);

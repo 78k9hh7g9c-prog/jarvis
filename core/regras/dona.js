@@ -1,62 +1,94 @@
 // core/regras/dona.js
-// Lógica: reconhecer a dona em qualquer formato.
-// WhatsApp entrega o remetente como JID, tipo 5581999999999@s.whatsapp.net,
-// ou como LID, tipo 123456@lid. Os dois têm que ser comparados.
-// Se o número estiver vazio no .env, ele retorna falso, nunca assume que é dona.
+// Logica: reconhecer a dona em qualquer formato, sem brecha de sufixo.
+// WhatsApp entrega o remetente como JID de telefone
+// (5581999999999@s.whatsapp.net, as vezes com :dispositivo) ou como
+// LID (123456@lid); o formato alternativo da MESMA pessoa vem em
+// participantAlt/remetenteAlt/remoteJidAlt (PV: remoteJid e o chat,
+// remoteJidAlt e a outra forma dela; grupo: participant/Alt).
+// Regras (brecha 1):
+// - Telefone compara o numero INTEIRO normalizado (sem 00 e sem o
+//   DDI 55 quando completo): sufixo igual nao basta, numero
+//   estrangeiro terminando nos digitos dela nao vira dona.
+// - LID so vale amarrado confirmado: ou igual ao DONA_LID
+//   configurado, ou acompanhado na mesma mensagem do telefone
+//   alternativo exato dela (a amarracao que o WhatsApp entrega).
+//   LID nunca compara com numero de telefone, e telefone nunca
+//   compara com DONA_LID.
+// - JID de grupo/canal (@g.us, @newsletter, @broadcast) nunca e
+//   remetente: ignorado. Em grupo, remoteJid/remoteJidAlt sao o
+//   chat, nao quem enviou: tambem ignorados.
+// Se nada estiver configurado no .env, retorna falso.
 
 const config = require('../../config/dona'); // Importa identificadores e mensagens da dona
 
-// Mantém apenas dígitos numéricos de uma string
+// Mantem apenas digitos numericos de uma string
 function soDigitos(valor) {
-  return String(valor || '').replace(/\D/g, ''); // Remove caracteres não numéricos
+  return String(valor || '').replace(/\D/g, '');
 }
 
-// Normaliza telefone removendo prefixo internacional 00 e código de país 55 quando aplicável
+// Normaliza telefone removendo prefixo internacional 00 e codigo de
+// pais 55 quando aplicavel (numero completo). O resto compara inteiro.
 function normalizarNumero(valor) {
-  let d = soDigitos(valor); // Extrai apenas dígitos
+  let d = soDigitos(valor);
   if (d.startsWith('00')) d = d.slice(2); // Remove '00' inicial se houver
-  if (d.startsWith('55') && d.length >= 12) d = d.slice(2); // Remove DDI '55' do Brasil em números completos
-  return d; // Retorna número normalizado
+  if (d.startsWith('55') && d.length >= 12) d = d.slice(2); // Remove DDI '55' em numero completo
+  return d;
 }
 
-// Compara dois números/identificadores normalizados para verificar equivalência
-function numerosIguais(a, b) {
-  if (!a || !b) return false; // Falso se algum dos valores estiver vazio
-  const na = normalizarNumero(a); // Normaliza primeiro valor
-  const nb = normalizarNumero(b); // Normaliza segundo valor
-  if (!na || !nb) return false; // Falso se normalização resultar vazia
-  if (na === nb) return true; // Verdadeiro se forem idênticos
-  if (na.endsWith(nb) || nb.endsWith(na)) return true; // Verdadeiro se um contém o sufixo do outro
-  return false; // Caso contrário, não correspondem
+// Telefone exato: inteiro normalizado igual dos dois lados.
+function telefonesIguais(a, b) {
+  if (!a || !b) return false;
+  const na = normalizarNumero(a);
+  const nb = normalizarNumero(b);
+  return Boolean(na && nb && na === nb);
 }
 
-// Extrai a parte anterior ao '@' de um JID ou LID
-function tirarDominio(jid) {
-  return String(jid || '').split('@')[0]; // Retorna identificador sem domínio WhatsApp
+// Classifica um candidato: { tipo: 'telefone'|'lid', digitos } ou
+// null (grupo/canal/vazio). Sem dominio, o nome do campo decide:
+// lid/senderLid e LID; o resto e telefone (numero cru configurado).
+function classificarCandidato(campo, valor) {
+  const bruto = String(valor || '').trim();
+  if (!bruto) return null;
+  const arroba = bruto.lastIndexOf('@');
+  const local = (arroba >= 0 ? bruto.slice(0, arroba) : bruto).split(':')[0];
+  const dominio = arroba >= 0 ? bruto.slice(arroba + 1).toLowerCase() : '';
+  const digitos = soDigitos(local);
+  if (!digitos) return null;
+  if (dominio === 'lid') return { tipo: 'lid', digitos };
+  if (dominio === 's.whatsapp.net') return { tipo: 'telefone', digitos };
+  if (dominio) return null; // @g.us/@newsletter/@broadcast: nao e pessoa
+  if (campo === 'lid' || campo === 'senderLid') return { tipo: 'lid', digitos };
+  return { tipo: 'telefone', digitos };
 }
 
-// Verifica se os dados da mensagem pertencem à dona configurada
+// Verifica se os dados da mensagem pertencem a dona configurada.
+// So campos de quem ENVIOU (e a forma alternativa da mesma pessoa).
 function ehDona(dados) {
-  if (!dados) return false; // Sem dados, nunca é dona
-  // Todos os formatos que o WhatsApp entrega pra mesma pessoa: JID de
-  // telefone, LID e os alternativos (participantAlt/remetenteAlt).
-  // Remetente vindo como LID com o telefone no alternativo tambem e
-  // a dona, sem depender de DONA_LID configurado.
-  const candidatos = [
-    dados.jid, dados.remetente, dados.participante, dados.remoteJid,
-    dados.lid, dados.senderLid, dados.numero, dados.phone,
-    dados.remetenteAlt, dados.participantAlt, dados.remoteJidAlt
-  ].filter(Boolean).map(tirarDominio);
+  if (!dados) return false; // Sem dados, nunca e dona
+  const campos = [
+    'jid', 'remetente', 'participante', 'participant',
+    'lid', 'senderLid', 'numero', 'phone',
+    'remetenteAlt', 'participantAlt'
+  ];
+  // remoteJid/remoteJidAlt so sao a pessoa no PV; em grupo sao o chat.
+  if (dados.ehGrupo !== true) campos.push('remoteJid', 'remoteJidAlt');
 
-  const donaNumero = config.DONA_NUMERO || ''; // Número cadastrado da dona
-  const donaLid = config.DONA_LID || ''; // LID cadastrado da dona
+  const donaNumero = config.DONA_NUMERO || ''; // Numero cadastrado da dona
+  const donaLid = soDigitos(String(config.DONA_LID || '').split('@')[0].split(':')[0]);
 
-  for (const candidato of candidatos) {
-    if (donaLid && candidato === tirarDominio(donaLid)) return true;
-    if (donaNumero && numerosIguais(candidato, donaNumero)) return true;
+  for (const campo of campos) {
+    const candidato = classificarCandidato(campo, dados[campo]);
+    if (!candidato) continue;
+    if (candidato.tipo === 'lid') {
+      // LID amarrado confirmado via DONA_LID exato. Sem DONA_LID, o
+      // LID so confirma pelo telefone alternativo exato ao lado
+      // (campo Alt da mesma mensagem, conferido neste mesmo laco).
+      if (donaLid && candidato.digitos === donaLid) return true;
+    } else if (donaNumero && telefonesIguais(candidato.digitos, donaNumero)) {
+      return true;
+    }
   }
-
-  return false; // Retorna falso se nenhum critério bater ou se não houver configuração
+  return false;
 }
 
 module.exports = { ehDona };

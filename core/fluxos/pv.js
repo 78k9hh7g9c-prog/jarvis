@@ -1,6 +1,8 @@
 // core/fluxos/pv.js
 // PV: oferta, pacote grupo->PV, fio e continuacao no privado.
 const { semVocativoInicial } = require('../texto'); // Nome do bot mora em core/texto.js
+const { envolverDadoExterno } = require('../regras/dado-externo'); // Citada antiga: dado, nao ordem
+const { aplicarTravaSaidaUnica, extrairUrls } = require('../regras/invariantes'); // Trava unica de saida
 
 function criarFluxoPV(deps) {
   const { pendentes, pendentesPV, ultimosPV, fiosPV, definirPendente, apagarPendente, chavePendente, pendenteExpirou, pvMod, pessoasUtil, contratoMod, baseOficialPara, gerarComCompletude, pistas, dividirTexto, enviarTextoUnico, salvarTrocaCurta, responder, continuarResposta, errosMod } = deps;
@@ -57,7 +59,7 @@ function pacotePV(dados, pendPV, pendente, extras = {}) {
 function contextoAssuntoPV(dados, pacote) {
   const pac = pacote || pacotePV(dados, null, null);
   const partes = [];
-  if (pac.citada) partes.push('Jarves: ' + pac.citada.slice(0, 1500));
+  if (pac.citada) partes.push('Jarves:\n' + envolverDadoExterno('citada-antiga', pac.citada.slice(0, 1500)));
   if (pac.pedido) partes.push((dados.nomeRemetente || 'Pessoa') + ': ' + pac.pedido.slice(0, 300));
   return partes.join('\n').slice(0, 1800);
 }
@@ -109,6 +111,7 @@ async function enviarContinuacaoPV(sock, dados, pendPV, pendente) {
   const destino = await pessoasUtil.resolverJidPV(sock, dados);
   if (!destino) throw new Error('sem destino de PV');
   const pacote = pacotePV(dados, pendPV, pendente);
+  let linksPermitidosPV = extrairUrls(pacote.resto); // resto ja passou pela trava na conversa
   let corpo;
   if (pacote.resto) {
     corpo = 'Continuando daqui:' + pvMod.EMOJI_PV + '\n\n' + pacote.resto;
@@ -125,10 +128,13 @@ async function enviarContinuacaoPV(sock, dados, pendPV, pendente) {
       // Citada antiga so diz o assunto: confere na fonte principal da
       // pasta (sites/registros oficiais), corrigindo detalhe velho.
       const oficial = await baseOficialPara(contratoCont.fonteOficial);
+      if (oficial.temBase && oficial.base) {
+        linksPermitidosPV = [...linksPermitidosPV, ...(oficial.base.linksPermitidos || [])];
+      }
       const prompt = (pacote.pedido || 'Queria a continuacao disso') +
         '\n\nFio da continuacao (assunto: ' + (pacote.assunto || 'o da citada') + '):' +
         '\nExplicacao anterior dele (citada antiga, pode estar desatualizada):\n' +
-        pacote.citada.slice(0, 2000) +
+        envolverDadoExterno('citada-antiga', pacote.citada.slice(0, 2000)) +
         oficial.bloco + oficial.instrucao +
         contratoMod.instrucaoContrato(contratoCont);
       continuacao = await gerarComCompletude(prompt,
@@ -153,6 +159,8 @@ async function enviarContinuacaoPV(sock, dados, pendPV, pendente) {
   } else {
     corpo = 'Continuando daqui:' + pvMod.EMOJI_PV + '\n\nMe fala daqui que eu sigo contigo.';
   }
+  // Trava unica tambem na continuacao PV (gerada ou resto).
+  corpo = aplicarTravaSaidaUnica(corpo, { linksPermitidos: linksPermitidosPV });
   for (const parte of dividirTexto(corpo, 3500)) {
     await enviarTextoUnico(sock, destino, parte, undefined, dados);
   }

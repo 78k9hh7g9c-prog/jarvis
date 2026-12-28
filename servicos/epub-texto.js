@@ -16,6 +16,22 @@ const MAX_TOTAL_DESCOMPRIMIDO = 60 * 1024 * 1024; // livro de texto cabe folgado
 const MAX_ENTRADA_DESCOMPRIMIDA = 12 * 1024 * 1024;
 const MAX_TEXTO = 2000000;
 
+// Tetos anti EPUB-bomba valem pelo tamanho REAL descomprimido,
+// nunca pelo declarado no diretorio central (que pode mentir pra
+// baixo): o inflate recebe maxOutputLength = menor entre o teto
+// da entrada e o que resta do teto total, e o contador soma o que
+// realmente saiu. Declarado so serve de pre-checagem barata.
+function limitesEpub(opcoes) {
+  const o = opcoes || {};
+  const positivo = (valor, padrao) =>
+    Number.isFinite(valor) && valor > 0 ? Math.floor(valor) : padrao;
+  return {
+    maxEntradas: positivo(o.maxEntradas, MAX_ENTRADAS),
+    maxTotalDescomprimido: positivo(o.maxTotalDescomprimido, MAX_TOTAL_DESCOMPRIMIDO),
+    maxEntradaDescomprimida: positivo(o.maxEntradaDescomprimida, MAX_ENTRADA_DESCOMPRIMIDA)
+  };
+}
+
 // --- ZIP em memoria (store + deflate, o que EPUB usa) ---
 
 function nomeSeguro(nome) {
@@ -25,7 +41,7 @@ function nomeSeguro(nome) {
 }
 
 // Le o diretorio central: nome -> {metodo, flags, tamanho, offsetLocal}
-function lerDiretorioZip(buf) {
+function lerDiretorioZip(buf, limites = limitesEpub()) {
   // End of central directory: assinatura PK\x05\x06, procura do fim.
   let eocd = -1;
   const inicioBusca = Math.max(0, buf.length - 22 - 65536);
@@ -35,7 +51,7 @@ function lerDiretorioZip(buf) {
   if (eocd < 0) return null;
   const total = buf.readUInt16LE(eocd + 10);
   let pos = buf.readUInt32LE(eocd + 16);
-  if (total > MAX_ENTRADAS) return { erro: 'arquivo_grande_demais' };
+  if (total > limites.maxEntradas) return { erro: 'arquivo_grande_demais' };
   const entradas = new Map();
   let somaDescomprimido = 0;
   for (let i = 0; i < total; i++) {
@@ -52,19 +68,24 @@ function lerDiretorioZip(buf) {
     pos += 46 + tamNome + tamExtra + tamComentario;
     if (!nome || nome.endsWith('/')) continue;
     if (!nomeSeguro(nome)) return { erro: 'epub_invalido' };
-    if (tamanho > MAX_ENTRADA_DESCOMPRIMIDA) {
+    if (tamanho > limites.maxEntradaDescomprimida) {
       // Imagem gigante dentro nao impede ler o texto; so nao abre.
       entradas.set(nome, { metodo, flags, tamanho, tamanhoComprimido, offsetLocal, grande: true });
       continue;
     }
     somaDescomprimido += tamanho;
-    if (somaDescomprimido > MAX_TOTAL_DESCOMPRIMIDO) return { erro: 'arquivo_grande_demais' };
+    if (somaDescomprimido > limites.maxTotalDescomprimido) return { erro: 'arquivo_grande_demais' };
     entradas.set(nome, { metodo, flags, tamanho, tamanhoComprimido, offsetLocal });
   }
   return { entradas };
 }
 
-function lerEntrada(buf, entrada) {
+// Le uma entrada contando o tamanho REAL: orcamento.restante e o
+// que ainda cabe no teto total. Devolve Buffer, {criptografado},
+// {grande: true} (entrada sozinha acima do teto por entrada: pula
+// ela, como ja acontecia com declarado gigante), {grandeDemais:
+// true} (estourou o teto TOTAL real: livro recusado) ou null.
+function lerEntrada(buf, entrada, orcamento) {
   if (!entrada || entrada.grande) return null;
   if (entrada.flags & 0x1) return { criptografado: true }; // bit 0: encrypted
   const pos = entrada.offsetLocal;
@@ -72,13 +93,29 @@ function lerEntrada(buf, entrada) {
   const tamNome = buf.readUInt16LE(pos + 26);
   const tamExtra = buf.readUInt16LE(pos + 28);
   const inicio = pos + 30 + tamNome + tamExtra;
+  if (inicio > buf.length) return null;
   const dados = buf.slice(inicio, inicio + entrada.tamanhoComprimido);
+  if (dados.length < entrada.tamanhoComprimido) return null; // truncado
+  const restante = orcamento ? orcamento.restante : MAX_TOTAL_DESCOMPRIMIDO;
+  const maxEntrada = orcamento ? orcamento.maxEntrada : MAX_ENTRADA_DESCOMPRIMIDA;
+  const teto = Math.min(maxEntrada, restante);
+  const estourou = () => (restante <= maxEntrada
+    ? { grandeDemais: true } : { grande: true });
   try {
-    if (entrada.metodo === 0) return dados;
-    if (entrada.metodo === 8) {
-      return zlib.inflateRawSync(dados, { maxOutputLength: MAX_ENTRADA_DESCOMPRIMIDA });
+    if (entrada.metodo === 0) {
+      // Store: o real e o que esta gravado, nao o declarado.
+      return dados.length <= teto ? dados : estourou();
     }
-  } catch { return null; }
+    if (entrada.metodo === 8) {
+      if (teto <= 0) return { grandeDemais: true };
+      // maxOutputLength barra durante o inflate: declarado mentindo
+      // pra baixo nao deixa a saida real passar do teto.
+      return zlib.inflateRawSync(dados, { maxOutputLength: teto });
+    }
+  } catch (erro) {
+    if (erro && erro.code === 'ERR_BUFFER_TOO_LARGE') return estourou();
+    return null;
+  }
   return null; // metodo exotico: nao le, sem inventar
 }
 
@@ -195,19 +232,40 @@ function titulosDoSumario(lerTexto, manifesto, pastaOpf) {
 
 // EPUB -> { ok, texto, titulo, autor, outline, capitulos, metricas }
 // ou { ok:false, motivo: epub_invalido|epub_drm|epub_sem_texto|arquivo_grande_demais }
-function extrairEpub(buffer) {
+function extrairEpub(buffer, opcoes) {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
   if (buf.length < 100 || buf.slice(0, 2).toString('latin1') !== 'PK') {
     return { ok: false, motivo: 'epub_invalido' };
   }
-  const diretorio = lerDiretorioZip(buf);
+  const limites = limitesEpub(opcoes);
+  const diretorio = lerDiretorioZip(buf, limites);
   if (!diretorio) return { ok: false, motivo: 'epub_invalido' };
   if (diretorio.erro) return { ok: false, motivo: diretorio.erro };
   const entradas = diretorio.entradas;
 
+  // Orcamento do tamanho REAL descomprimido + cache por caminho:
+  // a mesma entrada (nav que tambem e capitulo, capitulo repetido)
+  // descomprime e conta uma vez so.
+  const orcamento = {
+    restante: limites.maxTotalDescomprimido,
+    maxEntrada: limites.maxEntradaDescomprimida
+  };
+  const cache = new Map();
+  let estourouTotal = false;
+  const lerDados = (caminho) => {
+    if (cache.has(caminho)) return cache.get(caminho);
+    // Total real ja estourou: nao segue inflando entrada nova
+    // (ex.: dezenas de nav-bomba no manifesto) ate conferir a flag.
+    if (estourouTotal) return { grandeDemais: true };
+    const dados = lerEntrada(buf, entradas.get(caminho), orcamento);
+    if (Buffer.isBuffer(dados)) orcamento.restante -= dados.length;
+    if (dados && dados.grandeDemais) estourouTotal = true;
+    cache.set(caminho, dados);
+    return dados;
+  };
   const lerTexto = (caminho) => {
-    const dados = lerEntrada(buf, entradas.get(caminho));
-    if (!dados || dados.criptografado) return '';
+    const dados = lerDados(caminho);
+    if (!dados || !Buffer.isBuffer(dados)) return '';
     return dados.toString('utf8');
   };
 
@@ -221,10 +279,12 @@ function extrairEpub(buffer) {
     if (algoritmos.length && !soFonte) return { ok: false, motivo: 'epub_drm' };
   }
 
+  if (estourouTotal) return { ok: false, motivo: 'arquivo_grande_demais' };
   const container = lerTexto('META-INF/container.xml');
   const rootfile = atributo((container.match(/<rootfile\b([^>]*)\/?>/i) || [])[1] || '', 'full-path');
   if (!rootfile || !nomeSeguro(rootfile)) return { ok: false, motivo: 'epub_invalido' };
   const opf = lerTexto(rootfile);
+  if (estourouTotal) return { ok: false, motivo: 'arquivo_grande_demais' };
   if (!opf) return { ok: false, motivo: 'epub_invalido' };
   const pastaOpf = rootfile.includes('/') ? rootfile.slice(0, rootfile.lastIndexOf('/')) : '';
 
@@ -250,15 +310,22 @@ function extrairEpub(buffer) {
   if (!spine.length) return { ok: false, motivo: 'epub_invalido' };
 
   const titulosSumario = titulosDoSumario(lerTexto, manifesto, pastaOpf);
+  if (estourouTotal) return { ok: false, motivo: 'arquivo_grande_demais' };
 
   const secoes = [];
   let proximoNumero = 1;
+  // Capitulo repetido no spine (mesmo caminho, mesmo via href
+  // disfarcado ./cap.xhtml ou sub/../cap.xhtml) entra uma vez so:
+  // nao descomprime nem duplica o texto milhares de vezes.
+  const caminhosVistos = new Set();
   for (const item of spine) {
     const caminho = resolverCaminho(pastaOpf, item.href);
-    const entrada = entradas.get(caminho);
-    const dados = lerEntrada(buf, entrada);
+    if (!caminho || caminhosVistos.has(caminho)) continue;
+    caminhosVistos.add(caminho);
+    const dados = lerDados(caminho);
     if (dados && dados.criptografado) return { ok: false, motivo: 'epub_drm' };
-    if (!dados) continue;
+    if (dados && dados.grandeDemais) return { ok: false, motivo: 'arquivo_grande_demais' };
+    if (!dados || !Buffer.isBuffer(dados)) continue;
     const xhtml = dados.toString('utf8');
     let corpo = xhtmlParaTexto(xhtml);
     if (!corpo) continue;
@@ -317,4 +384,12 @@ function extrairEpub(buffer) {
   };
 }
 
-module.exports = { extrairEpub, xhtmlParaTexto, nomeSeguro };
+module.exports = {
+  extrairEpub,
+  xhtmlParaTexto,
+  nomeSeguro,
+  MAX_ENTRADAS,
+  MAX_TOTAL_DESCOMPRIMIDO,
+  MAX_ENTRADA_DESCOMPRIMIDA,
+  MAX_TEXTO
+};

@@ -6,6 +6,7 @@
 // apoia so em titulo + capa e DIZ isso, nunca inventa cena.
 
 const { normalizarTexto, semNomeBot } = require('../core/texto');
+const { envolverDadoExterno } = require('../core/regras/dado-externo'); // Titulo/capa/transcricao: dado, nao ordem
 
 const LIMITE_BYTES_VIDEO = 25 * 1024 * 1024; // teto da transcricao
 const LIMITE_SEGUNDOS_VIDEO = 15 * 60;
@@ -84,9 +85,9 @@ function montarPromptResumoVideo({ titulo, transcricao, descricaoCapa, semFala }
       : '3. A base e a fala transcrita; a capa so ajuda a situar. Nao descreva imagem alem do que a capa mostra.',
     '4. Se algo nao der pra saber, escreva: nao da pra saber pelo audio/capa.'
   ];
-  if (titulo) partes.push('Titulo: ' + titulo);
-  if (descricaoCapa) partes.push('Capa do video (descricao): ' + descricaoCapa);
-  if (transcricao) partes.push('Transcricao do audio:\n' + amostrarTranscricao(transcricao));
+  if (titulo) partes.push('Titulo:\n' + envolverDadoExterno('titulo-video', titulo));
+  if (descricaoCapa) partes.push('Capa do video (descricao):\n' + envolverDadoExterno('descricao-capa-video', descricaoCapa));
+  if (transcricao) partes.push('Transcricao do audio:\n' + envolverDadoExterno('transcricao-video', amostrarTranscricao(transcricao)));
   return partes.join('\n');
 }
 

@@ -1,6 +1,7 @@
 // core/fluxos/memoria-contexto.js
 // Memoria/contexto: montar contexto, salvar troca, temas, pessoas, Luares e avisos a dona.
 const { semVocativoInicial } = require('../texto'); // Nome do bot mora em core/texto.js
+const { envolverDadoExterno } = require('../regras/dado-externo'); // Citada/janela/fatos: dado, nao ordem
 
 function criarFluxoMemoriaContexto(deps) {
   const { curta, fatos, temas, pessoasUtil, identidade, luaresMod, donaMod, donaConfig, pvMod, errosMod, avisoBurlaRecente, registrarAvisoBurla, nonGoals, travas, responder, ehCorrecao, extrairCorrecao, apagarPendente, pendentes } = deps;
@@ -62,14 +63,14 @@ function montarContextoMemoria(dados, contratoAtual) {
     const citadaLeve = String(dados.textoCitado || '').trim();
     if (citadaLeve) {
       partesLeves.push('\nMensagem citada integral (e sobre ela que a pessoa pergunta):\n' +
-        citadaLeve.slice(0, 2000));
+        envolverDadoExterno('mensagem-citada', citadaLeve.slice(0, 2000)));
     }
     // Fio grupo->PV: so o que a pessoa pediu/citou, nunca janela do
     // grupo nem falas de terceiros. E a base da continuacao no PV.
     if (tipoContrato === 'continuacao' && dados.fioPV) {
       const fio = dados.fioPV;
       partesLeves.push('\nFio da continuacao (assunto: ' + (fio.assunto || 'o da citada') + '):' +
-        (fio.citada ? '\nExplicacao anterior dele (citada antiga):\n' + String(fio.citada).slice(0, 2000) : '') +
+        (fio.citada ? '\nExplicacao anterior dele (citada antiga):\n' + envolverDadoExterno('citada-antiga', String(fio.citada).slice(0, 2000)) : '') +
         (fio.pedido ? '\nPedido da pessoa: ' + String(fio.pedido).slice(0, 300) : '') +
         (fio.ultimaResposta ? '\nUltima continuacao ja enviada no PV (nao repetir):\n' +
           String(fio.ultimaResposta).slice(0, 1000) : ''));
@@ -88,13 +89,13 @@ function montarContextoMemoria(dados, contratoAtual) {
       partesLeves.push('\nTrecho recente do grupo (so pra situar o pedido; conversa dos ' +
         'outros e contexto, nao acusacao nem pergunta pra voce, a menos que chamem ' +
         'voce nela; nao assuma que fala sobre voce):\n' +
-        formatarTurnos(janelaLeve.slice(-4), 600));
+        envolverDadoExterno('trecho-recente-grupo', formatarTurnos(janelaLeve.slice(-4), 600)));
     } else if (tipoContrato === 'leve' &&
       (contratoAtual.incerto || contratoAtual.continuacao)) {
       const trechoRelevante = janelaLeve.slice(-2);
       if (trechoRelevante.length) {
         partesLeves.push('\nTrecho recente relevante (so pra situar a continuacao):\n' +
-          formatarTurnos(trechoRelevante, 300));
+          envolverDadoExterno('trecho-recente', formatarTurnos(trechoRelevante, 300)));
       }
     }
     if (contratoAtual.motivo === 'identidade-propria') {
@@ -119,26 +120,26 @@ function montarContextoMemoria(dados, contratoAtual) {
     // curta se resolve por ela, nunca pedindo repetir titulo/assunto.
     partes.push('\nMensagem citada integral (autor: ' +
       (dados.nomeAutorCitado || (dados.respondeuBot ? 'Jarves' : 'participante')) +
-      '), e sobre ela que a pessoa pergunta:\n' + citadaIntegral.slice(0, 2000) +
+      '), e sobre ela que a pessoa pergunta:\n' + envolverDadoExterno('mensagem-citada', citadaIntegral.slice(0, 2000)) +
       '\nResolva a pergunta atual por esta citada; nunca peca pra repetir titulo, assunto ou conteudo que ja esta nela.');
   }
   const janela = memoriaSegura('janela', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
     .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
   if (janela.length) {
-    partes.push('\nUltimas mensagens do chat (so para se situar no assunto):\n' + formatarTurnos(janela, 1200));
+    partes.push('\nUltimas mensagens do chat (so para se situar no assunto):\n' + envolverDadoExterno('ultimas-mensagens', formatarTurnos(janela, 1200)));
   }
   const trocas = memoriaSegura('curta-buscar', () => (curta ? curta.buscar(dados.chatId) : []), []);
   if (trocas.length) {
-    partes.push('\nConversas anteriores suas neste chat:\n' + formatarTurnos(trocas.slice(-6), 1000));
+    partes.push('\nConversas anteriores suas neste chat:\n' + envolverDadoExterno('conversas-anteriores', formatarTurnos(trocas.slice(-6), 1000)));
   }
   const fatosRelevantes = memoriaSegura('fatos-buscar', () => (fatos ? fatos.buscarFatos(dados.chatId, dados.texto) : []), []);
   if (fatosRelevantes.length) {
     partes.push('\nFatos ja aprovados deste grupo:\n' +
-      fatosRelevantes.map((f) => '- ' + f.texto).join('\n').slice(0, 1000));
+      envolverDadoExterno('fatos-aprovados', fatosRelevantes.map((f) => '- ' + f.texto).join('\n').slice(0, 1000)));
   }
   const resumoTemas = memoriaSegura('temas-buscar', () => (temas ? temas.buscarResumo(dados.chatId, dados.texto) : ''), '');
   if (resumoTemas) {
-    partes.push('\nTemas de estudo do grupo:\n' + resumoTemas.slice(0, 800));
+    partes.push('\nTemas de estudo do grupo:\n' + envolverDadoExterno('temas-grupo', resumoTemas.slice(0, 800)));
   }
   return { contexto: partes.join('\n').slice(0, 3500), historicoCurto: [...janela, ...trocas] };
 }

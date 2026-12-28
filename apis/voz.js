@@ -9,6 +9,9 @@
 
 const fs = require('fs');
 const os = require('os');
+const { erroArquivoGrandeDemais, normalizarLimiteBytes } = require('../servicos/download-limitado'); // Teto durante a sintese
+
+const LIMITE_BYTES_VOZ = 25 * 1024 * 1024; // Parte de livro de 10 min a 48 kbps da ~3,6 MB
 
 const VOZ_LIVRO = 'pt-BR-FranciscaNeural';
 const VOZ_RESPOSTA = 'pt-BR-AntonioNeural';
@@ -59,14 +62,26 @@ async function sintetizar(texto, opcoes = {}) {
   try {
     await cliente.setMetadata(opcoes.voz || vozConfigurada(), formato);
     const { audioStream } = cliente.toStream(escaparXml(falavel));
+    const limiteBytes = normalizarLimiteBytes(opcoes.limiteBytes, LIMITE_BYTES_VOZ);
     const pedacos = [];
+    let total = 0;
     await new Promise((resolve, reject) => {
-      audioStream.on('data', (d) => pedacos.push(Buffer.isBuffer(d) ? d : Buffer.from(d)));
+      audioStream.on('data', (d) => {
+        const parte = Buffer.isBuffer(d) ? d : Buffer.from(d);
+        total += parte.length;
+        if (total > limiteBytes) {
+          // Estourou: rejeita e corta a fonte, sem guardar o resto.
+          reject(erroArquivoGrandeDemais(limiteBytes, total));
+          if (typeof audioStream.destroy === 'function') audioStream.destroy();
+          return;
+        }
+        pedacos.push(parte);
+      });
       audioStream.on('error', reject);
       audioStream.on('close', resolve);
       audioStream.on('end', resolve);
     });
-    const audio = Buffer.concat(pedacos);
+    const audio = Buffer.concat(pedacos, total);
     if (!audio.length) throw new Error('voz devolveu audio vazio');
     return audio;
   } finally {
@@ -204,4 +219,4 @@ async function prepararAudioVoz(buffer) {
   }
 }
 
-module.exports = { sintetizar, vozConfigurada, vozLivro, vozResposta, escaparXml, garantirPastaTemporaria, converterMp3ParaOggOpus, prepararAudioVoz, MIMETYPE_VOZ, VOZ_PADRAO, VOZ_LIVRO, VOZ_RESPOSTA };
+module.exports = { sintetizar, vozConfigurada, vozLivro, vozResposta, escaparXml, garantirPastaTemporaria, converterMp3ParaOggOpus, prepararAudioVoz, LIMITE_BYTES_VOZ, MIMETYPE_VOZ, VOZ_PADRAO, VOZ_LIVRO, VOZ_RESPOSTA };

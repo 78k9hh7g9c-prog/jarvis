@@ -104,6 +104,7 @@ test('ponta a ponta: certeza baixa via API MP3, ambíguo pergunta, terceiro não
   const chamadas = [];
   let buscaFalha = false;
   const fetchOriginal = global.fetch;
+  const restaurarMidiaHttp = require('./mock-midia-http').instalarMockMidiaHttp();
   global.fetch = async (url, opcoes = {}) => {
     const u = new URL(String(url));
     chamadas.push({ url: u.toString(), host: u.hostname, caminho: u.pathname, headers: opcoes.headers || {} });
@@ -126,14 +127,6 @@ test('ponta a ponta: certeza baixa via API MP3, ambíguo pergunta, terceiro não
     }
     if (u.hostname === 'mp3-teste.p.rapidapi.com' && u.pathname === '/dl') {
       return { ok: true, status: 200, json: async () => ({ link: 'http://93.184.216.34/audio.mp3', title: 'Musica Teste' }) };
-    }
-    if (u.hostname === '93.184.216.34') {
-      const buffer = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(100)]);
-      return {
-        ok: true, status: 200,
-        headers: { get: (n) => (n.toLowerCase() === 'content-type' ? 'audio/mpeg' : null) },
-        arrayBuffer: async () => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.length)
-      };
     }
     throw new Error('fetch nao mockado: ' + u.hostname + u.pathname);
   };
@@ -209,6 +202,6 @@ test('ponta a ponta: certeza baixa via API MP3, ambíguo pergunta, terceiro não
     assert.ok(textos(e8).some((t) => t.includes('Resposta normal')), textos(e8).join('|'));
     assert.strictEqual(chamadas.filter((c) => c.caminho === '/youtube/search').length, antes);
   } finally {
-    global.fetch = fetchOriginal;
+    global.fetch = fetchOriginal; restaurarMidiaHttp();
   }
 });

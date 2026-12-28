@@ -6,9 +6,13 @@
 const fs = require('fs'); // Modulo nativo para manipulacao de arquivos e pastas
 const path = require('path'); // Modulo nativo para montar caminhos de arquivos
 const os = require('os'); // Modulo nativo para acessar o diretorio temporario do sistema
+const http = require('http'); // Download amarrado ao IP validado (fetch resolveria de novo)
+const https = require('https');
+const zlib = require('zlib'); // Descomprime se a CDN mandar gzip/br mesmo pedindo identity
 const { buscarMidia } = require('../apis/midia/index'); // Consulta a API de midia
 const { registrarErro } = require('./erros'); // Registra erros no console sem salvar em disco
-const { validarUrlPublica } = require('./url-segura'); // Bloqueia SSRF (rede interna/localhost)
+const { validarUrlPublica, criarLookupFixo } = require('./url-segura'); // Bloqueia SSRF (rede interna/localhost)
+const { juntarComTeto, conferirContentLength, normalizarLimiteBytes } = require('./download-limitado'); // Teto durante o download
 const { normalizarSemCorte } = require('../core/texto');
 // Trio de decisao (link/musica/video/tipo) mora em busca-midia.js;
 // aqui so importa, com a opcao de gate explicita no extrairLink.
@@ -24,6 +28,14 @@ function obterTimeoutArquivoMs(valorBruto = process.env.DOWNLOAD_TIMEOUT_MS) {
   return Number.isFinite(valor) && valor > TIMEOUT_MINIMO_ARQUIVO_MS ? valor : TIMEOUT_MINIMO_ARQUIVO_MS;
 }
 const MAX_ALBUM_ITEMS = Number(process.env.MAX_ALBUM_ITEMS || 15); // Limite maximo de itens baixados em album/carrossel
+const LIMITE_PADRAO_ARQUIVO_BYTES = 100 * 1024 * 1024; // Teto por item baixado (mesmo teto do livro)
+
+// Teto efetivo por arquivo: DOWNLOAD_MAX_BYTES positivo e respeitado;
+// ausente/invalido usa 100 MB. O teto vale durante o download (content-
+// length + contador), nao depois de baixar inteiro pra memoria.
+function obterLimiteArquivoBytes(valorBruto = process.env.DOWNLOAD_MAX_BYTES) {
+  return normalizarLimiteBytes(valorBruto, LIMITE_PADRAO_ARQUIVO_BYTES);
+}
 const LIMPAR_TEMP = String(process.env.TEMP_CLEANUP_ENABLED || 'true').toLowerCase() !== 'false'; // Controla se arquivos temporarios serao apagados
 const BASE_TEMP = path.join(os.tmpdir(), 'jarves-midia'); // Pasta base temporaria usada pelos downloads
 
@@ -162,25 +174,103 @@ function detectarTipoArquivo(buffer, dicas = {}) {
   return detectado;
 }
 
-// Baixa uma URL de midia validando o destino (anti-SSRF) e revalidando cada
-// redirecionamento (max. 5), sem quebrar CDN assinada publica.
-async function baixarUrlMidia(urlInicial) {
-  const timeoutMs = obterTimeoutArquivoMs(); // Tempo efetivo desta etapa (minimo 120s)
-  console.log('[DOWNLOAD] baixando arquivo timeoutMs=' + timeoutMs); // Log sem URL assinada
+// Uma requisicao de midia amarrada aos IPs ja validados: o lookup fixo
+// conecta somente neles, sem resolver o nome de novo entre validar e
+// baixar (sem brecha de DNS rebinding). O nome original continua
+// valendo para Host/SNI/certificado, igual leitura-link.js. Corpo so e
+// lido em 2xx, em fluxo e com teto: content-length maior que o limite
+// nem comeca, e o contador aborta ao passar. Redirect/erro nao baixa
+// corpo nenhum. Devolve { status, headers, buffer }.
+async function requisitarMidiaUmaVez(urlObj, validacao, { timeoutMs, limiteBytes }) {
+  const cliente = urlObj.protocol === 'http:' ? http : https;
+  let req;
+  const resposta = new Promise((resolve, reject) => {
+    req = cliente.get(urlObj, {
+      // Sem enderecos (IP literal publico) o lookup fica o padrao;
+      // com nome, so os IPs validados entram.
+      lookup: criarLookupFixo(validacao && validacao.enderecos),
+      agent: false, // Socket novo por salto: nada de reusar conexao antiga
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+        Accept: '*/*',
+        'Accept-Encoding': 'identity'
+      }
+    }, resolve);
+    req.on('error', reject);
+  });
+  // Prazo unico do salto (conectar + headers + corpo), como o fetch de
+  // antes com AbortSignal.timeout(timeoutMs).
+  const timer = setTimeout(() => {
+    const erro = new Error('download de midia nao respondeu em ' + timeoutMs + 'ms (timeout)');
+    erro.name = 'TimeoutError';
+    erro.code = 'timeout';
+    req.destroy(erro);
+  }, timeoutMs);
+  try {
+    const res = await resposta;
+    const status = res.statusCode || 0;
+    const headers = res.headers || {};
+    if (status < 200 || status >= 300) {
+      res.destroy(); // Redirect/erro: corpo nao interessa, nao baixa
+      return { status, headers, buffer: Buffer.alloc(0) };
+    }
+    const codificacao = String(headers['content-encoding'] || '').toLowerCase();
+    const comprimido = codificacao && codificacao !== 'identity';
+    // Declarado maior que o teto (sem compressao): nem le o corpo.
+    if (!comprimido) conferirContentLength(headers, limiteBytes);
+    let fluxo = res;
+    if (codificacao.includes('gzip')) fluxo = res.pipe(zlib.createGunzip());
+    else if (codificacao.includes('deflate')) fluxo = res.pipe(zlib.createInflate());
+    else if (codificacao.includes('br')) fluxo = res.pipe(zlib.createBrotliDecompress());
+    // Contador sobre o corpo ja descomprimido; estourou, aborta aqui
+    // e o catch destroi a requisicao (nao baixa o resto).
+    const buffer = await juntarComTeto(fluxo, limiteBytes);
+    return { status, headers, buffer: buffer || Buffer.alloc(0) };
+  } catch (e) {
+    req.destroy(); // Aborta a conexao: teto/timeout/erro nao segue baixando
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Baixa uma URL de midia validando o destino (anti-SSRF) e revalidando
+// cada redirecionamento (max. 5), sempre conectando nos IPs validados
+// daquele salto, sem quebrar CDN assinada publica. opcoes: limiteBytes,
+// resolver (DNS de teste) e transporte (mock de rede de teste, recebe
+// urlObj/validacao e devolve { status, headers, buffer }).
+async function baixarUrlMidia(urlInicial, opcoes = {}) {
+  const timeoutMs = opcoes.timeoutMs || obterTimeoutArquivoMs(); // Tempo efetivo desta etapa (minimo 120s)
+  const limiteBytes = normalizarLimiteBytes(opcoes.limiteBytes, obterLimiteArquivoBytes());
+  console.log('[DOWNLOAD] baixando arquivo timeoutMs=' + timeoutMs + ' limiteBytes=' + limiteBytes); // Log sem URL assinada
   let atual = String(urlInicial || '');
   for (let salto = 0; salto <= 5; salto++) {
-    const validacao = await validarUrlPublica(atual); // Confere esquema, host e IPs resolvidos
+    const validacao = await validarUrlPublica(atual, { resolver: opcoes.resolver }); // Confere esquema, host e IPs resolvidos
     if (!validacao.ok) throw new Error('URL de midia bloqueada (' + validacao.motivo + ')');
-    const resp = await fetch(validacao.url, {
-      redirect: 'manual', // Redirecionamento e tratado aqui para revalidar o destino
-      signal: AbortSignal.timeout(timeoutMs) // Aplica timeout na requisicao de download do arquivo
-    });
-    if (resp.status >= 300 && resp.status < 400 && resp.headers.get('location')) {
+    const resp = typeof opcoes.transporte === 'function'
+      ? await opcoes.transporte(validacao.url, validacao, { timeoutMs, limiteBytes })
+      : await requisitarMidiaUmaVez(validacao.url, validacao, { timeoutMs, limiteBytes });
+    const headers = resp.headers || {};
+    const location = typeof headers.get === 'function' ? headers.get('location') : headers.location;
+    if (resp.status >= 300 && resp.status < 400 && location) {
       if (salto === 5) throw new Error('Redirecionamentos demais ao baixar midia');
-      atual = new URL(resp.headers.get('location'), validacao.url).toString(); // Resolve destino relativo ou absoluto
+      atual = new URL(location, validacao.url).toString(); // Resolve destino relativo ou absoluto; proximo salto revalida
       continue;
     }
-    return resp;
+    const buffer = resp.buffer || Buffer.alloc(0);
+    return {
+      ok: resp.status >= 200 && resp.status < 300,
+      status: resp.status,
+      buffer,
+      urlFinal: validacao.url.toString(),
+      headers: {
+        get: (nome) => {
+          const chave = String(nome || '').toLowerCase();
+          return typeof headers.get === 'function' ? headers.get(chave) : (headers[chave] ?? null);
+        }
+      },
+      arrayBuffer: async () => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+    };
   }
   throw new Error('Redirecionamentos demais ao baixar midia');
 }
@@ -228,7 +318,7 @@ async function processarDownload(texto, textoCitado, opcoes = {}) {
         throw new Error(`Falha ao baixar item ${i + 1} (HTTP ${resp.status})`); // Falha HTTP no download
       }
 
-      const buffer = Buffer.from(await resp.arrayBuffer()); // Converte resposta binaria em Buffer Node.js
+      const buffer = resp.buffer; // Ja baixado em fluxo, com teto, amarrado ao IP validado
       const extDeclarada = item.extensao || detectarExtensao(item.tipo, item.url); // Extensao sugerida pela API/URL
       const real = detectarTipoArquivo(buffer, {
         tipo: item.tipo,
@@ -277,6 +367,9 @@ module.exports = {
   detectarExtensao,
   detectarTipoArquivo,
   obterTimeoutArquivoMs,
+  obterLimiteArquivoBytes,
+  LIMITE_PADRAO_ARQUIVO_BYTES,
+  requisitarMidiaUmaVez,
   baixarUrlMidia,
   processarDownload,
   apagarArquivo,

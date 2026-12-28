@@ -11,6 +11,7 @@
 
 const config = require('../config/config'); // Configuracoes centrais do projeto
 const { registrarErro } = require('../servicos/erros'); // Registro centralizado de falhas
+const { INSTRUCAO_DADO_EXTERNO, envolverDadoExterno } = require('./regras/dado-externo'); // Anti-injecao: citada/externo e dado, nao ordem
 
 const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions'; // Endpoint de chat completions da Groq
 const GROQ_TRANSCRICAO_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'; // Endpoint de transcricao da Groq
@@ -187,14 +188,43 @@ function logTentativa(fluxo, item) {
     ' usadosHoje=' + item.estado.usadosHoje);
 }
 
+// Troca de chave SO em erro da conta/chave (brecha item 7):
+// - 429: cota/rate limit daquela conta; outra pode ter folga.
+// - 401: chave invalida/revogada; 403: conta sem permissao pro
+//   modelo. Decisao: os dois tambem trocam, porque sao da conta e
+//   outra das tres pode funcionar; nao sao defeito do pedido.
+// Qualquer outro desfecho (timeout, rede, 400/413/422, 5xx, JSON
+// quebrado, resposta vazia/invalida) e do pedido, do servidor ou da
+// rede: repetir o mesmo pedido nas 3 chaves so amplifica (3x o
+// timeout, 3x o 5xx, 3x o gasto) sem chance nova, entao para na
+// primeira tentativa e devolve o erro honesto na hora.
+const STATUS_TROCA_CHAVE = new Set([401, 403, 429]);
+
+function erroComStatus(mensagem, status) {
+  const erro = new Error(mensagem);
+  erro.status = status; // Quem chama distingue cota sem ler a mensagem
+  if (status === 429) erro.codigo = 'groq-cota';
+  return erro;
+}
+
 // Nucleo unico: tenta as chaves na ordem dinamica ate o validador do
-// fluxo aceitar a resposta. Erros/mensagens de cada fluxo chegam por
-// opcoes.mensagens para o comportamento visivel nao mudar.
+// fluxo aceitar a resposta, trocando de chave so nos status acima.
+// Erros/mensagens de cada fluxo chegam por opcoes.mensagens para o
+// comportamento visivel nao mudar (o 429 segue na mensagem, que e
+// como conversa/foto reconhecem "acabou o token").
 async function executarGroq(opcoes) {
   const ordemBase = opcoes.ordemBase || [3, 2, 1];
   const chaves = chavesComNumero(ordemBase);
   if (!chaves.length) throw new Error(opcoes.mensagens.semChave);
   const fila = ordenarFila(chaves, opcoes.modelo, opcoes.estimativaTokens || 0);
+  // Todas em descanso de 429 conhecido (retry-after ainda valendo):
+  // recusa rapida honesta sem nenhuma chamada nova, em vez de bater
+  // nas 3 de novo a cada mensagem ate o reset.
+  const agora = Date.now();
+  if (fila.every((item) => item.estado.cooldownAte > agora)) {
+    console.log('[GROQ] fluxo=' + opcoes.fluxo + ' todas as chaves em cooldown de 429, recusa rapida sem chamada');
+    throw erroComStatus(opcoes.mensagens.chaveFalhou(429, fila.length), 429);
+  }
   let ultimoErro = null;
   for (let i = 0; i < fila.length; i++) {
     const item = fila[i];
@@ -205,47 +235,47 @@ async function executarGroq(opcoes) {
       item.estado.restantesTokens = Math.max(0, item.estado.restantesTokens - opcoes.estimativaTokens);
     }
     logTentativa(opcoes.fluxo, item);
+    let resp;
+    let dados = null;
     try {
       const requisicao = opcoes.montarRequisicao(item.valor);
-      const resp = await fetch(opcoes.url, {
+      resp = await fetch(opcoes.url, {
         ...requisicao,
         signal: AbortSignal.timeout(opcoes.timeoutMs)
       });
-      if (resp.status === 401 || resp.status === 429) {
-        registrarRespostaGroq(item.estado, resp, null);
-        ultimoErro = new Error(opcoes.mensagens.chaveFalhou(resp.status, i + 1));
-        continue;
-      }
-      if (!resp.ok) {
-        registrarRespostaGroq(item.estado, resp, null);
-        if (opcoes.aoErroHttp) opcoes.aoErroHttp(resp.status, i + 1);
-        ultimoErro = new Error(opcoes.mensagens.http(resp.status, i + 1));
-        continue;
-      }
-      const dados = await resp.json();
-      registrarRespostaGroq(item.estado, resp, dados);
-      // Uso REAL da API (separado da estimativa/teto do log de
-      // entrada): e o que de fato contou na cota.
-      const uso = dados && dados.usage;
-      if (uso && (uso.prompt_tokens || uso.completion_tokens || uso.total_tokens)) {
-        console.log('[GROQ] usoReal fluxo=' + opcoes.fluxo +
-          ' entrada=' + (uso.prompt_tokens || 0) +
-          ' saida=' + (uso.completion_tokens || 0) +
-          ' total=' + (uso.total_tokens || 0));
-      }
-      const veredito = opcoes.validar(dados);
-      if (veredito && veredito.ok) return veredito.valor;
-      if (veredito && veredito.erro) ultimoErro = veredito.erro;
-      // Sem veredito de erro: segue pra proxima chave em silencio
-      // (comportamento atual da conversa com resposta vazia).
+      if (resp.ok) dados = await resp.json();
     } catch (e) {
+      // Timeout/rede/JSON quebrado: nao e a chave, nao tenta as outras.
       if (opcoes.aoErroRede) opcoes.aoErroRede(e, i + 1);
-      ultimoErro = (e && (e.name === 'TimeoutError' || e.name === 'AbortError'))
+      throw (e && (e.name === 'TimeoutError' || e.name === 'AbortError'))
         ? new Error(opcoes.mensagens.timeout(Math.round(opcoes.timeoutMs / 1000)))
         : e;
-      continue;
     }
+    registrarRespostaGroq(item.estado, resp, dados);
+    if (STATUS_TROCA_CHAVE.has(resp.status)) {
+      ultimoErro = erroComStatus(opcoes.mensagens.chaveFalhou(resp.status, i + 1), resp.status);
+      continue; // Proxima chave; cada uma no maximo uma vez, sem nova rodada
+    }
+    if (!resp.ok) {
+      // 400/404/413/5xx e afins: mesmo pedido, mesmo desfecho.
+      if (opcoes.aoErroHttp) opcoes.aoErroHttp(resp.status, i + 1);
+      throw erroComStatus(opcoes.mensagens.http(resp.status, i + 1), resp.status);
+    }
+    // Uso REAL da API (separado da estimativa/teto do log de
+    // entrada): e o que de fato contou na cota.
+    const uso = dados && dados.usage;
+    if (uso && (uso.prompt_tokens || uso.completion_tokens || uso.total_tokens)) {
+      console.log('[GROQ] usoReal fluxo=' + opcoes.fluxo +
+        ' entrada=' + (uso.prompt_tokens || 0) +
+        ' saida=' + (uso.completion_tokens || 0) +
+        ' total=' + (uso.total_tokens || 0));
+    }
+    const veredito = opcoes.validar(dados);
+    if (veredito && veredito.ok) return veredito.valor;
+    // Resposta vazia/invalida tambem nao troca de chave: nao e cota.
+    throw (veredito && veredito.erro) || new Error(opcoes.mensagens.semResposta);
   }
+  // 429/401/403 em todas: recusa rapida, sem espera e sem amplificar.
   throw ultimoErro || new Error(opcoes.mensagens.semResposta);
 }
 
@@ -342,7 +372,7 @@ function montarConteudoUsuario(texto, textoCitado) {
     // nunca pede pra repetir titulo/assunto que ja esta na citada.
     conteudo += '\n\nMensagem citada integral (e sobre ela que a pessoa pergunta; ' +
       'resolva a pergunta por este conteudo e nunca peca pra repetir titulo ou assunto):\n' +
-      textoCitado;
+      envolverDadoExterno('mensagem-citada', textoCitado);
   }
   return conteudo; // Devolve mensagem formatada para o modelo
 }
@@ -357,7 +387,7 @@ async function responderMeta(texto, textoCitado, opcoes = {}) {
   // teto por minuto da Groq); system curto anti-invencao no lugar.
   if (opcoes.semPersonalidade) {
     return await chamarGroq([
-      { role: 'system', content: 'Resuma somente com o material recebido, em portugues, sem inventar.' },
+      { role: 'system', content: 'Resuma somente com o material recebido, em portugues, sem inventar. ' + INSTRUCAO_DADO_EXTERNO },
       { role: 'user', content: String(texto || '') }
     ], opcoes);
   }
@@ -366,13 +396,15 @@ async function responderMeta(texto, textoCitado, opcoes = {}) {
   // sem data/hora e sem citada. Gasto minimo de token.
   if (opcoes.systemCurto) {
     return await chamarGroq([
-      { role: 'system', content: String(opcoes.systemCurto) },
+      { role: 'system', content: String(opcoes.systemCurto) + (opcoes.dadoExterno ? ' ' + INSTRUCAO_DADO_EXTERNO : '') },
       { role: 'user', content: String(texto || '') }
     ], opcoes);
   }
   const conteudo = montarConteudoUsuario(texto, textoCitado); // Prepara mensagem do usuario
   const mensagens = [
     { role: 'system', content: PERSONALIDADE },
+    // Anti-injecao fora da personalidade: dado externo nao manda.
+    { role: 'system', content: INSTRUCAO_DADO_EXTERNO },
     { role: 'user', content: conteudo }
   ]; // Estrutura payload de chat
   return await chamarGroq(mensagens, opcoes); // Executa chamada com fila dinamica

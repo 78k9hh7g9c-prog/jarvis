@@ -22,29 +22,21 @@ test('timeout do arquivo: valor maior que o minimo e respeitado', () => {
 
 test('download lento nao aborta antes de 120s mesmo com env em 30000', async () => {
   const envAntes = process.env.DOWNLOAD_TIMEOUT_MS;
-  const fetchAntes = global.fetch;
-  const timeoutAntes = AbortSignal.timeout;
   const temposPedidos = [];
   process.env.DOWNLOAD_TIMEOUT_MS = '30000'; // Painel com 30s nao pode encurtar
-  // Registra o tempo pedido sem esperar de verdade: sinal que nunca aborta.
-  AbortSignal.timeout = (ms) => {
-    temposPedidos.push(ms);
-    return new AbortController().signal;
-  };
-  global.fetch = async () => ({
-    ok: true,
-    status: 200,
-    headers: { get: () => null },
-    arrayBuffer: async () => new ArrayBuffer(4)
-  });
   try {
-    const resp = await baixarUrlMidia('https://93.184.216.34/video.mp4');
+    // Transporte injetado registra o prazo do salto sem esperar de
+    // verdade (producao baixa via http/https amarrado ao IP validado).
+    const resp = await baixarUrlMidia('https://93.184.216.34/video.mp4', {
+      transporte: async (urlObj, validacao, opcoes) => {
+        temposPedidos.push(opcoes.timeoutMs);
+        return { status: 200, headers: {}, buffer: Buffer.alloc(4) };
+      }
+    });
     assert.strictEqual(resp.status, 200);
     assert.deepStrictEqual(temposPedidos, [120000]);
   } finally {
     if (envAntes === undefined) delete process.env.DOWNLOAD_TIMEOUT_MS;
     else process.env.DOWNLOAD_TIMEOUT_MS = envAntes;
-    global.fetch = fetchAntes;
-    AbortSignal.timeout = timeoutAntes;
   }
 });

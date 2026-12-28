@@ -13,15 +13,36 @@
 // - Guardado em memoria/agendas.json (gitignore memoria/*.json):
 //   sobrevive a restart. Limites anti-spam: teto de agendas ativas,
 //   teto por pessoa e intervalo minimo de 1 dia.
+// - Seguranca (brechas 8/9/10): agenda incompleta aguardando dado
+//   vale 30 minutos e solta a conversa com "cancela" ou mudanca
+//   clara de assunto; terceiro so agenda com OK da dona CITANDO o
+//   aviso no PV ("sim" solto nao aprova nem recusa); o aviso mostra
+//   o texto completo que sera postado, em partes se for longo, e
+//   nada alem do aprovado e postado.
 
 const { normalizar } = require('../texto');
 const { criarArmazemJson, caminhoMemoria } = require('../../memoria/base');
+const { ehDona: ehDonaExata } = require('../regras/dona'); // Comparacao exata da dona mora la; aqui so reusa
+const { envolverDadoExterno } = require('../regras/dado-externo'); // Material pesquisado: dado, nao ordem
+const { aplicarTravaSaidaUnica, extrairUrls } = require('../regras/invariantes'); // Trava unica de saida
 
 const FUSO = 'America/Recife';
 const MAX_ATIVAS = 20;
 const MAX_POR_PESSOA = 5;
 const MAX_PENDENTES_APROVACAO = 10;
+// Pedido de terceiro esperando o OK citado da dona: 5h pra ela ver
+// o PV com calma; o OK so vale citando o aviso, entao o prazo longo
+// nao aprova nada por acidente.
 const VALIDADE_PENDENTE_MS = 5 * 60 * 60 * 1000;
+// Agenda incompleta esperando o dado que falta (e a escolha de qual
+// agenda cancelar): 30 minutos, tempo de responder na mesma
+// conversa. Passou disso, mensagem nova nao completa pedido velho
+// nem cancela por numero solto; "cancela" e mudanca clara de
+// assunto encerram antes do prazo.
+const VALIDADE_DADOS_AGENDA_MS = 30 * 60 * 1000;
+// Teto de cada parte do aviso a dona (mesmo limite das partes de
+// resposta): texto completo vai em partes, nunca truncado escondido.
+const LIMITE_PARTE_AVISO_DONA = 3500;
 
 // Rodape de toda postagem disparada pela agenda (pedido da Lu):
 // *Mensagem programada* em negrito do WhatsApp, uma vez so.
@@ -267,6 +288,213 @@ function analisarPedidoCancelar(texto) {
   };
 }
 
+// --- Brecha 8: agenda incompleta solta a conversa ---
+// "cancela" (e equivalentes) encerra a pendencia incompleta na hora.
+function ehCancelamentoPendencia(texto) {
+  return /^(cancela|cancele|cancelar|deixa pra la|deixa quieto|esquece|esqueca|nao quero mais|desiste|desisti|para|parar)( isso| esse| essa| a agenda| o agendamento| essa agenda| com isso)?$/
+    .test(normalizar(texto));
+}
+
+// A resposta fornece o dado que falta, no formato pedido? Texto so
+// entre aspas (ou "sobre <assunto>" focado) e quando so com padrao
+// explicito de agenda: frase de outro assunto que por acaso contem
+// "amanha" ou uma citacao nao completa a agenda velha.
+function forneceDadoQueFalta(texto, falta) {
+  const bruto = String(texto || '').trim();
+  const t = normalizar(bruto);
+  if (!t) return false;
+  const palavras = t.split(' ').filter(Boolean);
+  const comVerboAgenda = /\b(agenda|agende|agendar|posta|poste|postar|publica|publique|manda|mande|mandar)\b/.test(t);
+  const focada = palavras.length <= 8 || comVerboAgenda ||
+    /^(texto|mensagem|menssagem|sobre|daqui|daq|pra|para|de|a cada|todo|toda|amanha|hoje)\b/.test(t);
+  if (!focada) return false;
+  const faltas = Array.isArray(falta) && falta.length ? falta : ['texto', 'quando'];
+  if (faltas.includes('texto')) {
+    const literal = extrairTextoLiteral(bruto);
+    const literalComoResposta = Boolean(literal) &&
+      (/^["\u201c]/.test(bruto) || /^(texto|mensagem|menssagem)\b/.test(t) || comVerboAgenda);
+    const assuntoComoResposta = /^sobre\s+\S+/.test(t) ||
+      (comVerboAgenda && /\bsobre\s+\S+/.test(t));
+    if (literalComoResposta || assuntoComoResposta) return true;
+  }
+  if (faltas.includes('quando')) {
+    const quandoExplicito =
+      /\b(?:daqui|daq)\s+(?:a\s+)?(\d+|[a-z]+)\s+(minutos?|min|horas?|h|dias?)\b/.test(t) ||
+      /\b(?:de|a cada)\s+(\d+|[a-z]+)\s+(em\s+(\d+|[a-z]+)\s+)?dias?\b/.test(t) ||
+      /\btod[oa]\s+(domingo|segunda|terca|quarta|quinta|sexta|sabado|dia|semana)\b/.test(t) ||
+      /\btodos os dias\b|\bdiariamente\b|\bsemanalmente\b/.test(t) ||
+      /\bamanha(\s+(as\s+\d{1,2}([:h]\d{2})?|de\s+manha|a\s+tarde|a\s+noite))?\s*$/.test(t) ||
+      (comVerboAgenda && /\bamanha\b/.test(t));
+    if (quandoExplicito) return true;
+  }
+  return false;
+}
+
+// Mudanca clara de assunto: pergunta nova, saudacao, comando de
+// outro fluxo, novo pedido de agenda ou frase substantiva que nao
+// fornece o dado que falta (quem chama checa o dado antes). Solta a
+// pendencia e a mensagem segue o fluxo normal da conversa.
+function ehMudancaClaraAssunto(texto) {
+  const bruto = String(texto || '').trim();
+  const t = normalizar(bruto);
+  if (!t) return true;
+  if (bruto.includes('?')) return true;
+  if (/^(oi|ola|opa|eai|eae|bom dia|boa tarde|boa noite|tudo bem|obrigado|obrigada|valeu|tchau|ate mais)\b/.test(t)) return true;
+  if (/^(sim|nao|ok|ta|beleza|entendi|aham|uhum)$/.test(t)) return true;
+  if (ehPedidoListaAgendas(bruto) || analisarPedidoCancelar(bruto)) return true;
+  if (ehIntencaoAgenda(bruto)) return true;
+  if (/^(me\s+)?(fala|explica|resume|baixa|manda|mande|posta|poste|toca|pesquisa|procura|conta|mostra|traduz|le|calcula|quanto|quantos|qual|quais|quem|onde|quando|como|porque|por que|o que)\b/.test(t)) return true;
+  return t.split(' ').filter(Boolean).length >= 5;
+}
+
+// --- Brechas 9/10: aviso completo a dona e OK citando o aviso ---
+function limparLinha(valor) {
+  return String(valor || '').replace(/\s+/g, ' ').trim();
+}
+
+function destinoPedidoTexto(pendente) {
+  const pedido = (pendente && pendente.pedido) || {};
+  if (pedido.grupoNomeDestino) return 'grupo ' + limparLinha(pedido.grupoNomeDestino);
+  if (pendente && pendente.origemEhGrupo) return 'grupo onde pediram';
+  if (pedido.chatIdDestino && pendente && pedido.chatIdDestino === pendente.chatOrigem) {
+    return 'PV de quem pediu';
+  }
+  return 'chat de destino do pedido';
+}
+
+function descreverRecorrencia(pedido) {
+  const r = (pedido && pedido.recorrencia) || {};
+  if (r.tipo === 'dias') {
+    return r.cadaDias === 1
+      ? 'Repete todo dia ate cancelar.'
+      : 'Repete de ' + r.cadaDias + ' em ' + r.cadaDias + ' dias ate cancelar.';
+  }
+  if (r.tipo === 'semanal') {
+    return 'Repete toda ' + (NOMES_DIA[r.diaSemana] || 'semana') + ' ate cancelar.';
+  }
+  return 'Uma vez so.';
+}
+
+// Corpo do aviso: quem, onde, quando e o texto COMPLETO que sera
+// postado (literal com o rodape, igual a postagem), sem truncar.
+// Assunto de pesquisa nao tem texto final ainda: o aviso diz isso
+// e mostra o assunto completo guardado, que e o escopo do OK.
+function montarCorpoAvisoAprovacao(pendente) {
+  const pedido = (pendente && pendente.pedido) || {};
+  const linhas = [
+    'Quem pediu: ' + (limparLinha(pendente && pendente.nomePedidoPor) || 'participante'),
+    'Onde vai postar: ' + destinoPedidoTexto(pendente),
+    'Quando: ' + limparLinha(pedido.descricaoQuando) +
+      ' (primeira: ' + formatarQuando(pedido.proximaEm || Date.now()) + '). ' +
+      descreverRecorrencia(pedido)
+  ];
+  if (pedido.textoLiteral) {
+    linhas.push(
+      'Texto completo que sera postado, sem corte:',
+      '---',
+      comRodapeMensagemProgramada(pedido.textoLiteral),
+      '---',
+      'Nada alem do texto acima sera postado nessa agenda.');
+  } else {
+    linhas.push(
+      'Assunto completo que sera pesquisado, sem corte:',
+      '---',
+      String(pedido.assunto || ''),
+      '---',
+      'Nao e texto literal: na hora eu pesquiso esse assunto na fonte dele e posto o que confirmar, com a fonte e o rodape *Mensagem programada*; sem base, aviso que nao confirmei em vez de inventar. O texto final ainda nao existe pra aprovar palavra por palavra: teu OK vale pra esse assunto, destino e quando acima, e nada alem disso.');
+  }
+  return linhas.join('\n');
+}
+
+// Aviso em partes se for longo: cada parte leva o cabecalho com o
+// codigo do pedido (citar qualquer parte amarra o OK ao pedido) e
+// os pedacos concatenados sao o corpo integral, sem corte escondido.
+function montarPartesAvisoAprovacao(pendente, limite = LIMITE_PARTE_AVISO_DONA) {
+  const corpo = montarCorpoAvisoAprovacao(pendente);
+  const teto = Math.max(200, Number(limite) || LIMITE_PARTE_AVISO_DONA);
+  const payloadMax = Math.max(50, teto - 260); // reserva cabecalho + rodape
+  const pedacos = [];
+  let resto = corpo;
+  while (resto.length > payloadMax) {
+    let corte = resto.lastIndexOf('\n', payloadMax);
+    if (corte < payloadMax * 0.5) corte = payloadMax;
+    else corte += 1; // a quebra fica no pedaco: concatenar recompoe o corpo
+    pedacos.push(resto.slice(0, corte));
+    resto = resto.slice(corte);
+  }
+  pedacos.push(resto);
+  return pedacos.map((pedaco, i) => {
+    const cabecalho = 'Lu, pediram uma agenda pra mim aprovar contigo. 📅 (pedido #' +
+      pendente.id + (pedacos.length > 1 ? ', parte ' + (i + 1) + '/' + pedacos.length : '') + ')';
+    const rodape = i < pedacos.length - 1
+      ? 'Continua na proxima mensagem: le todas as partes antes de aprovar citando.'
+      : 'Responde citando esta mensagem com "sim" pra aprovar exatamente o pedido #' +
+        pendente.id + ', ou "nao" citando pra recusar. "Sim" solto, sem citar, nao aprova.';
+    return cabecalho + '\n' + pedaco + (pedaco.endsWith('\n') ? '' : '\n') + rodape;
+  });
+}
+
+// Lista curta dos pendentes (sem repetir texto nao aprovado): serve
+// pra dona achar o aviso original ou citar a lista com "sim <numero>".
+function montarListaPendentesAprovacao(pendentes) {
+  const itens = pendentes.map((p, i) => {
+    const pedido = p.pedido || {};
+    return (i + 1) + '. Pedido #' + p.id + ' - ' +
+      (limparLinha(p.nomePedidoPor) || 'participante') + '; ' +
+      destinoPedidoTexto(p) + '; ' + limparLinha(pedido.descricaoQuando) +
+      ' (primeira: ' + formatarQuando(pedido.proximaEm || Date.now()) + ')';
+  }).join('\n');
+  return 'Pedidos de agenda esperando teu OK, Lu. 📅\n' + itens +
+    '\n"Sim" solto nao aprova nada: cita o aviso original do pedido (ele tem o texto completo) e responde "sim", ou cita esta lista com "sim <numero>". Com varios pedidos, "sim 2" citando o aviso do segundo (ou esta lista) aprova o segundo.';
+}
+
+// Resposta de aprovacao so na forma exata (sim/nao, numero opcional
+// e cortesia): "sim, mas muda o horario" nao aprova o original no
+// escuro. Codigo solto ("#A3 sim") e tentativa interceptada pra
+// instruir a citar, nunca aprova.
+function analisarRespostaAprovacao(texto) {
+  const t = normalizar(texto);
+  const mNumero = t.match(/\b(\d+)\b/);
+  const numero = mNumero ? Number(mNumero[1]) : 0;
+  if (/^(sim|pode|ok|aprovo|aprovado|autorizo|manda ver)( \d+)?( (sim|pode|ok|aprovo|aprovado|autorizo|por favor))*$/.test(t)) {
+    return { decisao: 'sim', numero, exata: true };
+  }
+  if (/^(nao|nunca|recuso|negado|cancela isso)( \d+)?( (nao|recuso|negado|por favor))*$/.test(t)) {
+    return { decisao: 'nao', numero, exata: true };
+  }
+  if (/^(a\d+ )?(sim|nao|ok|pode|aprovo|recuso)( \d+)?( a\d+)?$/.test(t)) {
+    return { decisao: /\bnao\b|\brecuso\b/.test(t) ? 'nao' : 'sim', numero, exata: false };
+  }
+  return null;
+}
+
+// Codigos no cabecalho do aviso citado (nao qualquer #A<n> dentro do
+// texto aprovado): mais de um cabecalho distinto = ambiguo, nao aprova.
+function codigosAvisoCitado(citado) {
+  const codigos = [];
+  const re = /^Lu, pediram uma agenda pra mim aprovar contigo\. 📅 \(pedido #(A\d+)(?:, parte \d+\/\d+)?\)$/gm;
+  let m;
+  while ((m = re.exec(String(citado || '')))) {
+    if (!codigos.includes(m[1])) codigos.push(m[1]);
+  }
+  return codigos;
+}
+
+// Itens da lista citada: numero -> codigos mostrados naquele numero.
+function itensListaCitada(citado) {
+  const texto = String(citado || '');
+  if (!/^Pedidos de agenda esperando teu OK, Lu\. 📅$/m.test(texto)) return null;
+  const itens = new Map();
+  const re = /^(\d+)\. Pedido #(A\d+) - /gm;
+  let m;
+  while ((m = re.exec(texto))) {
+    const n = Number(m[1]);
+    if (!itens.has(n)) itens.set(n, []);
+    if (!itens.get(n).includes(m[2])) itens.get(n).push(m[2]);
+  }
+  return itens.size ? itens : null;
+}
+
 function proximaDepois(agenda, depoisDe) {
   const r = agenda.recorrencia || {};
   if (r.tipo === 'dias') {
@@ -286,11 +514,16 @@ function proximaDepois(agenda, depoisDe) {
 
 function criarFluxoAgenda(deps = {}) {
   const {
-    responder, salvarTrocaCurta, avisarDonaPV, eDona,
+    responder, salvarTrocaCurta, avisarDonaPV,
     prepararBaseFactual, assuntosMod, llm, errosMod, enviarTextoUnico
   } = deps;
+  // Dona so pela comparacao exata de core/regras/dona.js (ehDona),
+  // injetada pelo orquestrador ou reusada direto aqui: nome de
+  // exibicao igual ao dela nunca agenda direto nem aprova.
+  const eDona = typeof deps.eDona === 'function' ? deps.eDona : ehDonaExata;
   const armazem = criarArmazemJson(deps.caminhoArquivo || caminhoMemoria('agendas.json'));
-  // Escolha de cancelamento aguardando resposta (RAM, 5h).
+  // Escolha de cancelamento e dado que falta aguardando resposta
+  // (RAM, 30 minutos: VALIDADE_DADOS_AGENDA_MS).
   const aguardandoCancelamento = new Map();
   const aguardandoDadosAgenda = new Map();
   let timer = null;
@@ -425,8 +658,10 @@ function criarFluxoAgenda(deps = {}) {
     }
 
     // Terceiro: nada guardado como agenda ainda; pendente de OK.
+    // Pendente antigo sem aviso completo (pre-brecha 10) nao vale:
+    // dona nao aprova o que nao viu inteiro, entao ele sai da fila.
     const pendentes = store.pendentesAprovacao
-      .filter((p) => Date.now() - p.criadoEm < VALIDADE_PENDENTE_MS);
+      .filter((p) => Date.now() - p.criadoEm < VALIDADE_PENDENTE_MS && p.avisoCompleto === true);
     if (pendentes.length >= MAX_PENDENTES_APROVACAO) {
       await responderTexto(sock, dados, 'Ja tem pedido de agenda demais esperando o OK da minha dona. Espera ela decidir os outros. 🙄', msgOriginal);
       await concluirAmpulheta();
@@ -439,61 +674,119 @@ function criarFluxoAgenda(deps = {}) {
       pedidoPor: dados.remetente || '',
       nomePedidoPor: dados.nomeRemetente || 'participante',
       chatOrigem: dados.chatId,
+      origemEhGrupo: Boolean(dados.ehGrupo),
+      avisoCompleto: false,
       criadoEm: Date.now()
     };
     store.pendentesAprovacao = [...pendentes, pendente];
     salvar(store);
-    const resumo = '"' + pedido.assunto + '" no grupo ' + (grupo.grupoNome || 'deste chat') +
-      ', ' + pedido.descricaoQuando + ' (primeira: ' + formatarQuando(pedido.proximaEm) + ')';
-    let avisou = false;
-    if (avisarDonaPV) {
-      avisou = await avisarDonaPV(sock,
-        'Lu, pediram uma agenda pra mim aprovar contigo. 📅\n' +
-        pendente.nomePedidoPor + ' quer que eu poste ' + resumo + '.\n' +
-        'Responde citando esta mensagem com "sim" pra eu guardar ou "nao" pra recusar. (pedido #' + pendente.id + ')');
+    // Aviso a dona com o texto completo, em partes se for longo.
+    // So fica pendente aprovavel se TODAS as partes foram enviadas:
+    // aviso que falhou no meio nao deixa pedido aprovavel no escuro.
+    let avisou = Boolean(avisarDonaPV);
+    if (avisou) {
+      try {
+        for (const parte of montarPartesAvisoAprovacao(pendente)) {
+          if (!(await avisarDonaPV(sock, parte))) { avisou = false; break; }
+        }
+      } catch { avisou = false; }
     }
+    if (avisou) {
+      pendente.avisoCompleto = true;
+      salvar(store);
+    } else {
+      store.pendentesAprovacao = pendentes;
+      salvar(store);
+    }
+    // Resposta a quem pediu sem repetir o texto ainda nao aprovado:
+    // so destino e quando.
+    const destino = grupo.grupoNome ? 'no grupo ' + grupo.grupoNome : 'neste chat';
     await responderTexto(sock, dados, avisou
-      ? 'Anotei o pedido, mas nao guardo agenda de terceiro sem o OK da minha dona. Ja pedi pra ela no PV; se ela aprovar, eu agendo ' + resumo + '. 🙄'
-      : 'Anotei o pedido, mas nao consegui falar com minha dona no PV agora pra pedir o OK. Nada ficou agendado ainda. 🙄',
+      ? 'Anotei o pedido, mas nao guardo agenda de terceiro sem o OK da minha dona. Ja mandei pra ela no PV o texto completo pra aprovar; se ela aprovar citando o aviso, eu agendo ' + destino + ', ' + pedido.descricaoQuando + ' (primeira: ' + formatarQuando(pedido.proximaEm) + '). 🙄'
+      : 'Nao consegui mandar o aviso completo pra minha dona no PV agora, entao nao guardei o pedido. Nada ficou agendado. 🙄',
       msgOriginal);
     await concluirAmpulheta();
     return true;
   }
 
-  // Dona responde sim/nao no PV (citando o aviso, ou solto se so
-  // houver um pendente; varios sem citar, lista numerada).
+  // Dona responde sim/nao no PV CITANDO o aviso (brecha 9): "sim"
+  // solto, codigo solto ou citacao que nao e o aviso/lista dele nao
+  // aprova nem recusa nada, so instrui. Com varios pedidos, "sim 2"
+  // citando o aviso do segundo (ou a lista) aprova o segundo; numero
+  // que nao bate com o aviso citado nao aprova nenhum dos dois.
   async function tratarAprovacao(ctx) {
     const { sock, dados, msgOriginal, concluirAmpulheta } = ctx;
     if (!eDona(dados) || dados.ehGrupo) return false;
-    const t = normalizar(dados.texto);
-    const sim = /^(sim|pode|ok|aprovo|aprovado|autorizo|manda ver)\b/.test(t);
-    const nao = /^(nao|nunca|recuso|negado|cancela isso)\b/.test(t);
-    if (!sim && !nao) return false;
+    const resposta = analisarRespostaAprovacao(dados.texto);
+    if (!resposta) return false;
     const store = carregar();
-    const pendentes = store.pendentesAprovacao
+    const validos = store.pendentesAprovacao
       .filter((p) => Date.now() - p.criadoEm < VALIDADE_PENDENTE_MS);
-    if (!pendentes.length) return false;
+    // So aprovavel quem teve o aviso completo enviado (brecha 10);
+    // pendente antigo sem isso sai da fila sem ser aprovado.
+    const pendentes = validos.filter((p) => p.avisoCompleto === true);
+    const antigos = validos.length - pendentes.length;
+    if (!pendentes.length && !antigos) {
+      if (store.pendentesAprovacao.length) {
+        store.pendentesAprovacao = [];
+        salvar(store);
+      }
+      return false;
+    }
 
-    let alvo = null;
     const citado = String(dados.textoCitado || '');
-    const mCodigo = citado.match(/#(A\d+)/) || String(dados.texto || '').match(/#(A\d+)/);
-    if (mCodigo) alvo = pendentes.find((p) => p.id === mCodigo[1]) || null;
-    const mNumero = t.match(/^(?:sim|nao|pode|ok)\s+(\d+)\b/);
-    if (!alvo && mNumero) alvo = pendentes[Number(mNumero[1]) - 1] || null;
-    if (!alvo && pendentes.length === 1) alvo = pendentes[0];
+    // Citada tem que ser mensagem dele: o leitor marca respondeuBot
+    // no PV; citou a propria mensagem (false), nao e o aviso.
+    const citouBot = dados.respondeuBot !== false;
+    let alvo = null;
+    let problema = '';
+    if (!resposta.exata) {
+      problema = 'codigo solto nao vale';
+    } else if (!citouBot || !citado.trim()) {
+      problema = '"' + (resposta.decisao === 'sim' ? 'sim' : 'nao') + '" solto nao vale';
+    } else {
+      const codigos = codigosAvisoCitado(citado);
+      const itens = codigos.length ? null : itensListaCitada(citado);
+      if (codigos.length > 1) {
+        problema = 'a citacao mistura mais de um aviso';
+      } else if (codigos.length === 1) {
+        alvo = pendentes.find((p) => p.id === codigos[0]) || null;
+        if (!alvo) problema = 'o pedido #' + codigos[0] + ' nao esta mais esperando OK';
+        else if (resposta.numero &&
+            (!pendentes[resposta.numero - 1] || pendentes[resposta.numero - 1].id !== alvo.id)) {
+          problema = 'tu citou o aviso do pedido #' + alvo.id + ' mas disse numero ' + resposta.numero;
+          alvo = null;
+        }
+      } else if (itens) {
+        const numero = resposta.numero || (itens.size === 1 ? [...itens.keys()][0] : 0);
+        const codigosItem = numero ? (itens.get(numero) || []) : [];
+        if (!numero) problema = 'citando a lista, diz o numero: "sim <numero>"';
+        else if (!codigosItem.length) problema = 'nao tem numero ' + numero + ' na lista citada';
+        else if (codigosItem.length > 1) problema = 'a lista citada mistura mais de um pedido no numero ' + numero;
+        else {
+          alvo = pendentes.find((p) => p.id === codigosItem[0]) || null;
+          if (!alvo) problema = 'o pedido #' + codigosItem[0] + ' nao esta mais esperando OK';
+        }
+      } else {
+        problema = 'a citacao nao e o aviso do pedido';
+      }
+    }
+
     if (!alvo) {
-      const lista = pendentes.map((p, i) =>
-        (i + 1) + '. ' + p.nomePedidoPor + ': "' + p.pedido.assunto + '" ' +
-        p.pedido.descricaoQuando + ' (#' + p.id + ')').join('\n');
+      store.pendentesAprovacao = pendentes;
+      salvar(store);
+      const verbo = resposta.decisao === 'sim' ? 'aprovei' : 'recusei';
       await responderTexto(sock, dados,
-        'Tem mais de um pedido esperando teu OK, Lu. Responde "sim <numero>" ou "nao <numero>", ou cita o aviso:\n' + lista,
+        'Nao ' + verbo + ' nada, Lu: ' + problema + '. 📅' +
+        (antigos ? ' Pedido antigo sem aviso completo saiu da fila sem aprovar; quem pediu precisa pedir de novo.' : '') +
+        (pendentes.length ? '\n' + montarListaPendentesAprovacao(pendentes) : ''),
         msgOriginal);
       await concluirAmpulheta();
       return true;
     }
 
     store.pendentesAprovacao = pendentes.filter((p) => p.id !== alvo.id);
-    if (nao) {
+    if (resposta.decisao === 'nao') {
       salvar(store);
       await responderTexto(sock, dados, 'Recusado, Lu. Nao guardei a agenda de ' + alvo.nomePedidoPor + ' sobre "' + alvo.pedido.assunto + '".', msgOriginal);
       await concluirAmpulheta();
@@ -501,10 +794,13 @@ function criarFluxoAgenda(deps = {}) {
     }
     const pedido = {
       ...alvo.pedido,
+      destinoAqui: true,
       grupoNome: alvo.pedido.grupoNomeDestino || alvo.pedido.grupoNome
     };
     const dadosPedido = {
-      ...dados, ehGrupo: true, chatId: alvo.pedido.chatIdDestino,
+      ...dados,
+      ehGrupo: Boolean(alvo.origemEhGrupo || alvo.pedido.grupoNomeDestino),
+      chatId: alvo.pedido.chatIdDestino,
       remetente: alvo.pedidoPor, nomeRemetente: alvo.nomePedidoPor
     };
     const agenda = await criarAgenda(sock, dadosPedido, msgOriginal, pedido, store, true);
@@ -513,6 +809,10 @@ function criarFluxoAgenda(deps = {}) {
       await responderTexto(sock, dados, 'Nao achei mais o grupo desse pedido, Lu. Nada foi agendado.', msgOriginal);
       await concluirAmpulheta();
       return true;
+    }
+    if (!agenda.grupoNome && alvo.pedido.grupoNomeDestino) {
+      agenda.grupoNome = alvo.pedido.grupoNomeDestino;
+      salvar(store);
     }
     await responderTexto(sock, dados,
       'Aprovado e agendado, Lu. 📅 Vou postar ' + resumoAgenda(agenda) + ' (pedido de ' + alvo.nomePedidoPor + ').',
@@ -590,13 +890,26 @@ function criarFluxoAgenda(deps = {}) {
     const chave = dados.chatId + '|' + dados.remetente;
     const espera = aguardandoCancelamento.get(chave);
     if (!espera) return false;
-    if (Date.now() - espera.criadoEm > VALIDADE_PENDENTE_MS) {
+    // Mesmo prazo curto da agenda incompleta: numero solto horas
+    // depois nao cancela agenda por acidente.
+    if (Date.now() - espera.criadoEm > VALIDADE_DADOS_AGENDA_MS) {
       aguardandoCancelamento.delete(chave);
       return false;
     }
     const t = normalizar(dados.texto);
     const m = t.match(/^(?:a\s+)?(\d+)$/) || t.match(/\bcancela\s+(?:a\s+)?(\d+)\b/);
-    if (!m) return false;
+    if (!m) {
+      if (ehCancelamentoPendencia(dados.texto)) {
+        aguardandoCancelamento.delete(chave);
+        await responderTexto(ctx.sock, dados, 'Ta, nao cancelo nenhuma. 📅', ctx.msgOriginal);
+        await ctx.concluirAmpulheta();
+        return true;
+      }
+      // Mudanca clara de assunto solta a escolha; resposta curta
+      // ambigua mantem a espera ate o prazo.
+      if (ehMudancaClaraAssunto(dados.texto)) aguardandoCancelamento.delete(chave);
+      return false;
+    }
     const store = carregar();
     const visiveis = agendasVisiveis(store, dados);
     const ordenadas = espera.ids
@@ -610,36 +923,84 @@ function criarFluxoAgenda(deps = {}) {
     return cancelarAgenda(ctx, store, agenda);
   }
 
-  async function perguntarFaltaAgenda(ctx, intencao) {
+  async function perguntarFaltaAgenda(ctx, intencao, opcoes = {}) {
     const { sock, dados, msgOriginal, concluirAmpulheta } = ctx;
     aguardandoDadosAgenda.set(dados.chatId + '|' + dados.remetente, {
-      bruto: intencao.bruto || dados.texto, criadoEm: Date.now()
+      bruto: intencao.bruto || dados.texto,
+      falta: intencao.falta || [],
+      tentativas: opcoes.tentativas || 0,
+      // Re-pergunta por tentativa ambigua nao renova o prazo.
+      criadoEm: opcoes.criadoEm || Date.now()
     });
     const pergunta = intencao.falta[0] === 'texto'
       ? 'Qual o texto exato da mensagem? Manda entre aspas, tipo texto "oi, funciona".'
       : 'Pra quando? Diz tipo "daqui a 2 minutos", "daqui a 1 hora" ou "de dois em dois dias".';
-    await responderTexto(sock, dados, pergunta + ' Posto aqui neste chat se tu nao disser outro grupo. 📅', msgOriginal);
+    await responderTexto(sock, dados,
+      pergunta + ' Posto aqui neste chat se tu nao disser outro grupo. ' +
+      'Vale por 30 minutos; "cancela" encerra sem agendar nada. 📅', msgOriginal);
     await concluirAmpulheta();
     return true;
   }
 
+  // Brecha 8: pendencia incompleta nao prende a conversa. "cancela"
+  // encerra confirmando; mudanca clara de assunto encerra em
+  // silencio e a mensagem segue o fluxo normal; responder o dado
+  // que falta continua completando (um item de cada vez).
   async function tratarRespostaDadosAgenda(ctx) {
     const { dados } = ctx;
     const chave = dados.chatId + '|' + dados.remetente;
     const espera = aguardandoDadosAgenda.get(chave);
     if (!espera) return false;
-    if (Date.now() - espera.criadoEm > VALIDADE_PENDENTE_MS) {
+    if (Date.now() - espera.criadoEm > VALIDADE_DADOS_AGENDA_MS) {
       aguardandoDadosAgenda.delete(chave);
       return false;
     }
-    const combinado = espera.bruto + ' ' + dados.texto;
-    const intencao = analisarIntencaoAgenda(combinado);
-    if (!intencao) return false;
-    if (intencao.tipo === 'incompleto') {
-      return perguntarFaltaAgenda(ctx, { ...intencao, bruto: combinado });
+    if (ehCancelamentoPendencia(dados.texto)) {
+      aguardandoDadosAgenda.delete(chave);
+      await responderTexto(ctx.sock, dados,
+        'Cancelado o pedido incompleto: nada ficou agendado dele. 📅', ctx.msgOriginal);
+      await ctx.concluirAmpulheta();
+      return true;
     }
-    aguardandoDadosAgenda.delete(chave);
-    return tratarCriar(ctx, intencao);
+    const falta = espera.falta && espera.falta.length
+      ? espera.falta
+      : ((analisarIntencaoAgenda(espera.bruto) || {}).falta || []);
+    // Pedido novo e completo sozinho, com texto/assunto proprio,
+    // manda nele mesmo sem colar no incompleto velho; tratarAgenda
+    // processa a mensagem nova. Sem texto/assunto proprio (so o
+    // quando), e resposta ao dado que falta, nao pedido novo.
+    const sozinha = analisarIntencaoAgenda(dados.texto);
+    if (sozinha && sozinha.tipo === 'criar' &&
+        (sozinha.textoLiteral || /\bsobre\s+\S+/i.test(String(dados.texto || '')))) {
+      aguardandoDadosAgenda.delete(chave);
+      return false;
+    }
+    if (forneceDadoQueFalta(dados.texto, falta)) {
+      const combinado = espera.bruto + ' ' + dados.texto;
+      const intencao = analisarIntencaoAgenda(combinado);
+      if (intencao && intencao.tipo === 'incompleto') {
+        // Forneceu um dado e ainda falta outro: pergunta o proximo,
+        // com prazo novo pra responder na mesma conversa.
+        return perguntarFaltaAgenda(ctx, { ...intencao, bruto: combinado });
+      }
+      if (intencao) {
+        aguardandoDadosAgenda.delete(chave);
+        return tratarCriar(ctx, intencao);
+      }
+    }
+    if (ehMudancaClaraAssunto(dados.texto)) {
+      aguardandoDadosAgenda.delete(chave);
+      return false;
+    }
+    // Tentativa curta e ambigua: re-pergunta uma vez so, sem renovar
+    // o prazo; na segunda sem o dado, solta a conversa.
+    if ((espera.tentativas || 0) >= 1) {
+      aguardandoDadosAgenda.delete(chave);
+      return false;
+    }
+    return perguntarFaltaAgenda(ctx,
+      { bruto: espera.bruto, falta },
+      { tentativas: (espera.tentativas || 0) + 1, criadoEm: espera.criadoEm });
   }
 
   async function tratarAgenda(ctx) {
@@ -658,7 +1019,12 @@ function criarFluxoAgenda(deps = {}) {
 
   // Postagem vencida: pesquisa na pasta do assunto e posta com fonte.
   async function montarPostagem(agenda) {
-    if (agenda.textoLiteral) return agenda.textoLiteral;
+    // Literal aprovado pela dona: links dele sao os aprovados, mas
+    // identidade falsa/segredo nao saem nem na postagem programada.
+    if (agenda.textoLiteral) {
+      return aplicarTravaSaidaUnica(agenda.textoLiteral,
+        { linksPermitidos: extrairUrls(agenda.textoLiteral) });
+    }
     const consulta = /noticia|novidade/i.test(agenda.assunto)
       ? agenda.assunto + ' hoje'
       : agenda.assunto;
@@ -671,18 +1037,19 @@ function criarFluxoAgenda(deps = {}) {
     }
     const temBase = base && base.blocoRefinado && !base.semBase;
     if (!temBase) {
-      return 'Postagem agendada sobre "' + agenda.assunto + '": nao confirmei novidade ' +
-        'na fonte agora, entao nao vou inventar. 🙄';
+      return aplicarTravaSaidaUnica('Postagem agendada sobre "' + agenda.assunto + '": nao confirmei novidade ' +
+        'na fonte agora, entao nao vou inventar. 🙄');
     }
     const links = (base.linksPermitidos || []).filter(Boolean);
     let corpo = '';
     if (llm && typeof llm.responder === 'function') {
       try {
         corpo = await llm.responder(
-          'Material pesquisado:\n' + base.blocoRefinado +
+          'Material pesquisado:\n' + envolverDadoExterno('material-busca', base.blocoRefinado) +
           '\n\nEscreva a postagem agendada sobre "' + agenda.assunto + '" usando SO esse material: ' +
           'curta, direta, sem inventar fato, data ou nome que nao esteja nele. Sem markdown de titulo.',
           '', {
+            dadoExterno: true,
             maxTokens: 450,
             systemCurto: 'Voce escreve postagem curta de grupo em portugues, so com o material dado, sem inventar.'
           });
@@ -693,7 +1060,9 @@ function criarFluxoAgenda(deps = {}) {
     }
     let texto = '📅 ' + String(corpo).trim().slice(0, 1500);
     if (links.length && !texto.includes(links[0])) texto += '\nFonte: ' + links[0];
-    return texto;
+    // Trava unica: so link da fonte pesquisada sai; identidade
+    // falsa/segredo do material ou do modelo nao postam.
+    return aplicarTravaSaidaUnica(texto, { linksPermitidos: links });
   }
 
   async function verificarVencidas(sock, agora = Date.now()) {
@@ -757,5 +1126,6 @@ function criarFluxoAgenda(deps = {}) {
 
 module.exports = {
   criarFluxoAgenda, analisarPedidoAgenda, analisarIntencaoAgenda, ehIntencaoAgenda, ehPedidoListaAgendas,
-  analisarPedidoCancelar, formatarQuando, proximaDepois, comRodapeMensagemProgramada
+  analisarPedidoCancelar, formatarQuando, proximaDepois, comRodapeMensagemProgramada,
+  montarPartesAvisoAprovacao, VALIDADE_DADOS_AGENDA_MS, LIMITE_PARTE_AVISO_DONA
 };

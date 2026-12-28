@@ -38,6 +38,8 @@ function montarEvidencia(afirmacao, textoOriginal, baseFactual) {
 
 // Candidato a fato, conservador: so correcao explicita, opiniao justificada
 // ou afirmacao de estudo. Conversa comum e pergunta nunca viram fato.
+// ehDona (ja verificado por numero/LID) viaja no candidato: quem salva
+// (memoria/fatos.js) exige evidencia forte de terceiro, dona nao.
 function extrairCandidatoFato(dados) {
   const bruto = String(dados.texto || '').trim();
   const interpretacao = dados.interpretacaoLuares;
@@ -57,7 +59,7 @@ function extrairCandidatoFato(dados) {
       .replace(/^(na verdade|corrigindo)[,:\s]+/i, '')
       .replace(/\b(isso esta errado|isso ta errado|esta errado|ta errado)\b[,:\s]*/i, '')
       .trim();
-    if (afirmacao.length >= 20) return { texto: afirmacao, motivo: 'correcao' };
+    if (afirmacao.length >= 20) return { texto: afirmacao, motivo: 'correcao', ehDona: dados.ehDona === true };
     return null;
   }
   if (ehPergunta) return null;
@@ -67,12 +69,12 @@ function extrairCandidatoFato(dados) {
     const afirmacao = semChamada
       .replace(/^(eu acho que|eu acho|na minha opiniao|pra mim)[,:\s]+/i, '')
       .trim();
-    if (afirmacao.length >= 20) return { texto: afirmacao, motivo: 'opiniao_justificada' };
+    if (afirmacao.length >= 20) return { texto: afirmacao, motivo: 'opiniao_justificada', ehDona: dados.ehDona === true };
     return null;
   }
 
   if (textoUtil.temSinalEstudo(semChamada) && /\b(e|foi|era|defendia|defende|significa|representa)\b/.test(t)) {
-    return { texto: semChamada, motivo: 'afirmacao_estudo' };
+    return { texto: semChamada, motivo: 'afirmacao_estudo', ehDona: dados.ehDona === true };
   }
   return null;
 }
@@ -121,7 +123,7 @@ async function tratarContinuacaoDisputa(sock, dados, msgOriginal, concluirAmpulh
   const evidencia = montarEvidencia(disputa.novo, dados.texto, baseFactual);
   const resultado = memoriaSegura('fatos-continuar-disputa', () => fatos.continuarDisputaPorMensagem(
     dados.chatId, dados,
-    { evidencia, quemFalou: dados.nomeRemetente || 'participante', temaSugerido: temaSugeridoPara(dados.chatId, disputa.novo) }
+    { evidencia, ehDona: dados.ehDona === true, quemFalou: dados.nomeRemetente || 'participante', temaSugerido: temaSugeridoPara(dados.chatId, disputa.novo) }
   ), null);
   if (!resultado || !resultado.eContinuacao) return false;
 

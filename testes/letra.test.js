@@ -59,6 +59,7 @@ test('ponta a ponta: so letra, opcoes, oferta de traducao e traduzida direto', a
   const chamadas = [];
   let modoTranscricao = 'pt'; // pt | en | falha
   const fetchOriginal = global.fetch;
+  const restaurarMidiaHttp = require('./mock-midia-http').instalarMockMidiaHttp();
   global.fetch = async (url, opcoes = {}) => {
     const u = new URL(String(url));
     chamadas.push({ url: u.toString(), host: u.hostname, caminho: u.pathname });
@@ -79,14 +80,6 @@ test('ponta a ponta: so letra, opcoes, oferta de traducao e traduzida direto', a
     }
     if (u.hostname === 'mp3-teste.p.rapidapi.com' && u.pathname === '/dl') {
       return { ok: true, status: 200, json: async () => ({ link: 'http://93.184.216.34/audio.mp3', title: 'Musica Teste' }) };
-    }
-    if (u.hostname === '93.184.216.34') {
-      const buffer = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(100)]);
-      return {
-        ok: true, status: 200,
-        headers: { get: (n) => (n.toLowerCase() === 'content-type' ? 'audio/mpeg' : null) },
-        arrayBuffer: async () => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.length)
-      };
     }
     if (u.hostname === 'api.groq.com' && u.pathname === '/openai/v1/audio/transcriptions') {
       if (modoTranscricao === 'falha') return { ok: false, status: 500, json: async () => ({}) };
@@ -187,7 +180,7 @@ test('ponta a ponta: so letra, opcoes, oferta de traducao e traduzida direto', a
     assert.ok(textos(e9).some((t) => t.includes('Resposta normal')), textos(e9).join('|'));
     assert.strictEqual(conta('/youtube/search'), buscas2);
   } finally {
-    global.fetch = fetchOriginal;
+    global.fetch = fetchOriginal; restaurarMidiaHttp();
   }
 });
 

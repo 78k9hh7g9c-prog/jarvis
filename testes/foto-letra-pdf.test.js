@@ -119,6 +119,7 @@ test('ponta a ponta: print letra, sem foto pergunta, nome explicito vence, tenta
   const chamadas = [];
   let visaoResposta = '{"titulo":"Somewhere Over The Rainbow","artista":"Israel Kamakawiwoole"}';
   const fetchOriginal = global.fetch;
+  const restaurarMidiaHttp = require('./mock-midia-http').instalarMockMidiaHttp();
   global.fetch = async (url, opcoes = {}) => {
     const u = new URL(String(url));
     chamadas.push({ host: u.hostname, caminho: u.pathname, query: u.searchParams.get('query') || '' });
@@ -133,11 +134,6 @@ test('ponta a ponta: print letra, sem foto pergunta, nome explicito vence, tenta
     }
     if (u.hostname === 'mp3-teste.p.rapidapi.com') {
       return { ok: true, status: 200, json: async () => ({ link: 'http://93.184.216.34/audio.mp3', title: 'Musica' }) };
-    }
-    if (u.hostname === '93.184.216.34') {
-      const buffer = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(100)]);
-      return { ok: true, status: 200, headers: { get: () => 'audio/mpeg' },
-        arrayBuffer: async () => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.length) };
     }
     if (u.hostname === 'api.groq.com' && u.pathname === '/openai/v1/audio/transcriptions') {
       return { ok: true, status: 200, json: async () => ({ language: 'english', text: 'Somewhere over the rainbow way up high', segments: [{ text: 'Somewhere over the rainbow' }, { text: 'way up high' }] }) };
@@ -204,6 +200,6 @@ test('ponta a ponta: print letra, sem foto pergunta, nome explicito vence, tenta
     const e5 = await enviar({ documentMessage: { caption: 'Jarves, resume isso', mimetype: 'application/pdf', fileName: 'tcc.pdf' } }, 'f5');
     assert.ok(e5.some((t) => t.includes('Resumo do documento')), e5.join('|'));
   } finally {
-    global.fetch = fetchOriginal;
+    global.fetch = fetchOriginal; restaurarMidiaHttp();
   }
 });

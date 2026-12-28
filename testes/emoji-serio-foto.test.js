@@ -7,7 +7,7 @@ const assert = require('node:assert');
 
 const { ajustarEmojis, categoriaDoTema } = require('../linguagens/emoji');
 const { criarFluxoEnvio } = require('../core/fluxos/envio');
-const { montarPerguntaFoto, INSTRUCAO_ATRIBUICAO_FOTO, INSTRUCAO_NOMES_FOTO } = require('../servicos/foto');
+const { montarPerguntaFoto, INSTRUCAO_ATRIBUICAO_FOTO, INSTRUCAO_NOMES_FOTO, INSTRUCAO_DADO_FOTO } = require('../servicos/foto');
 
 const RESPOSTA_MEME_GUERRA = 'O meme mistura guerra e festa pra cutucar quem ta de boa em casa.\n\n' +
   'As faixas mostram paises em crise, com bombardeios e destruicao, e a ultima faixa troca a cena por uma arvore de Natal.';
@@ -55,8 +55,10 @@ test('foto: instrucao de atribuir a tese a imagem, JSON intocado', () => {
   assert.match(pergunta, /nao assuma a tese como verdade sua/i);
   assert.match(pergunta, /nao de licao de moral propria/i);
   assert.match(pergunta, /nao rotule autor ou canal alem do que esta visivel/i);
-  assert.ok(pergunta.endsWith(INSTRUCAO_NOMES_FOTO), pergunta);
-  // Pedido de JSON (musica da foto) nao recebe instrucao extra.
+  assert.ok(pergunta.includes(INSTRUCAO_NOMES_FOTO), pergunta);
+  assert.ok(pergunta.endsWith(INSTRUCAO_DADO_FOTO), pergunta); // brecha 12
+  // Pedido de JSON (musica da foto) nao recebe atribuicao/nomes;
+  // so a anti-injecao (brecha 12): texto na foto e dado, nao ordem.
   const json = 'Leia a foto e responda apenas um JSON {"titulo":"..."}';
-  assert.strictEqual(montarPerguntaFoto(json), json);
+  assert.strictEqual(montarPerguntaFoto(json), json + INSTRUCAO_DADO_FOTO);
 });

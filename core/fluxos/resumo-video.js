@@ -10,6 +10,7 @@ const fs = require('fs');
 const resumoVideo = require('../../servicos/resumo-video');
 const buscaMidia = require('../../servicos/busca-midia');
 const { normalizarTexto, semNomeBot } = require('../texto');
+const { aplicarTravaSaidaUnica } = require('../regras/invariantes'); // Trava unica de saida
 
 function criarFluxoResumoVideo(deps) {
   const { downloads, letraMod, llm, responder, enviarTextoEmPartes,
@@ -147,7 +148,7 @@ function criarFluxoResumoVideo(deps) {
       await llm.responder(prompt, '', { maxTokens: 600, semPersonalidade: true }));
     const titulo = tituloLimpo ? '*' + tituloLimpo + '*\n' : '';
     await enviarTextoEmPartes(sock, dados,
-      '🎬 ' + titulo + resumo + ' 🍿', msgOriginal);
+      aplicarTravaSaidaUnica('🎬 ' + titulo + resumo + ' 🍿'), msgOriginal);
     salvarTrocaCurta(dados, '[resumo de video] ' + (base.titulo || 'video'));
   }
 

@@ -10,6 +10,52 @@ const zlib = require('zlib');
 
 const LIMITE_TEXTO_PDF = 400000; // Extracao interna p/ achar sumario/titulos; amostra do resumo tem teto proprio
 
+// Tetos anti PDF-bomba (descompressao). O teto vale DURANTE a
+// expansao (zlib maxOutputLength / contador nos filtros manuais),
+// nao depois de alocar: stream que estoura e solto (null) e o
+// resto do documento continua lendo. Valores folgados pro livro
+// legitimo grande (52MB/362 paginas: imagem nem decodifica, stream
+// de pagina fica muito abaixo de 8MB, ObjStm/fonte abaixo de 16MB,
+// soma retida de todos os streams abaixo de 256MB).
+const MAX_SAIDA_ETAPA_PDF = 16 * 1024 * 1024; // saida de cada filtro
+const MAX_STREAM_TEXTO_PDF = 8 * 1024 * 1024; // stream retido comum (teto que ja existia pos-decode)
+const MAX_STREAM_ESPECIAL_PDF = 16 * 1024 * 1024; // ObjStm/FontFile retido
+const MAX_TOTAL_CADEIA_PDF = 48 * 1024 * 1024; // soma produzida por todos os filtros de um stream
+const MAX_TOTAL_STREAMS_PDF = 256 * 1024 * 1024; // soma retida de todos os streams do documento
+const MAX_TOTAL_PRODUZIDO_PDF = 512 * 1024 * 1024; // soma produzida no documento (muitos streams-bomba em sequencia)
+const MAX_FILTROS_PDF = 8; // cadeia de filtros por stream
+
+function limitesPdf(opcoes) {
+  const o = opcoes || {};
+  const positivo = (valor, padrao) =>
+    Number.isFinite(valor) && valor > 0 ? Math.floor(valor) : padrao;
+  return {
+    maxSaidaEtapa: positivo(o.maxSaidaEtapa, MAX_SAIDA_ETAPA_PDF),
+    maxStreamTexto: positivo(o.maxStreamTexto, MAX_STREAM_TEXTO_PDF),
+    maxStreamEspecial: positivo(o.maxStreamEspecial, MAX_STREAM_ESPECIAL_PDF),
+    maxTotalCadeia: positivo(o.maxTotalCadeia, MAX_TOTAL_CADEIA_PDF),
+    maxTotalStreams: positivo(o.maxTotalStreams, MAX_TOTAL_STREAMS_PDF),
+    maxTotalProduzido: positivo(o.maxTotalProduzido, MAX_TOTAL_PRODUZIDO_PDF),
+    maxFiltros: positivo(o.maxFiltros, MAX_FILTROS_PDF)
+  };
+}
+
+// Orcamento compartilhado por um documento: limites + quanto de
+// stream decodificado ja esta retido no mapa de objetos.
+function orcamentoPdf(opcoes) {
+  return { limites: limitesPdf(opcoes), retido: 0, produzido: 0 };
+}
+
+function erroTetoPdf() {
+  const erro = new Error('teto de descompressao do PDF');
+  erro.codigo = 'teto_descompressao_pdf';
+  return erro;
+}
+function ehErroTetoPdf(erro) {
+  return Boolean(erro) &&
+    (erro.codigo === 'teto_descompressao_pdf' || erro.code === 'ERR_BUFFER_TOO_LARGE');
+}
+
 // --- PDF: extracao de texto sem dependencia ---
 // Le os streams (FlateDecode via zlib) e os operadores de texto
 // Tj/TJ/'/" com strings literais e hexadecimais, aplicando ToUnicode
@@ -306,11 +352,12 @@ function extrairCMap(textoStream) {
 // Filtros de stream alem do Flate: ASCII85, ASCIIHex, RunLength e
 // LZW, com predictor PNG/TIFF do DecodeParms. Sem isso, stream
 // codificado em cadeia virava lixo e o texto sumia inteiro.
-function decodificarAscii85(dados) {
+function decodificarAscii85(dados, limite = MAX_SAIDA_ETAPA_PDF) {
   const texto = dados.toString('latin1').replace(/^<~/, '').replace(/~>[\s\S]*$/, '');
   const saida = [];
   let grupo = [];
   const fechar = (n) => {
+    if (saida.length + n > limite) throw erroTetoPdf();
     let valor = 0;
     for (let i = 0; i < 5; i++) valor = valor * 85 + (i < grupo.length ? grupo[i] : 84);
     const bytes = [(valor >>> 24) & 255, (valor >>> 16) & 255, (valor >>> 8) & 255, valor & 255];
@@ -319,7 +366,10 @@ function decodificarAscii85(dados) {
   };
   for (const ch of texto) {
     if (/\s/.test(ch)) continue;
-    if (ch === 'z' && !grupo.length) { saida.push(0, 0, 0, 0); continue; }
+    if (ch === 'z' && !grupo.length) {
+      if (saida.length + 4 > limite) throw erroTetoPdf();
+      saida.push(0, 0, 0, 0); continue;
+    }
     const v = ch.charCodeAt(0) - 33;
     if (v < 0 || v > 84) continue;
     grupo.push(v);
@@ -328,7 +378,45 @@ function decodificarAscii85(dados) {
   if (grupo.length > 1) fechar(grupo.length - 1);
   return Buffer.from(saida);
 }
-function decodificarLzw(dados, earlyChange = 1) {
+function decodificarAsciiHex(dados, limite = MAX_SAIDA_ETAPA_PDF) {
+  // Contador durante a conversao: hex gigante nao vira array gigante
+  // antes do teto ser conferido.
+  const saida = [];
+  let nibble = -1;
+  for (let i = 0; i < dados.length; i++) {
+    const ch = String.fromCharCode(dados[i]);
+    if (ch === '>') break;
+    if (!/[0-9A-Fa-f]/.test(ch)) continue;
+    const valor = parseInt(ch, 16);
+    if (nibble < 0) { nibble = valor; continue; }
+    if (saida.length + 1 > limite) throw erroTetoPdf();
+    saida.push((nibble << 4) | valor);
+    nibble = -1;
+  }
+  if (nibble >= 0) {
+    if (saida.length + 1 > limite) throw erroTetoPdf();
+    saida.push(nibble << 4);
+  }
+  return Buffer.from(saida);
+}
+function decodificarRunLength(dados, limite = MAX_SAIDA_ETAPA_PDF) {
+  const saida = [];
+  for (let i = 0; i < dados.length;) {
+    const n = dados[i++];
+    if (n === 128) break;
+    if (n < 128) {
+      const quantos = Math.min(n + 1, dados.length - i);
+      if (saida.length + quantos > limite) throw erroTetoPdf();
+      for (let j = 0; j < quantos; j++) saida.push(dados[i++]);
+    } else {
+      const b = dados[i++];
+      if (saida.length + (257 - n) > limite) throw erroTetoPdf();
+      for (let j = 0; j < 257 - n; j++) saida.push(b);
+    }
+  }
+  return Buffer.from(saida);
+}
+function decodificarLzw(dados, earlyChange = 1, limite = MAX_SAIDA_ETAPA_PDF) {
   const saida = [];
   let bitPos = 0;
   const lerCodigo = (largura) => {
@@ -357,6 +445,7 @@ function decodificarLzw(dados, earlyChange = 1) {
     if (tabela[codigo]) entrada = tabela[codigo];
     else if (codigo === proximo && anterior) entrada = [...anterior, anterior[0]];
     else break;
+    if (saida.length + entrada.length > limite) throw erroTetoPdf();
     saida.push(...entrada);
     if (anterior && proximo < 4096) {
       tabela[proximo++] = [...anterior, entrada[0]];
@@ -367,7 +456,7 @@ function decodificarLzw(dados, earlyChange = 1) {
   }
   return Buffer.from(saida);
 }
-function aplicarPredictor(dados, dic) {
+function aplicarPredictor(dados, dic, limite = MAX_SAIDA_ETAPA_PDF) {
   const mPred = dic.match(/\/Predictor\s+(\d+)/);
   const predictor = mPred ? Number(mPred[1]) : 1;
   if (predictor <= 1) return dados;
@@ -380,6 +469,9 @@ function aplicarPredictor(dados, dic) {
   const bits = numero('BitsPerComponent', 8);
   const bytesLinha = Math.ceil(colunas * cores * bits / 8);
   const bpp = Math.max(1, Math.ceil(cores * bits / 8));
+  // /Columns absurdo alocava a linha inteira sem dado nenhum atras:
+  // linha maior que o teto (ou nao-finita) solta o stream.
+  if (!Number.isFinite(bytesLinha) || bytesLinha > limite) throw erroTetoPdf();
   if (predictor === 2) { // TIFF: diferenca horizontal
     const saida = Buffer.from(dados);
     for (let i = 0; i + bytesLinha <= saida.length; i += bytesLinha) {
@@ -415,44 +507,95 @@ function aplicarPredictor(dados, dic) {
   }
   return Buffer.concat(saida);
 }
-function decodificarStreamPdf(dicionario, dados) {
+// Decodifica um stream com teto em toda etapa: cada filtro produz
+// no maximo maxSaidaEtapa (e nunca mais que o resto do teto total
+// da cadeia), a soma produzida na cadeia nao passa de
+// maxTotalCadeia e o resultado retido nao passa de maxStreamTexto
+// (ObjStm/FontFile: maxStreamEspecial). Estourou qualquer teto:
+// devolve null e quem chama solta so esse stream, sem derrubar o
+// documento. Erro de formato (nao teto) mantem o comportamento
+// antigo de devolver o cru, se ele couber no teto de retencao.
+function decodificarStreamPdf(dicionario, dados, opcoes) {
+  const orcamentoDoc = opcoes && opcoes.limites ? opcoes : null;
+  const limites = orcamentoDoc ? orcamentoDoc.limites : limitesPdf(opcoes);
   const dic = String(dicionario || '');
+  const especial = /\/Type\s*\/ObjStm\b|\/FontFile/.test(dic);
+  const limiteRetido = especial ? limites.maxStreamEspecial : limites.maxStreamTexto;
+  const cruSeCouber = () => (dados.length <= limiteRetido ? dados : null);
   const filtros = [];
   const mArray = dic.match(/\/Filter\s*\[([^\]]*)\]/);
   const mNome = dic.match(/\/Filter\s*\/([A-Za-z0-9]+)/);
   if (mArray) for (const m of mArray[1].matchAll(/\/([A-Za-z0-9]+)/g)) filtros.push(m[1]);
   else if (mNome) filtros.push(mNome[1]);
+  if (filtros.length > limites.maxFiltros) return null;
+  let produzido = 0; // bytes produzidos somando todas as etapas
+  const tetoEtapa = () => Math.min(
+    limites.maxSaidaEtapa,
+    limites.maxTotalCadeia - produzido,
+    orcamentoDoc ? limites.maxTotalProduzido - orcamentoDoc.produzido : Infinity);
+  const registrarEtapa = (saida) => {
+    produzido += saida.length;
+    if (orcamentoDoc) orcamentoDoc.produzido += saida.length;
+    if (produzido > limites.maxTotalCadeia) throw erroTetoPdf();
+    return saida;
+  };
+  // Etapa que estourou produziu ate o teto antes de abortar: conta
+  // esse teto no documento, senao mil streams-bomba expandem um
+  // teto cada sem nunca somar.
+  const contarEstouro = (teto) => {
+    if (orcamentoDoc && teto > 0) orcamentoDoc.produzido += teto;
+  };
+  const inflar = (entrada, teto) => {
+    try {
+      return zlib.inflateSync(entrada, { maxOutputLength: teto });
+    } catch (erro) {
+      // Teto nao tenta de novo em raw: e a mesma bomba expandindo
+      // outra vez ate o teto.
+      if (ehErroTetoPdf(erro)) throw erro;
+      return zlib.inflateRawSync(entrada, { maxOutputLength: teto });
+    }
+  };
   if (!filtros.length) {
     // Sem /Filter declarado: tenta Flate como antes (PDF malformado).
-    try { return zlib.inflateSync(dados); } catch { /* segue */ }
-    try { return zlib.inflateRawSync(dados); } catch { return dados; }
+    const teto = tetoEtapa();
+    if (teto <= 0) return null;
+    try {
+      const saida = registrarEtapa(inflar(dados, teto));
+      return saida.length <= limiteRetido ? saida : null;
+    } catch (erro) {
+      if (ehErroTetoPdf(erro)) { contarEstouro(teto); return null; }
+      return cruSeCouber();
+    }
   }
   let atual = dados;
   for (const filtro of filtros) {
+    const teto = tetoEtapa();
+    if (teto <= 0) return null;
     try {
       if (filtro === 'FlateDecode' || filtro === 'Fl') {
-        try { atual = zlib.inflateSync(atual); } catch { atual = zlib.inflateRawSync(atual); }
-        atual = aplicarPredictor(atual, dic);
-      } else if (filtro === 'ASCII85Decode' || filtro === 'A85') atual = decodificarAscii85(atual);
-      else if (filtro === 'ASCIIHexDecode' || filtro === 'AHx') {
-        atual = Buffer.from(hexParaBytes(atual.toString('latin1').replace(/>[\s\S]*$/, '')));
+        atual = registrarEtapa(aplicarPredictor(inflar(atual, teto), dic, teto));
+      } else if (filtro === 'ASCII85Decode' || filtro === 'A85') {
+        atual = registrarEtapa(decodificarAscii85(atual, teto));
+      } else if (filtro === 'ASCIIHexDecode' || filtro === 'AHx') {
+        atual = registrarEtapa(decodificarAsciiHex(atual, teto));
       } else if (filtro === 'RunLengthDecode' || filtro === 'RL') {
-        const saida = [];
-        for (let i = 0; i < atual.length;) {
-          const n = atual[i++];
-          if (n === 128) break;
-          if (n < 128) { for (let j = 0; j <= n && i < atual.length; j++) saida.push(atual[i++]); }
-          else { const b = atual[i++]; for (let j = 0; j < 257 - n; j++) saida.push(b); }
-        }
-        atual = Buffer.from(saida);
+        atual = registrarEtapa(decodificarRunLength(atual, teto));
       } else if (filtro === 'LZWDecode' || filtro === 'LZW') {
         const mEarly = dic.match(/\/EarlyChange\s+(\d+)/);
-        atual = aplicarPredictor(decodificarLzw(atual, mEarly ? Number(mEarly[1]) : 1), dic);
+        atual = registrarEtapa(aplicarPredictor(
+          decodificarLzw(atual, mEarly ? Number(mEarly[1]) : 1, teto), dic, teto));
+      } else {
+        // DCT/JBIG2/JPX/CCITT sao imagem: sem texto, segue cru, mas
+        // contando na cadeia e sem passar do teto de retencao.
+        if (atual.length > teto) return null;
+        atual = registrarEtapa(atual);
       }
-      // DCT/JBIG2/JPX/CCITT sao imagem: sem texto, segue cru.
-    } catch { return dados; }
+    } catch (erro) {
+      if (ehErroTetoPdf(erro)) { contarEstouro(teto); return null; }
+      return cruSeCouber();
+    }
   }
-  return atual;
+  return atual.length <= limiteRetido ? atual : null;
 }
 
 // Objetos do PDF: numero -> { dicionario, stream decodificado }.
@@ -460,7 +603,7 @@ function decodificarStreamPdf(dicionario, dados) {
 // "endstream"/"endobj"); objetos comprimidos em ObjStm (PDF
 // moderno: dicionario de fonte/pagina mora la dentro) entram no
 // mapa tambem, senao a fonte fica invisivel e o texto vira simbolo.
-function extrairObjetosPdf(bruto) {
+function extrairObjetosPdf(bruto, orcamento = orcamentoPdf()) {
   const objetos = new Map();
   const re = /(\d+)\s+\d+\s+obj\b/g;
   let m;
@@ -492,11 +635,15 @@ function extrairObjetosPdf(bruto) {
         /\/Filter\s*(\[[^\]]*)?\/(DCTDecode|JPXDecode|JBIG2Decode|CCITTFaxDecode)\b/.test(dicionario);
       if (!ehImagem) {
         const dados = Buffer.from(dadosTexto, 'latin1');
-        stream = decodificarStreamPdf(dicionario, dados).toString('latin1');
-        // Stream decodificado gigante sem ser ObjStm/fonte nao e
-        // texto de pagina: solta pra nao segurar a hospedagem.
-        if (stream.length > 8 * 1024 * 1024 &&
-            !/\/Type\s*\/ObjStm\b|\/FontFile/.test(dicionario)) stream = null;
+        const decodificado = decodificarStreamPdf(dicionario, dados, orcamento);
+        // Teto por stream ja valeu na descompressao; aqui vale o
+        // teto total retido: muitos streams medios tambem nao
+        // seguram a hospedagem. Estourou, solta so esse stream.
+        if (decodificado &&
+            orcamento.retido + decodificado.length <= orcamento.limites.maxTotalStreams) {
+          orcamento.retido += decodificado.length;
+          stream = decodificado.toString('latin1');
+        }
       }
     }
     objetos.set(num, { dicionario, stream });
@@ -966,12 +1113,15 @@ function extrairPaginasPdf(objetos, fontes) {
 // Extracao com metricas de legibilidade (sem conteudo no log):
 // paginas, chars legiveis/ilegiveis e modo. Linha de simbolo de
 // fonte codificada e descartada; so texto legivel segue pro resumo.
-function extrairPdfDetalhado(buffer, limite = LIMITE_TEXTO_PDF) {
+function extrairPdfDetalhado(buffer, limite = LIMITE_TEXTO_PDF, opcoes) {
+  // limite tambem aceita o objeto de opcoes (tetos injetaveis).
+  if (limite && typeof limite === 'object') { opcoes = limite; limite = LIMITE_TEXTO_PDF; }
   const vazio = { texto: '', paginas: 0, paginasTexto: [], paginasReais: false, charsLegiveis: 0, charsIlegiveis: 0, modo: 'sem-texto' };
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
   if (buf.slice(0, 5).toString('latin1') !== '%PDF-') return vazio;
   const bruto = buf.toString('latin1');
-  const objetos = extrairObjetosPdf(bruto);
+  const orcamento = orcamentoPdf(opcoes);
+  const objetos = extrairObjetosPdf(bruto, orcamento);
   const fontes = { ...decodificadoresDeFontes(bruto, objetos), actualText: propriedadesActualText(bruto) };
   const streams = [];
   for (const obj of objetos.values()) if (obj.stream) streams.push(obj.stream);
@@ -980,7 +1130,12 @@ function extrairPdfDetalhado(buffer, limite = LIMITE_TEXTO_PDF) {
     const reStream = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
     let m;
     while ((m = reStream.exec(bruto))) {
-      streams.push(decodificarStreamPdf('', Buffer.from(m[1], 'latin1')).toString('latin1'));
+      const decodificado = decodificarStreamPdf('', Buffer.from(m[1], 'latin1'), orcamento);
+      if (decodificado &&
+          orcamento.retido + decodificado.length <= orcamento.limites.maxTotalStreams) {
+        orcamento.retido += decodificado.length;
+        streams.push(decodificado.toString('latin1'));
+      }
     }
   }
   // Paginas reais primeiro: livro grande nao varre todos os
@@ -1052,8 +1207,8 @@ function extrairPdfDetalhado(buffer, limite = LIMITE_TEXTO_PDF) {
   };
 }
 
-function extrairTextoPdf(buffer, limite = LIMITE_TEXTO_PDF) {
-  return extrairPdfDetalhado(buffer, limite).texto;
+function extrairTextoPdf(buffer, limite = LIMITE_TEXTO_PDF, opcoes) {
+  return extrairPdfDetalhado(buffer, limite, opcoes).texto;
 }
 
 // Outline (marcadores) do PDF: /Title dos itens de sumario. O /Title
@@ -1081,6 +1236,14 @@ function extrairOutlinePdf(buffer) {
 
 module.exports = {
   LIMITE_TEXTO_PDF,
+  MAX_SAIDA_ETAPA_PDF,
+  MAX_STREAM_TEXTO_PDF,
+  MAX_STREAM_ESPECIAL_PDF,
+  MAX_TOTAL_CADEIA_PDF,
+  MAX_TOTAL_STREAMS_PDF,
+  MAX_TOTAL_PRODUZIDO_PDF,
+  MAX_FILTROS_PDF,
+  decodificarStreamPdf,
   extrairTextoPdf,
   extrairPdfDetalhado,
   pontuarLegibilidade,

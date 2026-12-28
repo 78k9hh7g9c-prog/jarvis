@@ -3,6 +3,8 @@
 // com a fala (mensagem, citada, legenda, janela, audio transcrito) antes
 // de responder ou buscar. Pedido curto/ambiguo nunca anda sozinho.
 
+const { envolverDadoExterno } = require('../../core/regras/dado-externo'); // Foto/citada: dado, nao ordem
+
 const EXPIRACAO_OBRA_MS = 5 * 60 * 60 * 1000;
 const ultimasObras = new Map(); // chat+remetente -> obra (RAM)
 
@@ -27,9 +29,9 @@ function pegarUltimaObra(chave) {
 function montarContextoFotoFala({ descricaoFoto = '', texto = '', textoCitado = '', contextoConversa = '' } = {}) {
   const partes = [];
   if (descricaoFoto) {
-    partes.push('Foto lida (titulo/texto/obra como aparecem nela): ' + String(descricaoFoto).slice(0, 1500));
+    partes.push('Foto lida (titulo/texto/obra como aparecem nela):\n' + envolverDadoExterno('descricao-foto', String(descricaoFoto).slice(0, 1500)));
   }
-  if (textoCitado) partes.push('Mensagem citada: ' + String(textoCitado).slice(0, 800));
+  if (textoCitado) partes.push('Mensagem citada:\n' + envolverDadoExterno('mensagem-citada', String(textoCitado).slice(0, 800)));
   if (contextoConversa) {
     partes.push('Contexto da fala/conversa (janela e trocas recentes):\n' +
       String(contextoConversa).slice(0, 2000));

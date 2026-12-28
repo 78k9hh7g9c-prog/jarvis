@@ -6,8 +6,11 @@
 // CLOUDFLARE_API_TOKEN. Sem os dois, gerarImagem rejeita com
 // codigo 'sem-config' e quem chama avisa honesto, sem inventar.
 
+const { juntarComTeto, conferirContentLength, normalizarLimiteBytes, ehArquivoGrandeDemais } = require('../servicos/download-limitado'); // Teto durante o download
+
 const MODELO = '@cf/black-forest-labs/flux-1-schnell';
 const TIMEOUT_MS = 60000;
+const LIMITE_BYTES_IMAGEM = 20 * 1024 * 1024; // Teto do corpo (binario ou JSON com base64)
 
 // Valor colado no .env pode vir com espacos ou aspas envolventes
 // ("valor" / 'valor'): limpa pra chave certa nao falhar por detalhe.
@@ -86,26 +89,66 @@ async function gerarImagem(prompt, opcoes = {}) {
 
   const tipo = String((resposta.headers && resposta.headers.get &&
     resposta.headers.get('content-type')) || '');
+  const limiteBytes = normalizarLimiteBytes(opcoes.limiteBytes, LIMITE_BYTES_IMAGEM);
+  // Corpo em fluxo com teto (content-length + contador), nunca
+  // arrayBuffer()/json() inteiro antes do limite. Sem body em fluxo
+  // (mock antigo de teste), cai no metodo pronto conferindo o tamanho.
+  async function lerCorpoComTeto() {
+    conferirContentLength(resposta.headers, limiteBytes);
+    if (resposta.body &&
+        (typeof resposta.body[Symbol.asyncIterator] === 'function' ||
+         typeof resposta.body.on === 'function')) {
+      return juntarComTeto(resposta.body, limiteBytes);
+    }
+    if (typeof resposta.arrayBuffer === 'function') {
+      return juntarComTeto(Buffer.from(await resposta.arrayBuffer()), limiteBytes);
+    }
+    if (typeof resposta.text === 'function') {
+      return juntarComTeto(Buffer.from(await resposta.text(), 'utf8'), limiteBytes);
+    }
+    return null;
+  }
+  let corpoBuffer;
+  try {
+    corpoBuffer = await lerCorpoComTeto();
+  } catch (e) {
+    if (ehArquivoGrandeDemais(e)) {
+      throw erroImagem('erro', 'imagem grande demais da Cloudflare (passa do limite)');
+    }
+    throw erroImagem('erro', 'falha de rede ao gerar imagem: ' + e.message);
+  }
   // Alguns modelos devolvem a imagem binaria direto; o schnell
   // devolve JSON com result.image em base64. Aceita os dois.
   if (resposta.ok && tipo.startsWith('image/')) {
-    const buffer = Buffer.from(await resposta.arrayBuffer());
+    const buffer = corpoBuffer || Buffer.alloc(0);
     if (!buffer.length) throw erroImagem('erro', 'imagem vazia da Cloudflare');
     return { buffer, mimetype: tipo.split(';')[0] };
   }
 
   let corpo = null;
-  try { corpo = await resposta.json(); } catch {}
+  if (corpoBuffer && corpoBuffer.length) {
+    try { corpo = JSON.parse(corpoBuffer.toString('utf8')); } catch {}
+  } else if (typeof resposta.json === 'function') {
+    try { corpo = await resposta.json(); } catch {}
+  }
   if (!resposta.ok || !corpo || corpo.success === false) {
     throw classificarErro(resposta.status, corpo);
   }
   const base64 = corpo.result && corpo.result.image;
   if (!base64) throw erroImagem('erro', 'resposta da Cloudflare sem imagem');
-  const buffer = Buffer.from(base64, 'base64');
-  if (!buffer.length) throw erroImagem('erro', 'imagem vazia da Cloudflare');
+  let buffer;
+  try {
+    buffer = await juntarComTeto(String(base64), limiteBytes);
+  } catch (e) {
+    if (ehArquivoGrandeDemais(e)) {
+      throw erroImagem('erro', 'imagem grande demais da Cloudflare (passa do limite)');
+    }
+    throw e;
+  }
+  if (!buffer || !buffer.length) throw erroImagem('erro', 'imagem vazia da Cloudflare');
   // FLUX schnell entrega JPEG no base64; PNG se a assinatura disser.
   const mimetype = buffer[0] === 0x89 && buffer[1] === 0x50 ? 'image/png' : 'image/jpeg';
   return { buffer, mimetype };
 }
 
-module.exports = { gerarImagem, configurada, limparValor, MODELO };
+module.exports = { gerarImagem, configurada, limparValor, MODELO, LIMITE_BYTES_IMAGEM };

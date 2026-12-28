@@ -2,6 +2,7 @@
 // Factual: consulta enriquecida, base refinada e fonte oficial do assunto.
 
 const { normalizarSemCorte } = require('../texto');
+const { envolverDadoExterno } = require('../regras/dado-externo'); // Material de fonte: dado, nao ordem
 
 function criarFluxoFactual(deps) {
   const { busca, refinadorMod, errosMod, cacheAssunto, pistas, assuntosMod, linguagensMod } = deps;
@@ -196,7 +197,7 @@ async function baseOficialPara(fonteOficial) {
     base,
     bloco: temBase
       ? '\n\nMaterial da fonte principal do assunto (' + fonteOficial.assunto + '):\n' +
-        base.blocoRefinado
+        envolverDadoExterno('material-fonte-oficial', base.blocoRefinado)
       : '',
     instrucao: assuntosMod.instrucaoPrecisao(fonteOficial, temBase)
   };

@@ -10,7 +10,8 @@ const { lerMensagem } = require('./whatsapp/leitor');
 const { orquestrar, iniciarAgenda, temPossivelComandoVozPara, temConfirmacaoLeituraPendente, registrarAudioRecente, registrarVideoRecente } = require('./core/orquestrador');
 const { registrarErro } = require('./servicos/erros');
 const logChamada = require('./core/log-chamada'); // Log console: numero + tipo + fim/erro
-const { enfileirar, jaProcessou } = require('./servicos/fila');
+const { enfileirar, jaProcessou, chavePessoa, verificarRateLimit, verificarReacao, estornarRateLimit, deveAvisarRateLimit, MENSAGEM_RATE_LIMIT } = require('./servicos/fila');
+const { ehDona: ehDonaPorIdentidade } = require('./core/regras/dona');
 
 // Memoria curta: janela situacional das 10 ultimas mensagens (so RAM).
 // Se falhar ao carregar, o bot segue sem ela em vez de cair.
@@ -28,6 +29,20 @@ process.on('uncaughtException', (e) => {
 process.on('unhandledRejection', (e) => {
   try { registrarErro('index-unhandledRejection', e, {}); } catch (e2) { console.error('[ERRO] ' + logChamada.sanitizarMotivoErro(e)); }
 });
+
+// Rate limit (item 6): excesso barrado antes de virar trabalho caro.
+// Aviso curto no maximo 1x por cooldown (pessoa e conversa); o resto
+// do flood cai em silencio, sem o aviso virar spam. Dona nunca chega
+// aqui: isenta no limitador e na fila.
+async function avisarRateLimit(sock, dados, msg, pessoa, motivo) {
+  console.log('[rate-limit] excesso barrado:', motivo);
+  if (!deveAvisarRateLimit({ pessoa, chatId: dados.chatId })) return;
+  try {
+    await sock.sendMessage(dados.chatId, { text: MENSAGEM_RATE_LIMIT }, { quoted: msg });
+  } catch (e) {
+    try { registrarErro('index-rate-limit-aviso', e, { chatId: dados.chatId }); } catch (e2) { console.error('[ERRO] ' + logChamada.sanitizarMotivoErro(e)); }
+  }
+}
 
 async function onMensagem(sock, msg) {
   try {
@@ -68,9 +83,24 @@ async function onMensagem(sock, msg) {
     // Não responde a mesma mensagem duas vezes, mesmo que o Baileys entregue duplicado.
     if (jaProcessou(dados.messageId)) return;
 
+    // Rate limit so DEPOIS da porta do grupo: grupo sem chamar ele
+    // continua silencio total e nao consome orcamento de ninguem.
+    // ehDona recalculado aqui porque os retornos soReagir do leitor
+    // nao trazem o campo (e a confirmacao de leitura pode reusar um).
+    const ehDona = dados.ehDona === true || ehDonaPorIdentidade({
+      remetente: dados.remetente,
+      remetenteAlt: dados.remetenteAlt,
+      participante: dados.participant,
+      participantAlt: dados.participantAlt
+    });
+    const pessoa = chavePessoa(dados);
+
     // Só reagir: terceira pessoa clara 🙂 ou so o nome/@ 🫶. Volta sem
-    // chamar o orquestrador e sem passar pela fila.
+    // chamar o orquestrador e sem passar pela fila. Reacao leve tem
+    // balde proprio bem folgado: nao consome o teto de trabalho caro
+    // nem e barrada por ele; flood de reacao cai em silencio.
     if (dados.soReagir) {
+      if (!verificarReacao({ pessoa, ehDona }).permitido) return;
       const inicioReacao = Date.now();
       const tipoReacao = dados.motivoReacao === 'citado-terceira-pessoa'
         ? 'citado sem chamar' : 'reacao';
@@ -104,16 +134,32 @@ async function onMensagem(sock, msg) {
       return;
     }
 
+    // Trabalho caro (orquestrador): teto por pessoa e global em
+    // janela deslizante, antes de enfileirar. Flood nao vira fila
+    // ilimitada de LLM/busca/download; dona isenta.
+    const limite = verificarRateLimit({ pessoa, ehDona });
+    if (!limite.permitido) {
+      await avisarRateLimit(sock, dados, msg, pessoa, limite.motivo);
+      return;
+    }
+
     // Fila por conversa: sequencial dentro da mesma conversa, paralelo entre conversas diferentes.
-    // Evita travar quando chegam 2 perguntas juntas.
-    enfileirar(dados.chatId, async () => {
+    // Evita travar quando chegam 2 perguntas juntas. Fila com limite
+    // de pendentes: cheia, o trabalho nao entra (null), a vaga do
+    // rate limit e estornada e vale o mesmo aviso com cooldown.
+    const enfileirado = enfileirar(dados.chatId, async () => {
       try {
         await orquestrar(sock, dados, msg);
       } catch (e) {
         try { registrarErro('index-onMensagem-fila', e, { chatId: dados.chatId }); } catch (e2) { console.error('[ERRO] ' + logChamada.sanitizarMotivoErro(e)); }
         // Não manda nada no WhatsApp aqui, o orquestrador já manda a frase genérica quando o erro é dele
       }
-    });
+    }, { isento: ehDona });
+    if (!enfileirado) {
+      estornarRateLimit(limite.registro);
+      await avisarRateLimit(sock, dados, msg, pessoa, 'fila-cheia');
+      return;
+    }
   } catch (e) {
     try { registrarErro('index-onMensagem', e, {}); } catch (e2) { console.error('[ERRO] ' + logChamada.sanitizarMotivoErro(e)); }
     // Não manda nada no WhatsApp aqui, o orquestrador já manda a frase genérica quando o erro é dele

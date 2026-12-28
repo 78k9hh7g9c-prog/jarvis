@@ -63,7 +63,10 @@ test('opiniao sem embasamento nao salva; com pesquisa e logica salva com fonte',
   const dir = pastaTemp();
   const fatos = criarFatos(path.join(dir, 'fatos.json'));
   const semBase = fatos.salvarFato('g', 'Platao defendia a teoria das ideias', {});
-  assert.strictEqual(semBase.ok, true); // afirmacao direta sem contradicao
+  // Brecha 11: afirmacao de terceiro sem contradicao tambem nao salva
+  // sem evidencia forte ou confirmacao da dona.
+  assert.strictEqual(semBase.ok, false);
+  assert.strictEqual(semBase.motivo, 'sem_evidencia_ou_confirmacao_dona');
 
   const opiniao = fatos.salvarFato('g2', 'eu acho que Aristoteles defendia as ideias porque sim', {});
   assert.strictEqual(opiniao.ok, false);

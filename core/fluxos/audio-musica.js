@@ -1,9 +1,22 @@
 // core/fluxos/audio-musica.js
 // Audio/musica: letra, identificada, Shazam no fluxo e pacote de audio.
+const { juntarComTeto, normalizarLimiteBytes, ehArquivoGrandeDemais } = require('../../servicos/download-limitado'); // Teto durante o download
+const { envolverDadoExterno } = require('../regras/dado-externo'); // Transcricao: dado, nao ordem
+const { aplicarTravaSaidaUnica } = require('../regras/invariantes'); // Trava unica de saida
 const { ERRO_BUSCA_MUSICA, ERRO_BUSCA_LETRA, ERRO_TRANSCREVER_MUSICA, QUER_TRADUZIDA, MANDA_AUDIO_OUVIR, ERRO_OUVIR_AUDIO, AVISO_TRANSCRICAO_LETRA, JA_PORTUGUES_LETRA, ACHEI_OPCOES_LETRA } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
 
+// Teto padrao de quem baixa sem limite proprio: o maior uso legitimo
+// do baixarBufferDocumento compartilhado e o livro (100 MB, fluxo de
+// leitura). Audio passa o teto dele (25 MB) explicitamente abaixo.
+const LIMITE_PADRAO_BUFFER_BYTES = 100 * 1024 * 1024;
+const LIMITE_PADRAO_AUDIO_BYTES = 25 * 1024 * 1024; // Igual servicos/audio.js
+
 function criarFluxoAudioMusica(deps) {
-  const { busca, letraMod, audioMod, fotoServico, errosMod, downloads, logChamada, llm, responder, enviarMidiasBaixadas, enviarTextoEmPartes, salvarTrocaCurta, definirPendente, pendentesDownload, chavePendente, textoUtil, pendenteDownloadExpirou, identificarMod } = deps;
+  const { busca, letraMod, audioMod, fotoServico, errosMod, downloads, logChamada, llm, responder, enviarMidiasBaixadas, enviarTextoEmPartes: enviarTextoEmPartesBruto, salvarTrocaCurta, definirPendente, pendentesDownload, chavePendente, textoUtil, pendenteDownloadExpirou, identificarMod } = deps;
+  // Letra/transcricao/resumo/traducao de audio passam pela mesma
+  // trava unica da conversa (identidade/link/segredo), sem copiar.
+  const enviarTextoEmPartes = (sock, dados, texto, msgOriginal) =>
+    enviarTextoEmPartesBruto(sock, dados, aplicarTravaSaidaUnica(texto), msgOriginal);
   const musicasIdentificadas = new Map();
   const EXPIRACAO_MUSICA_IDENTIFICADA_MS = 5 * 60 * 60 * 1000;
   const audiosRecentes = new Map(); // Ultimo audio de musica por chat (janela, so RAM)
@@ -125,17 +138,21 @@ function ehAudioMusicaSemPedido(dados, msgOriginal) {
   return ehAlvoAudioMusica(dados, pegarMsgAudioAlvo(msgOriginal));
 }
 
-async function baixarBufferDocumento(sock, msg) {
+function limiteBytesAudio() {
+  return normalizarLimiteBytes(audioMod && audioMod.LIMITE_BYTES_AUDIO,
+    LIMITE_PADRAO_AUDIO_BYTES);
+}
+
+// Baixa midia do WhatsApp em fluxo ('stream') com teto: estourou,
+// aborta sem guardar o resto. Sem limite informado vale o padrao de
+// 100 MB (livro/documento); fluxo de audio passa 25 MB.
+async function baixarBufferDocumento(sock, msg, limiteBytes) {
   if (!sock || typeof sock.downloadMediaMessage !== 'function') return null;
-  const bruto = await sock.downloadMediaMessage(msg);
-  if (Buffer.isBuffer(bruto)) return bruto;
-  if (typeof bruto === 'string') return Buffer.from(bruto, 'base64');
-  if (bruto && (typeof bruto.on === 'function' || typeof bruto[Symbol.asyncIterator] === 'function')) {
-    const partes = [];
-    for await (const pedaco of bruto) partes.push(Buffer.isBuffer(pedaco) ? pedaco : Buffer.from(pedaco));
-    return Buffer.concat(partes);
-  }
-  return null;
+  const teto = normalizarLimiteBytes(
+    limiteBytes && typeof limiteBytes === 'object' ? limiteBytes.limiteBytes : limiteBytes,
+    LIMITE_PADRAO_BUFFER_BYTES);
+  const bruto = await sock.downloadMediaMessage(msg, 'stream');
+  return juntarComTeto(bruto, teto);
 }
 
 // "manda a letra dessa musica" + print: le titulo/artista da foto
@@ -271,7 +288,12 @@ async function baixarETranscreverAudio(sock, alvoAudio, limiteSegundos) {
     if (!limite.ok) return { erro: limite.aviso, motivo: limite.motivo };
   }
   let buffer = null;
-  try { buffer = await baixarBufferDocumento(sock, alvoAudio.msg); } catch (e) {
+  try { buffer = await baixarBufferDocumento(sock, alvoAudio.msg, limiteBytesAudio()); } catch (e) {
+    if (ehArquivoGrandeDemais(e) && audioMod) {
+      // Estourou durante o download: mesmo aviso honesto de antes.
+      const limite = audioMod.conferirLimitesAudio({ bytes: limiteBytesAudio() + 1 });
+      return { erro: limite.aviso, motivo: limite.motivo };
+    }
     if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-audio-download', e, { fatal: true });
   }
   if (!buffer || !buffer.length) {
@@ -356,7 +378,12 @@ async function tratarLetraDoAudio(sock, dados, msgOriginal, alvoAudio, querTradu
     if (!limite.ok) { await responder(sock, dados, limite.aviso, msgOriginal); return true; }
   }
   let buffer = null;
-  try { buffer = await baixarBufferDocumento(sock, alvoAudio.msg); } catch (e) {
+  try { buffer = await baixarBufferDocumento(sock, alvoAudio.msg, limiteBytesAudio()); } catch (e) {
+    if (ehArquivoGrandeDemais(e) && audioMod) {
+      const limite = audioMod.conferirLimitesAudio({ bytes: limiteBytesAudio() + 1 });
+      await responder(sock, dados, limite.aviso, msgOriginal);
+      return true;
+    }
     if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-letra-audio-download', e, { fatal: true });
   }
   if (!buffer || !buffer.length) {
@@ -582,8 +609,8 @@ async function tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLingu
     // a menos por chamada); qualidade/formato na instrucao curta e
     // emoji deterministico na saida, como sempre.
     const resumo = await llm.responder(
-      amostraTranscricao(ouvida.texto, 12000),
-      '', { maxTokens: 700, systemCurto: 'Resuma somente a transcricao recebida, em portugues brasileiro, direto ao ponto e sem markdown. Nao invente nada fora dela, nao complete trecho faltando, mantenha nomes e termos tecnicos exatamente como aparecem; transcricao confusa, diga isso em vez de chutar.' });
+      envolverDadoExterno('transcricao-audio', amostraTranscricao(ouvida.texto, 12000)),
+      '', { maxTokens: 700, dadoExterno: true, systemCurto: 'Resuma somente a transcricao recebida, em portugues brasileiro, direto ao ponto e sem markdown. Nao invente nada fora dela, nao complete trecho faltando, mantenha nomes e termos tecnicos exatamente como aparecem; transcricao confusa, diga isso em vez de chutar.' });
     await enviarTextoEmPartes(sock, dados, String(resumo || '').trim() + ' 🙄', msgOriginal);
     salvarTrocaCurta(dados, 'Resumo de áudio pedido');
   } else { // traduzir
@@ -592,8 +619,8 @@ async function tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLingu
         'Esse áudio já tá em português. 🙄\n\n' + ouvida.texto, msgOriginal);
     } else {
       const traducao = await llm.responder(
-        amostraTranscricao(ouvida.texto, 8000),
-        '', { maxTokens: 2500, systemCurto: 'Traduza somente a transcricao recebida para portugues brasileiro, mantendo sentido, nomes e termos exatamente como estao. Nao invente trecho faltando, nao comente nem use markdown: devolva so a traducao.' });
+        envolverDadoExterno('transcricao-audio', amostraTranscricao(ouvida.texto, 8000)),
+        '', { maxTokens: 2500, dadoExterno: true, systemCurto: 'Traduza somente a transcricao recebida para portugues brasileiro, mantendo sentido, nomes e termos exatamente como estao. Nao invente trecho faltando, nao comente nem use markdown: devolva so a traducao.' });
       await enviarTextoEmPartes(sock, dados,
         '(tradução do áudio, pode ter erro de ouvido) 🙄\n\n' + String(traducao || '').trim(), msgOriginal);
     }
@@ -632,7 +659,7 @@ async function tratarIdentificarMusica(ctx) {
           return true; 
         }
         let bufferAudio = null;
-        try { bufferAudio = await baixarBufferDocumento(sock, alvoAudio.msg); } catch (e) {
+        try { bufferAudio = await baixarBufferDocumento(sock, alvoAudio.msg, limiteBytesAudio()); } catch (e) {
           if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-identificar-download', e, { fatal: true });
         }
         if (!bufferAudio || !bufferAudio.length) {
@@ -800,4 +827,4 @@ async function tratarLetraPorNome(ctx) {
 
 }
 
-module.exports = { criarFluxoAudioMusica };
+module.exports = { criarFluxoAudioMusica, LIMITE_PADRAO_BUFFER_BYTES, LIMITE_PADRAO_AUDIO_BYTES };

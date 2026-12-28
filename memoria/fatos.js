@@ -1,7 +1,8 @@
 // memoria/fatos.js
 // Memoria de fatos: dono da verdade e da disputa do grupo.
-// So FATO aprovado salva. Opiniao so vira fato com embasamento nas pesquisas
-// do bot (ver se bate) E na logica dele; o que salva e a afirmacao confirmada,
+// So FATO aprovado salva: afirmacao de terceiro (com ou sem contradicao)
+// so com embasamento nas pesquisas do bot (ver se bate) E na logica dele,
+// ou com confirmacao da dona; o que salva e a afirmacao confirmada,
 // com a evidencia registrada. Contradicao sem embasamento abre disputa:
 // questiona ate fechar, 5h sem continuacao expira, 15 perguntas descarta.
 // Correcao resolvida troca o fato e devolve avisoParaDona (quem avisa no PV
@@ -21,7 +22,10 @@ const MAX_HISTORICO_CORRECOES = 20;
 // Sem os dois, opiniao nao vira fato e contradicao nao troca fato sozinha.
 function avaliarEvidencia(contexto = {}) {
   const ev = contexto.evidencia || {};
-  const fontes = Array.isArray(ev.fontes) ? ev.fontes.filter(Boolean) : [];
+  const fontes = [
+    ...(Array.isArray(ev.fontes) ? ev.fontes.filter(Boolean) : []),
+    ...(contexto.fonte ? [contexto.fonte] : [])
+  ];
   const pesquisaConfirma = ev.pesquisaConfirma === true && fontes.length > 0;
   const logicaConfirma = ev.logicaConfirma === true;
   return {
@@ -120,8 +124,20 @@ function criarFatos(caminho) {
     };
   }
 
+  // Dona falando ou confirmando: booleano ja verificado por quem
+  // chama (core/regras/dona.js:ehDona), nunca nome de exibicao.
+  function confirmadoPelaDona(contexto = {}) {
+    return contexto.ehDona === true || contexto.confirmacaoDona === true ||
+      contexto.confirmadoPelaDona === true;
+  }
+
   // Registra candidato a fato. contexto: { quemFalou, temaSugerido,
-  // evidencia: { pesquisaConfirma, logicaConfirma, fontes, resumo } }
+  // ehDona/confirmacaoDona, evidencia: { pesquisaConfirma,
+  // logicaConfirma, fontes, resumo } }
+  // Brecha 11: afirmacao de terceiro SEM contradicao tambem nao vira
+  // fato aprovado sozinha: precisa evidencia forte (pesquisa+logica
+  // com fonte) ou confirmacao da dona. Com contradicao, a disputa
+  // existente segue igual; correcao da dona troca direto.
   function salvarFato(grupoId, texto, contexto = {}) {
     if (!grupoId) return { ok: false, motivo: 'sem_grupoId' };
     const textoLimpo = String(texto || '').trim().slice(0, 2000);
@@ -140,16 +156,18 @@ function criarFatos(caminho) {
     }
 
     const contradicao = grupo.fatos.find((f) => textoUtil.temContradicao(f.texto, textoLimpo));
+    const daDona = confirmadoPelaDona(contexto);
 
-    // Contradicao com embasamento de pesquisa + logica: corrige sozinho e avisa.
-    if (contradicao && evidencia.forte) {
+    // Contradicao com embasamento de pesquisa + logica, ou correcao
+    // da dona: corrige e avisa (disputa nao abre contra a dona).
+    if (contradicao && (evidencia.forte || daDona)) {
       const resultado = aplicarCorrecao(grupo, contradicao.texto, textoLimpo, contexto, evidencia, agora, 0);
       salvar(dados);
       return { ...resultado, autoCorrigido: true };
     }
 
     // Opiniao sem embasamento completo nunca salva; questiona.
-    if (textoUtil.eOpiniao(textoLimpo) && !evidencia.forte) {
+    if (textoUtil.eOpiniao(textoLimpo) && !evidencia.forte && !daDona) {
       if (limpou) salvar(dados);
       const q = questionarOpiniao(textoLimpo);
       return { ok: false, motivo: 'opiniao_sem_embasamento', eOpiniao: true, pergunta: q.pergunta };
@@ -186,6 +204,17 @@ function criarFatos(caminho) {
         pergunta: disputa.ultimaPergunta,
         antigo: contradicao.texto,
         novo: textoLimpo
+      };
+    }
+
+    // Sem contradicao nao e salvo automatico: terceiro sem evidencia
+    // forte e sem confirmacao da dona nao vira fato aprovado.
+    if (!evidencia.forte && !daDona) {
+      if (limpou) salvar(dados);
+      return {
+        ok: false,
+        motivo: 'sem_evidencia_ou_confirmacao_dona',
+        pergunta: 'Onde voce viu isso. Tem fonte ou exemplo. Como voce chegou nisso.'
       };
     }
 
@@ -307,7 +336,9 @@ function criarFatos(caminho) {
 
     // Fecha com embasamento: pesquisa confirmou E (logica do bot confirmou
     // ou o argumento da pessoa fechou). Forma do argumento sozinha nao basta.
-    const logicaFechou = evidencia.pesquisaConfirma && (evidencia.logicaConfirma || argumentoCompleto);
+    // Dona confirmando na disputa tambem fecha (correcao dela preservada).
+    const logicaFechou = confirmadoPelaDona(contexto) ||
+      (evidencia.pesquisaConfirma && (evidencia.logicaConfirma || argumentoCompleto));
     if (logicaFechou) {
       const perguntasFeitas = disputa.perguntasFeitas;
       grupo.disputas = grupo.disputas.filter((d) => d !== disputa);

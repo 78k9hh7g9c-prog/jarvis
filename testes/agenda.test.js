@@ -83,14 +83,15 @@ test('terceiro pede, dona aprova citando o aviso', async () => {
   assert.ok(codigo);
 });
 
-test('terceiro pede, dona recusa e nada guarda', async () => {
-  const { fluxo, ctx } = montar();
+test('terceiro pede, dona recusa citando o aviso e nada guarda', async () => {
+  const { fluxo, avisosDona, ctx } = montar();
   await fluxo.tratarAgenda(ctx({
     texto: 'toda segunda as 9h posta nesse grupo sobre gatos',
     ehDona: false, remetente: 'terceiro', nomeRemetente: 'Ana'
   }));
   await fluxo.tratarAgenda(ctx({
-    texto: 'nao', ehGrupo: false, chatId: 'dona@s.whatsapp.net'
+    texto: 'nao', ehGrupo: false, chatId: 'dona@s.whatsapp.net',
+    textoCitado: avisosDona[0], respondeuBot: true
   }));
   assert.equal(fluxo.carregar().agendas.length, 0);
   assert.equal(fluxo.carregar().pendentesAprovacao.length, 0);

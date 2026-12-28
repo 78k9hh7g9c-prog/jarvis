@@ -9,6 +9,7 @@ const downloads = require('./downloads');
 const { registrarErro } = require('./erros');
 const { chamarGroqChat, chamarGroqTranscricao } = require('../core/llm'); // Cliente Groq unico (fila dinamica por folga)
 const { normalizarTexto, semNomeBot, NOME_BOT_COM_DIGITOS } = require('../core/texto'); // Nome do bot mora em core/texto.js
+const { INSTRUCAO_DADO_EXTERNO, envolverDadoExterno } = require('../core/regras/dado-externo'); // Letra: dado, nao ordem
 const { ERRO_TRANSCREVER_MUSICA } = require('../core/conversa/mensagens'); // Mensagens prontas num lugar so
 
 const TAMANHO_MAX_AUDIO = 25 * 1024 * 1024; // Limite de upload da transcricao
@@ -169,9 +170,10 @@ async function traduzirParaPortugues(texto, titulo) {
             'titulo ja em portugues ou nome proprio fica como esta). Depois uma linha em branco ' +
             'e a traducao da letra, verso a verso, mantendo as quebras de linha e os blocos. ' +
             'Traduza SOMENTE o texto recebido. Nao invente verso que nao esta no texto, ' +
-            'nao complete trecho faltando, nao comente e nao repita o titulo no corpo.'
+            'nao complete trecho faltando, nao comente e nao repita o titulo no corpo. ' +
+            INSTRUCAO_DADO_EXTERNO
         },
-        { role: 'user', content: (titulo ? 'TITULO_ORIGINAL: ' + titulo + '\n\nLETRA:\n' : '') + texto }
+        { role: 'user', content: (titulo ? 'TITULO_ORIGINAL:\n' + envolverDadoExterno('titulo-musica', titulo) + '\n\nLETRA:\n' : 'LETRA:\n') + envolverDadoExterno('letra-musica', texto) }
       ]
     },
     mensagens: {
