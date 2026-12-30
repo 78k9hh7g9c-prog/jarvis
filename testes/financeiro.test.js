@@ -93,6 +93,17 @@ test('janela das 10: seguimento curto herda o ativo, sem janela nao inventa', ()
   assert.strictEqual(classificarFinanceiro('beleza, obrigado', { contextoRecente: contexto }).financeiro, false);
 });
 
+test('musica precede financeiro: titulo com e nao herda DIA da janela', () => {
+  const contexto = 'cotacao do dia hoje bolsa preco';
+  for (const frase of ['Musica deus e eu', 'baixa a musica deus e eu', 'letra de deus e eu', 'manda a musica do dia']) {
+    assert.strictEqual(classificarFinanceiro(frase, { contextoRecente: contexto }).financeiro, false, frase);
+  }
+  // dia palavra comum: so com contexto bolsa/cotacao explicito na frase
+  assert.strictEqual(classificarFinanceiro('como foi o dia hoje?').financeiro, false);
+  assert.strictEqual(classificarFinanceiro('cotacao do DIA na bolsa').financeiro, true);
+  assert.strictEqual(classificarFinanceiro('quanto tá a PETR4?').financeiro, true);
+});
+
 test('escopo compra/venda: bloqueia opiniao, nao bloqueia preco nem analise', () => {
   const bloqueia = [
     'Jarvis, devo comprar PETR4?',

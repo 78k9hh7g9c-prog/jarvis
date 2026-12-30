@@ -88,7 +88,11 @@ function candidatosNoTexto(texto) {
   for (const [nome, simbolo] of Object.entries(ACOES_EUA)) {
     if (cercado.includes(' ' + nome + ' ')) {
       // "dia" e "meta"/"google" sao palavras comuns: exigem contexto.
-      if (['dia', 'meta', 'google', 'visa', 'apple'].includes(nome) &&
+      // "dia" e palavra comum: so vira ETF com bolsa/cotacao/preco/acao
+      // explicito na frase, nunca por variacao solta ("o dia subiu"?).
+      if (nome === 'dia' &&
+          !/\b(bolsa|cotacao|preco|acao|acoes|etf|dow jones|ticker|papel|mercado financeiro)\b/.test(t)) continue;
+      if (['meta', 'google', 'visa', 'apple'].includes(nome) &&
           !contemAlgum(t, SINAIS_MERCADO) && !contemAlgum(t, SINAIS_PRECO) &&
           !contemAlgum(t, SINAIS_VARIACAO)) continue;
       adicionar({ tipo: 'eua', simbolo, nome: nome === simbolo.toLowerCase() ? simbolo : nome });
@@ -159,6 +163,13 @@ function classificarFinanceiro(texto, opcoes = {}) {
   };
   if (!t) return vazio;
 
+  // Pedido de musica/letra/baixa precede financeiro: titulo de musica
+  // ("Musica deus e eu") nunca herda ativo da janela nem vira cotacao.
+  if (/\b(musica|letra|baixa|baixar|download|toca|tocar|ouvir|escuta)\b/.test(t) &&
+      !/\b(cotacao|bolsa|preco da acao|acao da|etf)\b/.test(t)) {
+    return { ...vazio, motivo: 'pedido de musica precede financeiro' };
+  }
+
   const typo = detectarTickerComTypo(bruto);
   let ativos = candidatosNoTexto(bruto);
   const temPreco = contemAlgum(t, SINAIS_PRECO);
@@ -191,7 +202,8 @@ function classificarFinanceiro(texto, opcoes = {}) {
   // Com token tipo ticker na mensagem, nunca herda.
   let herdouContexto = false;
   if (!ativos.length && !typo && contexto && perguntaCurta &&
-      (temPreco || temVariacao || periodo || temNoticia || /\b(e|agora|hoje|ontem)\b/.test(t))) {
+      (temPreco || temVariacao || periodo || temNoticia ||
+       /^(e )?(agora|hoje|ontem|na semana|no mes|no ano)\b/.test(t))) {
     const doContexto = candidatosNoTexto(opcoes.contextoRecente || '');
     if (doContexto.length) { ativos = doContexto.slice(0, 1); herdouContexto = true; }
   }
