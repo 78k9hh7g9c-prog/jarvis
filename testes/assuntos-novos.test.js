@@ -12,7 +12,8 @@ const assuntoDe = (t) => {
 };
 
 test('pastas novas: cada assunto cai na sua pasta', () => {
-  assert.equal(assuntoDe('qual a dose desse remedio na bula?'), 'saude');
+  assert.equal(assuntoDe('qual a dose desse remedio na bula?'), 'medicina'); // clinico e medicina/ desde 2026-12-31
+  assert.equal(assuntoDe('quando comeca a campanha de vacinacao no SUS?'), 'saude');
   assert.equal(assuntoDe('quais as ultimas noticias de hoje?'), 'noticias');
   assert.equal(assuntoDe('qual a capital do Para e quantos habitantes tem?'), 'geografia');
   assert.equal(assuntoDe('quando foi a proclamacao da republica na historia do Brasil?'), 'historia');
@@ -28,9 +29,9 @@ test('pastas novas: vizinhas nao sao sequestradas', () => {
 });
 
 test('pastas novas: precisao carimbada por assunto', () => {
-  const saude = assuntos.saude.detectar('dose do remedio', {});
-  assert.ok(saude.precisao.naoAfirmarSemBase.join(' ').includes('dose'));
-  assert.ok(saude.dominios.includes('anvisa.gov.br'));
+  const saude = assuntos.saude.detectar('campanha de vacinacao', {});
+  assert.ok(saude.precisao.conferir.join(' ').includes('campanha'));
+  assert.ok(saude.dominios.includes('saude.gov.br'));
   const clima = assuntos.clima.detectar('vai chover hoje?', {});
   assert.ok(clima.dominios.includes('inmet.gov.br'));
   assert.ok(clima.precisao.conferir.join(' ').includes('perguntar qual cidade'));

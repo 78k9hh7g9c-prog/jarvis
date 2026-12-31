@@ -5,7 +5,7 @@
 // nos locais certos do assunto, nao de memoria nem de blog aleatorio.
 //
 // Todo assunto mora aqui dentro:
-// - tecnologia/, conscienciologia/, ecologia/, direito/, ciencias/, saude/, clima/, esporte/, geografia/, historia/, noticias/ (fonte oficial primeiro)
+// - tecnologia/, conscienciologia/, ecologia/, direito/, ciencias/, medicina/ (clinico), saude/ (publica/prevencao), clima/, esporte/, geografia/, historia/, noticias/ (fonte oficial primeiro)
 // - entretenimento/ (obra: TVMaze/AniList/TMDB, cascata propria)
 // - financeiro/ (cotacao: brapi/Twelve/CoinGecko/BCB/AwesomeAPI)
 // - gerais/ (fontes gerais, ultimo degrau)
@@ -17,6 +17,7 @@ const conscienciologia = require('./conscienciologia');
 const ecologia = require('./ecologia');
 const direito = require('./direito');
 const ciencias = require('./ciencias');
+const medicina = require('./medicina');
 const saude = require('./saude');
 const clima = require('./clima');
 const esporte = require('./esporte');
@@ -28,13 +29,14 @@ const gerais = require('./gerais');
 // Ordem de roteamento: assunto nomeado especifico primeiro.
 // gerais/ e o ultimo degrau: assunto sem pasta, ou pasta propria
 // que nao achou base, cai nas fontes gerais.
-const PASTAS = [conscienciologia, tecnologia, direito, saude, clima, esporte, geografia, historia, ciencias, ecologia, noticias];
+const PASTAS = [conscienciologia, tecnologia, direito, medicina, saude, clima, esporte, geografia, historia, ciencias, ecologia, noticias];
 const NOME_PASTA = new Map([
   [conscienciologia, 'conscienciologia'],
   [tecnologia, 'tecnologia'],
   [ecologia, 'ecologia'],
   [direito, 'direito'],
   [ciencias, 'ciencias'],
+  [medicina, 'medicina'],
   [saude, 'saude'],
   [clima, 'clima'],
   [esporte, 'esporte'],
@@ -105,5 +107,5 @@ function instrucaoPrecisao(info, temBase) {
 module.exports = {
   PASTAS, PASTA_GERAIS, ASSUNTOS_COM_DONO_PROPRIO,
   detectarAssunto, buscarFontePrincipal, buscarFontesGerais,
-  instrucaoPrecisao, tecnologia, conscienciologia, ecologia, direito, ciencias, saude, clima, esporte, geografia, historia, noticias, gerais
+  instrucaoPrecisao, tecnologia, conscienciologia, ecologia, direito, ciencias, medicina, saude, clima, esporte, geografia, historia, noticias, gerais
 };

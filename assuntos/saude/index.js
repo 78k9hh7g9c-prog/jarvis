@@ -1,24 +1,36 @@
 // assuntos/saude/index.js
-// Pasta do assunto SAUDE: Ministerio da Saude, Anvisa, Fiocruz, PubMed/SciELO. Nunca dose sem bula/fonte; nao diagnostica.
+// Pasta do assunto SAUDE PUBLICA/PREVENCAO: Ministerio da Saude,
+// Anvisa, Fiocruz, SUS, vacina/campanha, prevencao e vigilancia.
+// Doenca/tratamento/exame/especialidade e medicina/ (desde
+// 2026-12-31, pedido de Lu); aqui nao duplica o clinico.
 
 const { normalizarSemCorte } = require('../../core/texto');
 const { comTeto } = require('../../apis/fontes/auxiliares');
 
 const PRECISAO = {
-  conferir: ['sintoma/doenca/remedio exato como na fonte oficial', 'dose/posologia SO se literal na bula/fonte oficial, com faixa etaria/contexto', 'data/atualizacao da orientacao oficial'],
-  naoAfirmarSemBase: ['dose/posologia sem bula', 'diagnostico', 'tratamento garantido', 'efeito de remedio sem fonte'],
-  cascata: ['Ministerio da Saude / gov.br', 'Anvisa (bula)', 'Fiocruz', 'PubMed/SciELO', 'busca factual geral', 'Wikipedia (reserva)']
+  conferir: [
+    'programa/campanha/calendario oficial exato como na fonte (Ministerio da Saude/SUS/Fiocruz), com data e publico-alvo',
+    'orientacao de prevencao como na fonte oficial, sem transformar em tratamento individual',
+    'data/atualizacao da orientacao oficial'
+  ],
+  naoAfirmarSemBase: [
+    'data de campanha sem fonte oficial', 'publico-alvo de vacina sem calendario oficial',
+    'diagnostico', 'dose/posologia sem bula', 'tratamento garantido'
+  ],
+  cascata: ['Ministerio da Saude / gov.br', 'Fiocruz', 'Anvisa (alerta/recolhimento)', 'SUS (programa oficial)', 'busca factual geral', 'Wikipedia (reserva)']
 };
 
-const DOMINIOS_OFICIAIS = ['gov.br', 'saude.gov.br', 'anvisa.gov.br', 'fiocruz.br', 'pubmed.ncbi.nlm.nih.gov', 'scielo.br', 'edu.br'];
-const RE_FORTE = /\b(saude|doenca|sintoma|sintomas|remedio|medicamento|dose|posologia|bula|vacina|vacinacao|febre|gripe|dengue|covid|diabetes|hipertensao|pressao alta|colesterol|anvisa|fiocruz|ministerio da saude|sus|exame de sangue|tratamento|antibiotico)\b/;
+const DOMINIOS_OFICIAIS = ['gov.br', 'saude.gov.br', 'anvisa.gov.br', 'fiocruz.br', 'edu.br'];
+// So saude publica/prevencao. Sinal clinico (sintoma, tratamento,
+// dose, exame, especialidade) roteia antes pra medicina/.
+const RE_FORTE = /\b(saude publica|prevencao|prevenir|vacina|vacinas|vacinacao|calendario de vacinacao|campanha|sus|ministerio da saude|fiocruz|vigilancia sanitaria|vigilancia epidemiologica|saneamento|surto|epidemia|pandemia|anvisa|saude)\b/;
 
 function detectar(texto, contexto = {}) {
   const junto = [texto, contexto.citada || '', contexto.assunto || ''].join('\n');
   const norm = normalizarSemCorte(junto);
   if (!RE_FORTE.test(norm)) return null;
   let consulta = String(texto || contexto.assunto || 'saude').trim();
-  consulta += ' Ministerio da Saude Anvisa Fiocruz';
+  consulta += ' Ministerio da Saude Fiocruz SUS';
   return {
     assunto: 'saude',
     consulta: consulta.slice(0, 200),
