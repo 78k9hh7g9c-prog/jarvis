@@ -24,12 +24,21 @@ const esporte = require('./esporte');
 const geografia = require('./geografia');
 const historia = require('./historia');
 const noticias = require('./noticias');
+const educacao = require('./educacao');
+const animaisVeterinaria = require('./animais-veterinaria');
+const psicologia = require('./psicologia');
+const servicosPublicos = require('./servicos-publicos');
+const culinaria = require('./culinaria');
 const gerais = require('./gerais');
 
 // Ordem de roteamento: assunto nomeado especifico primeiro.
 // gerais/ e o ultimo degrau: assunto sem pasta, ou pasta propria
 // que nao achou base, cai nas fontes gerais.
-const PASTAS = [conscienciologia, tecnologia, direito, medicina, saude, clima, esporte, geografia, historia, ciencias, ecologia, noticias];
+// Psicologia antes de medicina (psiquiatria/transtorno), animais
+// antes de ecologia/medicina (pet doente), educacao/servicos
+// antes de direito (edital/beneficio); lei/tramitacao segue direito
+// pelas guardas internas. Culinaria por ultimo, antes de noticias.
+const PASTAS = [conscienciologia, tecnologia, psicologia, animaisVeterinaria, educacao, servicosPublicos, direito, medicina, saude, clima, esporte, geografia, historia, ciencias, ecologia, culinaria, noticias];
 const NOME_PASTA = new Map([
   [conscienciologia, 'conscienciologia'],
   [tecnologia, 'tecnologia'],
@@ -42,7 +51,12 @@ const NOME_PASTA = new Map([
   [esporte, 'esporte'],
   [geografia, 'geografia'],
   [historia, 'historia'],
-  [noticias, 'noticias']
+  [noticias, 'noticias'],
+  [educacao, 'educacao'],
+  [animaisVeterinaria, 'animais-veterinaria'],
+  [psicologia, 'psicologia'],
+  [servicosPublicos, 'servicos-publicos'],
+  [culinaria, 'culinaria']
 ]);
 const PASTA_GERAIS = gerais;
 
@@ -107,5 +121,5 @@ function instrucaoPrecisao(info, temBase) {
 module.exports = {
   PASTAS, PASTA_GERAIS, ASSUNTOS_COM_DONO_PROPRIO,
   detectarAssunto, buscarFontePrincipal, buscarFontesGerais,
-  instrucaoPrecisao, tecnologia, conscienciologia, ecologia, direito, ciencias, medicina, saude, clima, esporte, geografia, historia, noticias, gerais
+  instrucaoPrecisao, tecnologia, conscienciologia, ecologia, direito, ciencias, medicina, saude, clima, esporte, geografia, historia, noticias, educacao, animaisVeterinaria, psicologia, servicosPublicos, culinaria, gerais
 };

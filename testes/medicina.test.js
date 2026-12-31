@@ -38,7 +38,7 @@ test('medicina: vizinhas nao sao sequestradas', () => {
   assert.equal(assuntoDe('o que e fotossintese?'), null);
   assert.equal(assuntoDe('qual a capital do Para?'), 'geografia');
   assert.equal(assuntoDe('quando e o proximo jogo do brasileirao?'), 'esporte');
-  assert.equal(assuntoDe('meu cachorro esta com febre, levo no veterinario?'), null);
+  assert.equal(assuntoDe('meu cachorro esta com febre, levo no veterinario?'), 'animais-veterinaria');
   assert.equal(assuntoDe('bom dia pessoal'), null);
 });
 
