@@ -115,6 +115,18 @@ function lerMensagem(sock, msg, opcoes = {}) {
   const pushName = msg.pushName || ''; // Nome de exibicao de quem enviou
   const encaminhada = ehEncaminhada(msg.message || {}); // Etiqueta "Encaminhada" do WhatsApp
   const m = desembruhar(msg.message || {}); // Conteudo desembrulhado
+
+  // Protocolo/sistema nao e conversa: fixar (pinInChatMessage),
+  // reagir, editar/apagar (protocolMessage), stub de sistema e
+  // qualquer tipo sem conteudo que ele saiba ler calam no PV e no
+  // grupo, nem janela alimentam. Era o pin no PV virando saudacao
+  // repetida: texto vazio no PV conta como chamado.
+  const temConteudoLegivel = !!(
+    (typeof m.conversation === 'string' && m.conversation.trim()) ||
+    m.extendedTextMessage || m.imageMessage || m.videoMessage ||
+    m.audioMessage || m.documentMessage || m.stickerMessage
+  );
+  if (!temConteudoLegivel) return null;
   const textoBruto = extrairTextoDeConteudo(m); // Texto como veio (mencao vem como @<digitos>)
   const textoCitadoBruto = extrairTextoCitado(m); // Texto citado como veio
 
