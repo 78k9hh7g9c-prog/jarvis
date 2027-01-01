@@ -185,7 +185,7 @@ function criarFluxoResumoVideo(deps) {
   async function baixarAcaoVideo(sock, dados, msgOriginal, acao, link, alvo) {
     if (link) {
       const resDl = downloads
-        ? await downloads.processarDownload('baixa ' + acao + ' ' + link, '')
+        ? await downloads.processarDownload('baixa ' + acao + ' ' + link, '', { tipoPreferido: acao })
         : null;
       if (resDl && resDl.caminho && enviarMidiasBaixadas) {
         await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal);

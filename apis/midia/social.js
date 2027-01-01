@@ -21,6 +21,7 @@ const { extrairIdYouTube, criarItemMidia } = require('./youtube');
 // (o padrao antigo, /json de outra API, devolve 404 does-not-exist).
 const HOST_TUDO_EM_UM = 'instagram-tiktok-youtube-downloader.p.rapidapi.com';
 const URL_TIKTOK_PADRAO = 'https://' + HOST_TUDO_EM_UM + '/fetch';
+const URL_FETCH_TUDO_EM_UM = URL_TIKTOK_PADRAO; // /fetch generico: TikTok e reserva do Instagram
 
 // Limpa parametros de rastreamento ou consulta de URLs de midia
 function limparLinkSocial(link) {
@@ -328,6 +329,7 @@ async function tentarDestinoSocial(destino, urlLimpa, videoIdYt, preferenciaTipo
           endpointNaoExiste = true; // Caminho nao existe nesse host (par desencontrado)
         }
         ultimoErro = new Error('API social retornou HTTP ' + resp.status); // Registra falha HTTP
+        ultimoErro.statusHttp = resp.status; // Causa pra quem decide fallback/erro honesto
         continue; // Tenta proximo formato
       }
 
@@ -394,6 +396,20 @@ async function consultarMidiaSocial(link, preferenciaTipo = '') {
     const padrao = { host: HOST_TUDO_EM_UM, url: URL_TIKTOK_PADRAO };
     console.log('[MIDIA] tiktok endpoint do .env nao existe, caindo pro padrao ' + descreverDestinoLog(padrao.host, padrao.url));
     const segunda = await tentarDestinoSocial(padrao, urlLimpa, videoIdYt, preferenciaTipo, apiKey);
+    if (segunda.resultado) return segunda.resultado;
+    throw segunda.erro;
+  }
+
+  // Instagram com a API principal falhando: cai pro /fetch da
+  // tudo-em-um ja assinada (mesma reserva do TikTok), uma chamada
+  // GET so. Cota (429) nao tenta de novo: so amplificaria o gasto.
+  const ehInstagram = urlLimpa.toLowerCase().includes('instagram.com');
+  const jaEhFetch = destino.host === HOST_TUDO_EM_UM && destino.url === URL_FETCH_TUDO_EM_UM;
+  const statusErro = primeira.erro && primeira.erro.statusHttp;
+  if (ehInstagram && !jaEhFetch && statusErro !== 429) {
+    const reserva = { host: HOST_TUDO_EM_UM, url: URL_FETCH_TUDO_EM_UM };
+    console.log('[MIDIA] instagram API principal falhou, caindo pra reserva ' + descreverDestinoLog(reserva.host, reserva.url));
+    const segunda = await tentarDestinoSocial(reserva, urlLimpa, videoIdYt, preferenciaTipo, apiKey);
     if (segunda.resultado) return segunda.resultado;
     throw segunda.erro;
   }

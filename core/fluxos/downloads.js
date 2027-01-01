@@ -49,7 +49,7 @@ async function tratarPendentesDownload(ctx) {
         apagarPendente(pendentesDownload, chave); // Consome pendente de formato
         try {
           const textoParaBaixar = 'baixa ' + formatoEscolhido + ' ' + linkAlvo; // Monta comando com formato definido
-          const resDl = downloads ? await downloads.processarDownload(textoParaBaixar, '') : null; // Executa download
+          const resDl = downloads ? await downloads.processarDownload(textoParaBaixar, '', { tipoPreferido: formatoEscolhido }) : null; // Executa download
           if (resDl && resDl.caminho) {
             await enviarMidiasBaixadas(sock, dados, resDl, msgOriginal); // Envia cada arquivo no tipo certo (album inteiro)
             await concluirAmpulheta(); // Finaliza ampulheta

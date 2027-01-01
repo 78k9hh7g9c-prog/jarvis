@@ -85,8 +85,15 @@ function limparNome(texto) {
 
 // Pediu audio/musica? "som" solto conta ("baixa o som disso" e
 // audio, nao pergunta de formato); "so o som" ja cai no mesmo termo.
+// URL nao e intencao: "/reel/" ou "/musica/" dentro do link nao
+// contam como sinal (print 2027-01-01: "baixa musica <reel>" virava
+// ambiguo e nao baixava nada). Sinal so fora da URL.
+function semUrls(texto) {
+  return String(texto || '').replace(/https?:\/\/\S+/gi, ' ');
+}
+
 function ehMusica(texto) {
-  const t = normalizarTexto(texto); // Minusculas sem acento: musica/audio casam com e sem acento
+  const t = normalizarTexto(semUrls(texto)); // Minusculas sem acento: musica/audio casam com e sem acento
   return /\b(musica|mp3|audio|som)\b/.test(t); // Checa termos de audio com fronteira de palavra
 }
 
@@ -94,7 +101,7 @@ function ehMusica(texto) {
 // nao pergunta de formato; "baixa a musica <shorts>" continua
 // ambiguo porque os dois sinais aparecem).
 function ehVideo(texto, link = '') {
-  const t = normalizarTexto(texto); // Minusculas sem acento: video casa com e sem acento
+  const t = normalizarTexto(semUrls(texto)); // Minusculas sem acento: video casa com e sem acento
   const temShortNaUrl = /youtube\.com\/shorts\//i.test(String(link || '')); // Checa se a URL e um YouTube Shorts
   return /\b(video|mp4|clipe|reel|reels|shorts)\b/.test(t) || temShortNaUrl;
 }

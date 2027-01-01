@@ -280,6 +280,19 @@ function criarIdPasta() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; // Combina timestamp e sufixo aleatorio
 }
 
+// Erro de download dito pela causa conhecida, sem culpar o link
+// quando quem falhou foi a API. Sem detalhe interno nem URL.
+function erroHonestoDownload(e) {
+  const msg = String((e && e.message) || e || '');
+  const status = (e && e.statusHttp) || Number((msg.match(/HTTP (\d{3})/) || [])[1] || 0);
+  if (status === 429) return { erro: 'Nao consegui baixar agora: a API de download bateu o limite. Tenta de novo daqui a pouco. 🙄', motivo: 'cota' };
+  if (status === 401 || status === 403) return { erro: 'Nao consegui baixar: a API de download recusou o acesso. Pede para minha dona checar a assinatura dela. 🙄', motivo: 'acesso' };
+  if (/nenhuma midia|nao conseguiu baixar essa midia/i.test(msg)) return { erro: 'Nao consegui baixar: a API nao achou midia nesse link. Pode ser privado ou removido. 🙄', motivo: 'sem-midia' };
+  if (/timeout|nao respondeu/i.test(msg)) return { erro: 'Nao consegui baixar: a API demorou demais e nao respondeu. Tenta de novo. 🙄', motivo: 'timeout' };
+  if (status >= 500) return { erro: 'Nao consegui baixar: a API de download falhou agora. Tenta de novo daqui a pouco. 🙄', motivo: 'api' };
+  return { erro: 'Nao consegui baixar. Pede para minha dona checar o que houve.', motivo: 'desconhecido' };
+}
+
 // Fluxo principal: valida pedido, consulta midia, baixa arquivos na pasta temporaria e retorna caminhos
 async function processarDownload(texto, textoCitado, opcoes = {}) {
   if (!ehPedidoDownload(texto, textoCitado)) {
@@ -291,8 +304,12 @@ async function processarDownload(texto, textoCitado, opcoes = {}) {
     return { erro: 'Sem link para baixar.' }; // Retorna erro se faltar link
   }
 
-  // Resumo de video: audio/menor qualidade (nunca 1080p).
-  const tipoPreferido = opcoes.paraResumo ? 'resumo' : decidirTipo(texto, link);
+  // Resumo de video: audio/menor qualidade (nunca 1080p). Tipo ja
+  // escolhido pela pessoa (musica/video) manda direto, sem redecidir
+  // pelo texto montado com o link dentro.
+  const tipoPreferido = opcoes.paraResumo ? 'resumo'
+    : (opcoes.tipoPreferido === 'musica' || opcoes.tipoPreferido === 'video')
+      ? opcoes.tipoPreferido : decidirTipo(texto, link);
   if (tipoPreferido === 'ambiguo') {
     return { precisaEscolha: true, link }; // Sinaliza ao chamador que precisa perguntar o formato
   }
@@ -304,7 +321,7 @@ async function processarDownload(texto, textoCitado, opcoes = {}) {
     const itensLimitados = (resultado.itens || []).slice(0, MAX_ALBUM_ITEMS); // Limita quantidade de itens
 
     if (!itensLimitados.length) {
-      return { erro: 'Nao consegui baixar. Pede para minha dona checar o que houve.' }; // Sem itens retornados
+      return { erro: 'Nao consegui baixar: a API nao achou midia nesse link. Pode ser privado ou removido. 🙄', motivo: 'sem-midia' }; // Sem itens retornados
     }
 
     fs.mkdirSync(pasta, { recursive: true }); // Garante a criacao da pasta temporaria
@@ -352,7 +369,7 @@ async function processarDownload(texto, textoCitado, opcoes = {}) {
   } catch (e) {
     registrarErro('downloads-processarDownload', e, { link, tipo: tipoPreferido }); // Registra erro no console
     apagarPasta(pasta); // Limpa pasta temporaria em caso de falha
-    return { erro: 'Nao consegui baixar. Pede para minha dona checar o que houve.' }; // Mensagem generica de erro
+    return erroHonestoDownload(e); // Causa dita sem inventar: cota, acesso, sem midia, timeout
   }
 }
 
@@ -372,6 +389,7 @@ module.exports = {
   requisitarMidiaUmaVez,
   baixarUrlMidia,
   processarDownload,
+  erroHonestoDownload,
   apagarArquivo,
   apagarPasta
 }; // Exporta funcoes publicas do servico de downloads
