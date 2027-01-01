@@ -156,6 +156,9 @@ function criarFluxoResumoVideo(deps) {
         (!linhas[inicio].trim() || ehCabecalhoInterno(linhas[inicio]))) inicio++;
     const corpo = linhas.slice(inicio)
       .filter((linha) => !ehCampoAusente(linha) &&
+        // Nota de capa sem informacao e bastidor, nao resumo
+        // (print Lu 2027-01-01).
+        !/n[aã]o h[aá] informa[cç][oõ]es adicionais.*capa/i.test(semRotulo(linha)) &&
         !/^resumo do v[ií]deo(\s*\(whatsapp\))?\s*:?$/i.test(semRotulo(linha)))
       .join('\n');
     return limparMarkdownWhatsApp(corpo);
@@ -203,8 +206,9 @@ function criarFluxoResumoVideo(deps) {
         primeiraFrase(base.transcricao) || primeiraFrase(base.descricaoCapa);
     }
     const resumo = limparResumoVideo(bruto);
-    const cabecalho = tituloLimpo ? '*' + tituloLimpo + '*\n'
-      : (assunto ? '*Assunto: ' + assunto + '*\n' : '');
+    // Linha em branco entre titulo/assunto e o resumo (Lu 2027-01-01).
+    const cabecalho = tituloLimpo ? '*' + tituloLimpo + '*\n\n'
+      : (assunto ? '*Assunto: ' + assunto + '*\n\n' : '');
     await enviarTextoEmPartes(sock, dados,
       aplicarTravaSaidaUnica('🎬 ' + cabecalho + resumo + ' 🍿'), msgOriginal);
     salvarTrocaCurta(dados, '[resumo de video] ' +

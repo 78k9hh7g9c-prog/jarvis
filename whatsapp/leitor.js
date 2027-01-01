@@ -267,6 +267,8 @@ function lerMensagem(sock, msg, opcoes = {}) {
   // O fallback de digitos (item 2, quieto) segue como estava, menos
   // em encaminhada, onde ja nao chamava.
   const chamadaRaiz = !!(chamadaMod.temVocativo(texto) || mencaoReal ||
+    (textoCitado && chamadaMod.ehPedidoLeituraAudioCitada &&
+      chamadaMod.ehPedidoLeituraAudioCitada(texto)) ||
     (respondeuBot && chamadaMod.pedidoNaCitacao(normalizarSemCorte(texto))));
   const fallbackDigitos = !!(!encaminhada && foiMarcado && !mencaoReal && !foiChamadoPorNome &&
     nivelChamada !== 'nao-e-pra-ele');

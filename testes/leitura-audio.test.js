@@ -678,3 +678,27 @@ test('PDF grande ilustrado acima de 20MB extrai sem decodificar imagem', () => {
   assert.match(livro.paginasTexto[0].texto, /Pagina 1 do manual/);
   assert.match(livro.paginasTexto[2].texto, /Pagina 3 do manual/);
 });
+
+// Print Lu 2027-01-01: citando mensagem dele (ou de qualquer autor)
+// "Lê em audio" caia na recusa factual. Variantes de formato com
+// citada falam o texto citado no Antonio, sem fonte/recusa.
+test('le/fala/responde isso em audio citado: audio-curto sem pergunta', () => {
+  const { fluxo } = montarFluxo();
+  for (const pedido of ['Lê em audio', 'le isso em audio', 'fala isso em audio',
+    'responde em audio', 'leia em áudio', 'Jarves, lê em audio']) {
+    const p = fluxo.analisarPedidoLeitura(pedido);
+    assert.strictEqual(p && p.acao, 'audio-curto', pedido);
+    assert.strictEqual(p.pergunta, '', pedido);
+  }
+});
+
+test('texto citado longo: fala todas as partes, sem truncar silencioso', async () => {
+  const m = montarFluxo();
+  const longo = ('Frase longa do texto citado para ouvir inteira. '.repeat(900)) +
+    'MARCADOR-FINAL do texto.';
+  await m.fluxo.tratarLeitura(m.ctx('Lê em audio', { textoCitado: longo }));
+  const audios = m.enviados.filter((e) => e.tipo === 'audio');
+  assert.ok(audios.length > 3, 'partes: ' + audios.length);
+  assert.ok(m.textosSintetizados.join(' ').includes('MARCADOR-FINAL'));
+  assert.ok(m.vozesUsadas.every((v) => v === 'pt-BR-AntonioNeural'));
+});

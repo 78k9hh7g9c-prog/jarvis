@@ -352,3 +352,16 @@ test('saudacao leve dirigida a ele: so reage 🥰, sem texto (Lu 2026-12-27)', (
     assert.strictEqual(nivel(texto), 'chamado', texto);
   }
 });
+
+// Lu 2027-01-01: citar qualquer texto (autor qualquer) pedindo
+// "lê em áudio" chama ele no grupo; sem citada, nao chama.
+test('grupo: citar texto de qualquer autor e pedir le em audio chama', () => {
+  for (const texto of ['Lê em audio', 'fala isso em audio', 'responde em audio']) {
+    const r = classificarChamada({ texto, textoCitado: 'Texto de outra pessoa.', ehGrupo: true });
+    assert.strictEqual(r.chamado, true, texto);
+  }
+  const semCitada = classificarChamada({ texto: 'Lê em audio', ehGrupo: true });
+  assert.strictEqual(semCitada.chamado, false);
+  const conversa = classificarChamada({ texto: 'concordo', textoCitado: 'Texto qualquer.', ehGrupo: true });
+  assert.strictEqual(conversa.chamado, false);
+});

@@ -215,7 +215,7 @@ function criarFluxoLeitura(deps) {
     // (factual com fonte quando for) e a resposta sai falada.
     // Livro/capitulo/pagina e leitura, nao resposta curta.
     if (!/\b(livro|capitulo|pagina|pdf|epub|documento)\b/.test(t)) {
-      const formato = t.match(/\b(?:me\s+)?(?:manda|mandar|envia|enviar|responde|responder|fala|falar|diz|dizer)\b[^?.!]*?\b(?:por|em)\s+audio\b\s*[:,-]?\s*(.*)$/) ||
+      const formato = t.match(/\b(?:me\s+)?(?:manda|mandar|envia|enviar|responde|responder|fala|falar|diz|dizer|le|ler|leia)\b[^?.!]*?\b(?:por|em)\s+audio\b\s*[:,-]?\s*(.*)$/) ||
         t.match(/\b(?:me\s+)?(?:responde|responder|fala|falar)\s+(?:falando|em voz alta)\b\s*[:,-]?\s*(.*)$/);
       if (formato) {
         let resto = String(formato[1] || '').trim()
@@ -269,7 +269,9 @@ function criarFluxoLeitura(deps) {
     const partes = leituraAudio.quebrarEmPartes(texto, leituraAudio.TETO_PARTE_CHARS);
     if (!partes.length) return false;
     try {
-      for (const parte of partes.slice(0, 3)) {
+      // Texto longo sai em todas as partes, sem truncar
+      // silencioso (Lu 2027-01-01).
+      for (const parte of partes) {
         const audio = await leituraAudio.gerarAudioDaParte(parte,
           { sintetizar, voz: require('../../apis/voz').vozResposta() });
         await enviarAudio(sock, dados, audio, msgOriginal);

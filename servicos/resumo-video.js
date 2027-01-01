@@ -86,7 +86,8 @@ function montarPromptResumoVideo({ titulo, assuntoBase, transcricao, descricaoCa
     '4. Se algo nao der pra saber, escreva: nao da pra saber pelo audio/capa.',
     titulo
       ? '5. Responda SOMENTE o resumo: nao repita o titulo, a descricao da capa nem a transcricao, e nao ponha cabecalho tipo "Resumo do video".'
-      : '5. Nao ha titulo oficial: abra com uma linha "Assunto: <tema curto derivado da legenda, da fala ou da capa>" e depois o resumo. Nao invente titulo oficial nem escreva que algo nao foi fornecido.'
+      : '5. Nao ha titulo oficial: abra com uma linha "Assunto: <tema curto derivado da legenda, da fala ou da capa>" e depois o resumo. Nao invente titulo oficial nem escreva que algo nao foi fornecido.',
+    '6. Nunca escreva nota sobre a capa nao ter informacao adicional; capa sem info simplesmente nao entra.'
   ];
   if (titulo) partes.push('Titulo:\n' + envolverDadoExterno('titulo-video', titulo));
   if (!titulo && assuntoBase) partes.push('Legenda/assunto conhecido:\n' + envolverDadoExterno('legenda-video', assuntoBase));

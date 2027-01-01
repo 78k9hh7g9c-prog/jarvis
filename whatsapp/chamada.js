@@ -187,6 +187,14 @@ function resultado(nivel, motivo) {
   };
 }
 
+// Pedido explicito de ler a citada em audio (Lu 2027-01-01):
+// "le em audio", "fala isso em audio", "responde em audio"
+// citando qualquer texto, de qualquer autor, chama ele no grupo.
+function ehPedidoLeituraAudioCitada(texto) {
+  const t = semVocativo(limpar(texto)).replace(/[.!]+$/, '').trim();
+  return /^(me\s+)?(le|ler|leia|fala|falar|responde|responder|manda|mandar|diz|dizer)(\s+(isso|essa mensagem|o texto|a mensagem))?\s+(em|por)\s+audio(\s+(pra|para)\s+mim)?$/.test(t);
+}
+
 function temVocativo(texto) {
   const t = limpar(texto);
   return temNome(t) && vocativo(t);
@@ -238,6 +246,12 @@ function classificarChamada(entrada = {}) {
   if (saudacaoCartinha && entrada.ehDona !== true &&
       !entrada.mencaoReal && !entrada.respondeuBot) {
     return resultado('sem-chamada', 'saudacao-sem-dona');
+  }
+
+  // Citada de qualquer autor + "le em audio": pedido dirigido a
+  // ele, chama mesmo sem vocativo/@/citada dele.
+  if (citadoT && ehPedidoLeituraAudioCitada(t)) {
+    return resultado('chamado', 'citada-le-audio');
   }
 
   const voc = nomeNoTexto && (vocativo(t) ||
@@ -306,4 +320,4 @@ function classificarChamada(entrada = {}) {
   return resultado('sem-chamada', 'nome-sem-vocativo');
 }
 
-module.exports = { classificarChamada, disseQueNaoEPraEle, temNome, temVocativo, pedidoNaCitacao, semVocativo };
+module.exports = { classificarChamada, disseQueNaoEPraEle, temNome, temVocativo, pedidoNaCitacao, semVocativo, ehPedidoLeituraAudioCitada };

@@ -292,21 +292,21 @@ test('saida limpa: titulo real fica uma vez, sem repetir campo do modelo', async
   await fluxo.tratarResumoVideo(ctx(
     { chatId: 'pv-titulo-real', texto: 'resume esse video https://youtu.be/abc' },
     { extendedTextMessage: { text: 'resume' } }));
-  assert.ok(enviados[0].startsWith('🎬 *Tomate em vaso*\nA pessoa rega'), enviados[0]);
+  assert.ok(enviados[0].startsWith('🎬 *Tomate em vaso*\n\nA pessoa rega'), enviados[0]);
   assert.strictEqual((enviados[0].match(/Tomate em vaso/g) || []).length, 1, enviados[0]);
   assert.ok(!/Transcrição|Resumo do vídeo/i.test(enviados[0]), enviados[0]);
 });
 
 test('video enviado sem legenda: assunto sai da fala/capa, nao vira titulo oficial', async () => {
   const { fluxo, enviados, prompts } = montarFluxo({
-    respostaLlm: 'Assunto: Google hackeado e codigo do Gemini roubado\n\nSegundo a fala, invasores entraram com credencial de funcionario.'
+    respostaLlm: 'Assunto: Google hackeado e codigo do Gemini roubado\n\nSegundo a fala, invasores entraram com credencial de funcionario.\n\n*Não há informações adicionais na capa do vídeo. 🍿'
   });
   await fluxo.tratarResumoVideo(ctx(
     { chatId: 'grupo-assunto', ehGrupo: true, foiChamado: true, texto: 'Jarves resume pra mim' },
     { videoMessage: { seconds: 60, caption: '', jpegThumbnail: Buffer.from('jpg') } }));
   assert.ok(prompts[0].includes('Assunto:'), prompts[0]);
-  assert.ok(enviados[0].startsWith('🎬 *Assunto: Google hackeado e codigo do Gemini roubado*\nSegundo a fala'), enviados[0]);
-  assert.ok(!/não fornecid|Título:/i.test(enviados[0]), enviados[0]);
+  assert.ok(enviados[0].startsWith('🎬 *Assunto: Google hackeado e codigo do Gemini roubado*\n\nSegundo a fala'), enviados[0]);
+  assert.ok(!/não fornecid|Título:|informações adicionais na capa/i.test(enviados[0]), enviados[0]);
 });
 
 test('video enviado com legenda e arquivo: legenda vira assunto, sem inventar titulo', async () => {
@@ -317,5 +317,5 @@ test('video enviado com legenda e arquivo: legenda vira assunto, sem inventar ti
     { chatId: 'grupo-legenda', ehGrupo: true, foiChamado: true, texto: 'Jarves resume pra mim' },
     { documentMessage: { mimetype: 'video/mp4', fileName: 'google-gemini-roubo.mp4', caption: 'Roubo de codigo do Gemini' } }));
   assert.ok(prompts[0].includes('Roubo de codigo do Gemini'), prompts[0]);
-  assert.ok(enviados[0].startsWith('🎬 *Assunto: Roubo de codigo do Gemini*\nA fala explica'), enviados[0]);
+  assert.ok(enviados[0].startsWith('🎬 *Assunto: Roubo de codigo do Gemini*\n\nA fala explica'), enviados[0]);
 });
