@@ -147,7 +147,7 @@ const { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento,
   pegarMusicaIdentificada, registrarAudioRecente, ehAudioMusicaSemPedido,
   temPossivelComandoVozPara, baixarETranscreverAudio,
   amostraTranscricao, enviarLetraDaIdentificada, baixarIdentificada,
-  tratarPedidoAudio, temPendenteDownloadPara,
+  tratarPedidoAudio, alvoTraduzMusica, temPendenteDownloadPara,
   tratarIdentificarMusica, tratarLetraPorNome } = criarFluxoAudioMusica({
   busca, letraMod, audioMod, fotoServico, errosMod, downloads, logChamada, llm,
   responder, enviarMidiasBaixadas, enviarTextoEmPartes, salvarTrocaCurta,
@@ -201,7 +201,7 @@ const { tratarConversaPrincipal, finalizarResposta } = criarFluxoConversa({
   falarTextoCurto: (...args) => falarTextoCurto(...args)
 });
 
-const { tratarAgenda, iniciarAgenda } = criarFluxoAgenda({
+const { tratarAgenda, iniciarAgenda, registrarGrupoConhecido } = criarFluxoAgenda({
   responder, salvarTrocaCurta, avisarDonaPV, eDona,
   prepararBaseFactual, assuntosMod, llm, errosMod, enviarTextoUnico
 });
@@ -433,7 +433,8 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
         audioMod && letraMod &&
         !audioMod.analisarPedidoAudio(dados.texto, true) &&
         !(identificarMod && identificarMod.ehPedidoIdentificar(dados.texto)) &&
-        !(letraMod.analisarPedidoLetra && letraMod.analisarPedidoLetra(dados.texto))) {
+        !(letraMod.analisarPedidoLetra && letraMod.analisarPedidoLetra(dados.texto)) &&
+        !alvoTraduzMusica(dados, msgOriginal)) {
       const alvoCitado = pegarMsgAudioAlvo(msgOriginal);
       const ouvidaCitada = alvoCitado
         ? await baixarETranscreverAudio(sock, alvoCitado, audioMod.LIMITE_SEGUNDOS_AUDIO)
@@ -507,7 +508,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     // Audio citado/legenda: transcrever, resumir, traduzir; e
     // continuacao da musica identificada (letra/baixar/traduzir ela).
     try {
-      if (!explicitoForaModulo && await tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLinguagem, concluirAmpulheta)) return;
+      if ((!explicitoForaModulo || alvoTraduzMusica(dados, msgOriginal)) && await tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLinguagem, concluirAmpulheta)) return;
     } catch (e) {
       if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-audio', e, { chatId: dados.chatId, fatal: true });
       await responder(sock, dados, ERRO_OUVIR_AUDIO, msgOriginal);
@@ -732,4 +733,4 @@ async function orquestrar(sock, dados, msgOriginal) {
   }
 }
 
-module.exports = { orquestrar, iniciarAgenda, temConfirmacaoLeituraPendente, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarAudioRecente, registrarVideoRecente, pegarVideoRecente, ehAudioMusicaSemPedido, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude, assuntos: assuntosMod, baseOficialPara, prepararBaseFactual };
+module.exports = { orquestrar, iniciarAgenda, registrarGrupoConhecido, temConfirmacaoLeituraPendente, classificarTipoChamada, tratarBoasVindas, registrarDocumentoRecente, pegarDocumentoRecente, enviarMidiasBaixadas, temOfertaPVPara, temEsclarecimentoFinanceiroPara, temPendenteDownloadPara, temPossivelComandoVozPara, registrarAudioRecente, registrarVideoRecente, pegarVideoRecente, ehAudioMusicaSemPedido, registrarMusicaIdentificada, pegarMusicaIdentificada, ehPedidoResumoEstudo, resolverAlvoResumo, ehPedidoVerificarLink, ehTentaDeNovoResumo, pegarMsgAudioAlvo, REGRA_PRECISAO_TERMOS, aplicarEmojiReserva, registrarUltimaObra, pegarUltimaObra, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, registrarConsultaFinanceira, montarContextoMemoria, pacotePV, contextoAssuntoPV, pegarFioPV, registrarFioPV, extrairAssuntoPacote, pistas, cacheAssunto, contrato: contratoMod, gerarComCompletude, assuntos: assuntosMod, baseOficialPara, prepararBaseFactual };

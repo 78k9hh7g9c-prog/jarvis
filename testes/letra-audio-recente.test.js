@@ -188,3 +188,26 @@ test('nota de voz nao e musica sem pedido', () => {
   const musica = { chatId: PN, texto: '', temAudio: true, audioPtt: false, duracaoAudio: 167, encaminhada: true };
   assert.strictEqual(orquestrador.temPossivelComandoVozPara(musica), false);
 });
+
+test('print PV: musica recente + Traduz solto traduz a letra sem perguntar texto', async () => {
+  shazamIdentifica = false;
+  const chat = '5511999990014@s.whatsapp.net';
+  await enviarMsg(chat, msgMusica(), 'pf1');
+  const e = await enviarMsg(chat, msgTexto('Traduz'), 'pf2');
+  const t = textos(e.enviadas);
+  assert.ok(t.some((x) => x.includes('E nessa loucura')), t.join('|'));
+  assert.ok(!t.some((x) => x.includes('Qual texto')), t.join('|'));
+  assert.ok(!t.some((x) => x.includes('nenhuma faixa conhecida')), t.join('|'));
+});
+
+test('print PV: Esse citando o audio traduz a letra dele', async () => {
+  shazamIdentifica = false;
+  const chat = '5511999990015@s.whatsapp.net';
+  const e = await enviarMsg(chat, { extendedTextMessage: {
+    text: 'Esse',
+    contextInfo: { mentionedJid: [], quotedMessage: { audioMessage: { mimetype: 'audio/mpeg', seconds: 263, ptt: false } } }
+  } }, 'pg1');
+  const t = textos(e.enviadas);
+  assert.ok(t.some((x) => x.includes('E nessa loucura')), t.join('|'));
+  assert.ok(!t.some((x) => x.includes('nenhuma faixa conhecida')), t.join('|'));
+});

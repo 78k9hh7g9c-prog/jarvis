@@ -21,7 +21,7 @@ function criarFluxoAudioMusica(deps) {
   const EXPIRACAO_MUSICA_IDENTIFICADA_MS = 5 * 60 * 60 * 1000;
   const audiosRecentes = new Map(); // Ultimo audio de musica por chat (janela, so RAM)
   const EXPIRACAO_AUDIO_RECENTE_MS = 2 * 60 * 60 * 1000;
-  return { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento, pegarMsgAudioAlvo, baixarBufferDocumento, resolverNomeMusicaDaFoto, buscarOpcoesMidiaPorNome, enviarLetra, registrarMusicaIdentificada, pegarMusicaIdentificada, registrarAudioRecente, pegarAudioRecente, ehAudioMusicaSemPedido, temPossivelComandoVozPara, baixarETranscreverAudio, amostraTranscricao, enviarLetraDaIdentificada, baixarIdentificada, tratarPedidoAudio, temPendenteDownloadPara, tratarIdentificarMusica, tratarLetraPorNome };
+  return { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento, pegarMsgAudioAlvo, baixarBufferDocumento, resolverNomeMusicaDaFoto, buscarOpcoesMidiaPorNome, enviarLetra, registrarMusicaIdentificada, pegarMusicaIdentificada, registrarAudioRecente, pegarAudioRecente, ehAudioMusicaSemPedido, temPossivelComandoVozPara, baixarETranscreverAudio, amostraTranscricao, enviarLetraDaIdentificada, baixarIdentificada, tratarPedidoAudio, alvoTraduzMusica, temPendenteDownloadPara, tratarIdentificarMusica, tratarLetraPorNome };
 
 // Extrai mensagem de foto citada caso o usuario tenha respondido a uma imagem
 function pegarMsgFotoCitada(msgOriginal) {
@@ -536,6 +536,22 @@ async function baixarIdentificada(sock, dados, msgOriginal, info, chave) {
   return true;
 }
 
+// "Traduz" solto depois da musica (recente/citada) ou "Esse"
+// citando o audio de musica: alvo da letra traduzida, ou null.
+function alvoTraduzMusica(dados, msgOriginal) {
+  const tCurto = textoUtil.semNomeBot(textoUtil.normalizar(dados && dados.texto), '')
+    .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const alvoAudio = pegarMsgAudioAlvo(msgOriginal);
+  const alvoMusica = (alvoAudio && ehAlvoAudioMusica(dados, alvoAudio))
+    ? alvoAudio : pegarAudioRecente(dados);
+  if (/^(traduz|traduzir|traducao|traduz (isso|essa|esse|ela|ele|ai)|traduz pra portugues|em portugues|pra portugues)$/.test(tCurto)) {
+    return alvoMusica;
+  }
+  if (/^(esse|essa|isso|esse ai|essa ai)$/.test(tCurto) &&
+      alvoAudio && ehAlvoAudioMusica(dados, alvoAudio)) return alvoAudio;
+  return null;
+}
+
 // Pedidos sobre o audio (transcrever/resumir/traduzir) e continuacao
 // da identificada. Retorna true se tratou. Nome explicito de outra
 // musica nunca e roubado pelo contexto.
@@ -560,6 +576,17 @@ async function tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLingu
       await concluirAmpulheta();
       return true;
     }
+  }
+
+  // "Traduz" solto logo depois da musica (recente na janela ou
+  // citada) e "Esse" citando o audio: e a letra DELA traduzida --
+  // Shazam + busca de letra, reserva transcrita e traduzida. Nunca
+  // perguntar qual texto nem analisar faixa desconhecida (print).
+  const alvoTraduz = alvoTraduzMusica(dados, msgOriginal);
+  if (alvoTraduz) {
+    await tratarLetraDoAudio(sock, dados, msgOriginal, alvoTraduz, true, chave);
+    await concluirAmpulheta();
+    return true;
   }
 
   // "Transcreve/manda a letra dessa musica" com audio citado ou

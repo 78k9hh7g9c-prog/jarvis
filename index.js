@@ -7,7 +7,7 @@
 
 const { conectar } = require('./whatsapp/conexao');
 const { lerMensagem } = require('./whatsapp/leitor');
-const { orquestrar, iniciarAgenda, temPossivelComandoVozPara, temConfirmacaoLeituraPendente, registrarAudioRecente, registrarVideoRecente } = require('./core/orquestrador');
+const { orquestrar, iniciarAgenda, temPossivelComandoVozPara, temConfirmacaoLeituraPendente, registrarAudioRecente, registrarVideoRecente, registrarGrupoConhecido } = require('./core/orquestrador');
 const { registrarErro } = require('./servicos/erros');
 const logChamada = require('./core/log-chamada'); // Log console: numero + tipo + fim/erro
 const { enfileirar, jaProcessou, chavePessoa, verificarRateLimit, verificarReacao, estornarRateLimit, deveAvisarRateLimit, MENSAGEM_RATE_LIMIT } = require('./servicos/fila');
@@ -57,6 +57,9 @@ async function onMensagem(sock, msg) {
     // Video idem: grupo sem chamar ele fica em silencio, mas guardado
     // pra "Jarves, resume esse video" logo depois, sem precisar citar.
     try { registrarVideoRecente(dados, msg); } catch (e) {}
+    // Grupo visto (mesmo sem chamar): guarda nome->destino pra
+    // agenda pelo nome depois. Silencio no grupo continua igual.
+    try { if (dados.ehGrupo) registrarGrupoConhecido(sock, dados).catch(() => {}); } catch (e) {}
     try { if (curta) curta.alimentarJanela(dados); } catch (e) {
       console.error('[memoria] janela situacional falhou:', e.message);
     }

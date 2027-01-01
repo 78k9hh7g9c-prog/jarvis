@@ -562,15 +562,55 @@ function criarFluxoAgenda(deps = {}) {
       ', ' + a.descricaoQuando + ' (proxima: ' + formatarQuando(a.proximaEm) + ')';
   }
 
+  const gruposRegistradosRam = new Map(); // chatId -> quando (evita metadata a cada msg)
   async function registrarGrupo(sock, dados, store) {
-    if (!dados.ehGrupo || !sock || typeof sock.groupMetadata !== 'function') return;
+    if (!dados.ehGrupo || !sock || typeof sock.groupMetadata !== 'function') return false;
     try {
       const meta = await sock.groupMetadata(dados.chatId);
       const nome = String((meta && meta.subject) || '').trim();
       if (nome) {
         store.gruposConhecidos[dados.chatId] = { nome, ultimoEm: Date.now() };
+        gruposRegistradosRam.set(dados.chatId, Date.now());
+        return true;
       }
     } catch {}
+    return false;
+  }
+
+  // Ao ver mensagem num grupo (mesmo sem chamar ele), guarda o
+  // destino nomeado pra agenda futura pelo nome. Cache RAM de 6h
+  // pra nao pedir metadata a cada mensagem do grupo.
+  async function registrarGrupoConhecido(sock, dados) {
+    if (!dados || !dados.ehGrupo || !dados.chatId) return false;
+    const visto = gruposRegistradosRam.get(dados.chatId) || 0;
+    if (Date.now() - visto < 6 * 60 * 60 * 1000) return false;
+    const store = carregar();
+    const mudou = await registrarGrupo(sock, dados, store);
+    if (mudou) salvar(store);
+    return mudou;
+  }
+
+  // Grupo nomeado ainda desconhecido: busca nos grupos em que o
+  // bot participa (Baileys) e registra todos os destinos.
+  async function buscarGruposParticipantes(sock, store) {
+    if (!sock || typeof sock.groupFetchAllParticipating !== 'function') return false;
+    try {
+      const todos = await Promise.race([
+        sock.groupFetchAllParticipating(),
+        new Promise((resolve) => setTimeout(() => resolve(null), 5000))
+      ]);
+      if (!todos || typeof todos !== 'object') return false;
+      let mudou = false;
+      for (const [chatId, meta] of Object.entries(todos)) {
+        const nome = String((meta && meta.subject) || '').trim();
+        if (nome && chatId.endsWith('@g.us')) {
+          store.gruposConhecidos[chatId] = { nome, ultimoEm: Date.now() };
+          gruposRegistradosRam.set(chatId, Date.now());
+          mudou = true;
+        }
+      }
+      return mudou;
+    } catch { return false; }
   }
 
   function resolverGrupo(pedido, dados, store) {
@@ -582,10 +622,13 @@ function criarFluxoAgenda(deps = {}) {
       const alvo = normalizar(pedido.grupoNome);
       const conhecidos = Object.entries(store.gruposConhecidos)
         .map(([chatId, info]) => ({ chatId, nome: info.nome, norm: normalizar(info.nome) }));
-      const achado = conhecidos.find((g) => g.norm === alvo) ||
-        conhecidos.find((g) => g.norm.includes(alvo)) ||
-        conhecidos.find((g) => g.norm.length >= 3 && alvo.includes(g.norm));
-      if (achado) return { chatId: achado.chatId, grupoNome: achado.nome };
+      const exatos = conhecidos.filter((g) => g.norm === alvo);
+      if (exatos.length === 1) return { chatId: exatos[0].chatId, grupoNome: exatos[0].nome };
+      if (exatos.length > 1) return { ambiguo: true, nomes: exatos.map((g) => g.nome) };
+      const parciais = conhecidos.filter((g) => g.norm.includes(alvo) ||
+        (g.norm.length >= 3 && alvo.includes(g.norm)));
+      if (parciais.length === 1) return { chatId: parciais[0].chatId, grupoNome: parciais[0].nome };
+      if (parciais.length > 1) return { ambiguo: true, nomes: parciais.map((g) => g.nome) };
       return null;
     }
     if (dados.ehGrupo) {
@@ -608,7 +651,7 @@ function criarFluxoAgenda(deps = {}) {
 
   async function criarAgenda(sock, dados, msgOriginal, pedido, store, aprovadoPorDona) {
     const grupo = resolverGrupo(pedido, dados, store);
-    if (!grupo) return null;
+    if (!grupo || !grupo.chatId) return null;
     store.seq += 1;
     const agenda = {
       id: 'A' + store.seq,
@@ -638,9 +681,18 @@ function criarFluxoAgenda(deps = {}) {
     const { sock, dados, msgOriginal, concluirAmpulheta } = ctx;
     const store = carregar();
     await registrarGrupo(sock, dados, store);
-    const grupo = resolverGrupo(pedido, dados, store);
-    if (!grupo) {
-      await responderTexto(sock, dados, pedido.grupoNome
+    let grupo = resolverGrupo(pedido, dados, store);
+    if ((!grupo || grupo.ambiguo) && pedido.grupoNome) {
+      // Desconhecido (ou ambiguo so com os registrados): busca nos
+      // grupos participantes antes de desistir/perguntar.
+      if (await buscarGruposParticipantes(sock, store)) salvar(store);
+      grupo = resolverGrupo(pedido, dados, store);
+    }
+    if (!grupo || grupo.ambiguo) {
+      await responderTexto(sock, dados, grupo && grupo.ambiguo
+        ? 'Achei mais de um grupo com esse nome: ' + grupo.nomes.join(', ') +
+          '. Diz o nome inteiro do grupo que eu agendo no certo, sem chutar. 🙄'
+        : pedido.grupoNome
         ? 'Nao conheco um grupo chamado "' + pedido.grupoNome + '" ainda. Manda o pedido la dentro do grupo que eu guardo o destino certo. 🙄'
         : 'Pra agendar postagem eu preciso saber o grupo: manda o pedido la dentro do grupo, ou diz "no grupo <nome>". 🙄',
         msgOriginal);
@@ -1153,7 +1205,7 @@ function criarFluxoAgenda(deps = {}) {
   }
 
   return {
-    tratarAgenda, iniciarAgenda, verificarVencidas, carregar,
+    tratarAgenda, iniciarAgenda, verificarVencidas, carregar, registrarGrupoConhecido,
     analisarPedidoAgenda, analisarIntencaoAgenda, ehIntencaoAgenda, ehPedidoListaAgendas, analisarPedidoCancelar
   };
 }

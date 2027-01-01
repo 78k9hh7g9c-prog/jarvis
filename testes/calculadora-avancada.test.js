@@ -93,3 +93,14 @@ test('prints 18:32: aspas em volta e matriz com colchete faltando calculam no co
   assert.strictEqual(contrato.classificarContrato('determinante da matriz [[1,2,3,4]]').conta, null);
   assert.strictEqual(contrato.classificarContrato('determinante da matriz [[1,2,3]]').conta, null);
 });
+
+test('fibonacci deterministico: termo, primeiros termos e ate N digitos', () => {
+  const calc = require('../core/calculadora');
+  const resp = (t) => calc.respostaMatematica(calc.extrairCalculoDeterministico(t));
+  assert.match(resp('qual o termo 20 de Fibonacci?'), /6765/);
+  assert.match(resp('Fibonacci de 100'), /354224848179261915075/);
+  assert.match(resp('primeiros 10 termos de Fibonacci'), /0, 1, 1, 2, 3, 5, 8, 13, 21, 34/);
+  const digitos = resp('sequencia de Fibonacci ate 3 digitos');
+  assert.match(digitos, /233, 377, 610, 987/);
+  assert.doesNotMatch(digitos, /1597/);
+});

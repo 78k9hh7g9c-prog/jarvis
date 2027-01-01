@@ -12,7 +12,7 @@ const path = require('path');
 const { criarFluxoAgenda, analisarPedidoAgenda, ehPedidoListaAgendas, comRodapeMensagemProgramada } = require('../core/fluxos/agenda');
 const autoridade = require('../core/regras/autoridade');
 
-function montar() {
+function montar(sockExtra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-agenda-'));
   const enviadas = [];
   const avisosDona = [];
@@ -32,14 +32,14 @@ function montar() {
     errosMod: null,
     enviarTextoUnico: async (sock, destino, texto) => { enviadas.push({ chatId: destino, texto }); }
   });
-  const sock = { groupMetadata: async () => ({ subject: 'Grupo SD' }) };
+  const sock = { groupMetadata: async () => ({ subject: 'Grupo SD' }), ...sockExtra };
   const ctx = (dados) => ({
     sock,
     dados: { chatId: 'grupo@g.us', ehGrupo: true, remetente: 'dona', nomeRemetente: 'Luares', ehDona: true, texto: '', ...dados },
     msgOriginal: {},
     concluirAmpulheta: async () => {}
   });
-  return { fluxo, enviadas, avisosDona, ctx, dir };
+  return { fluxo, enviadas, avisosDona, ctx, dir, sock };
 }
 
 test('parser: recorrente, semanal com horario e unica', () => {
@@ -242,4 +242,44 @@ test('print Lu: listar agendas nas variantes naturais, PV direto e grupo so conf
   assert.doesNotMatch(enviadas.at(-1).texto, /ecologia/);
   assert.equal(avisosDona.length, 1);
   assert.match(avisosDona[0], /ecologia/);
+});
+
+test('grupo nomeado desconhecido: busca participantes e agenda Juridico SD 2h30', async () => {
+  const { fluxo, enviadas, ctx } = montar({
+    groupFetchAllParticipating: async () => ({
+      '111@g.us': { subject: 'Jurídico SD' },
+      '222@g.us': { subject: 'Clube do Livro' }
+    })
+  });
+  const c = ctx({ chatId: 'pv@s.whatsapp.net', ehGrupo: false,
+    texto: 'Poste todos os dias no grupo de Jurídico SD um tema de direito, resumo e link. Às 2h30 todos os dias' });
+  assert.equal(await fluxo.tratarAgenda(c), true);
+  const store = fluxo.carregar();
+  assert.equal(store.agendas.length, 1, enviadas.map((e) => e.texto).join('|'));
+  assert.equal(store.agendas[0].chatId, '111@g.us');
+  assert.equal(store.agendas[0].hora, 2);
+  assert.equal(store.agendas[0].minuto, 30);
+  assert.match(enviadas.at(-1).texto, /Agendado, Lu/);
+});
+
+test('grupo nomeado ambiguo: nao inventa destino', async () => {
+  const { fluxo, enviadas, ctx } = montar({
+    groupFetchAllParticipating: async () => ({
+      '111@g.us': { subject: 'Jurídico SD' },
+      '222@g.us': { subject: 'Jurídico SD Noturno' }
+    })
+  });
+  const c = ctx({ chatId: 'pv@s.whatsapp.net', ehGrupo: false,
+    texto: 'posta todo dia as 2h30 no grupo Jurídico sobre direito' });
+  assert.equal(await fluxo.tratarAgenda(c), true);
+  assert.equal(fluxo.carregar().agendas.length, 0);
+  assert.match(enviadas.at(-1).texto, /mais de um grupo/i);
+});
+
+test('ver mensagem no grupo registra destino conhecido', async () => {
+  const { fluxo, sock } = montar({
+    groupMetadata: async () => ({ subject: 'Jurídico SD' })
+  });
+  await fluxo.registrarGrupoConhecido(sock, { chatId: '333@g.us', ehGrupo: true });
+  assert.equal(fluxo.carregar().gruposConhecidos['333@g.us'].nome, 'Jurídico SD');
 });

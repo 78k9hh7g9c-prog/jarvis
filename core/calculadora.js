@@ -234,6 +234,44 @@ const FORMULAS_CONHECIDAS = [
   { re: /\b(e\s*=\s*mc|formula de einstein|fórmula de einstein|equivalencia massa|massa-energia)/i,
     texto: 'E = mc²: a energia (E) é a massa (m) vezes a velocidade da luz (c) ao quadrado. É a equivalência massa-energia de Einstein: massa pode virar energia e vice-versa, e como c² é enorme, pouca massa rende muita energia.' }
 ];
+
+// Fibonacci deterministico (BigInt, zero token, sem fonte): termo N,
+// primeiros N termos e termos com ate N digitos. Teto pra nao virar
+// parede infinita no WhatsApp.
+function extrairFibonacci(texto) {
+  const t = normalizarFrase(texto);
+  if (!/\bfibonacci\b/.test(t)) return null;
+  let m = t.match(/primeiros?\s+(\d+)\s+termos?/) ||
+    t.match(/fibonacci\s+ate\s+(?:o\s+)?termo\s+(\d+)/);
+  if (m) {
+    const n = Number(m[1]);
+    if (n > 200) return { tipoCalculo: 'fibonacci', erro: 'Primeiros termos eu listo ate 200 de uma vez. Pede um numero menor ou um termo especifico.' };
+    const termos = [];
+    let a = 0n; let b = 1n;
+    for (let i = 0; i < n; i++) { termos.push(a.toString()); const c = a + b; a = b; b = c; }
+    return { tipoCalculo: 'fibonacci', modo: 'primeiros', n, termos };
+  }
+  m = t.match(/ate\s+(\d+)\s+digitos?/) || t.match(/com\s+(?:ate\s+)?(\d+)\s+digitos?/);
+  if (m) {
+    const digitos = Number(m[1]);
+    if (digitos > 50) return { tipoCalculo: 'fibonacci', erro: 'Ate 50 digitos eu listo os termos. Acima disso pede um termo especifico, tipo Fibonacci de 500.' };
+    const termos = [];
+    let a = 0n; let b = 1n;
+    while (a.toString().length <= digitos) { termos.push(a.toString()); const c = a + b; a = b; b = c; }
+    return { tipoCalculo: 'fibonacci', modo: 'digitos', digitos, termos };
+  }
+  m = t.match(/termo\s+(\d+)/) || t.match(/(\d+)\s*(?:o|º)?\s*termo/) ||
+    t.match(/fibonacci\s+(?:de\s+|do\s+)?(\d+)/) || t.match(/f\s*\(\s*(\d+)\s*\)/);
+  if (m) {
+    const n = Number(m[1]);
+    if (n > 10000) return { tipoCalculo: 'fibonacci', erro: 'Termo de Fibonacci eu calculo ate o 10000. Pede um menor.' };
+    let a = 0n; let b = 1n;
+    for (let i = 0; i < n; i++) { const c = a + b; a = b; b = c; }
+    return { tipoCalculo: 'fibonacci', modo: 'termo', n, valor: a.toString() };
+  }
+  return null;
+}
+
 function extrairCalculoDeterministico(textoBruto) {
   // Aspas em volta do pedido inteiro nao sao parte da conta
   // (print: "\"derivada de x^3+2x passo a passo\"" caia no modelo).
@@ -245,6 +283,8 @@ function extrairCalculoDeterministico(textoBruto) {
   }
   // Primeira camada (codigo nosso) primeiro; biblioteca so onde ela
   // nao alcanca (derivada, matriz, limite, sistema, estatistica...).
+  const fibonacci = extrairFibonacci(texto);
+  if (fibonacci) return fibonacci;
   const conta = extrairContaPura(texto);
   if (conta) return { tipoCalculo: 'conta', ...conta };
   return extrairIntegral(texto) || avancada.extrairCalculoAvancadoPalavraChave(texto) ||
@@ -254,6 +294,15 @@ function extrairCalculoDeterministico(textoBruto) {
 function respostaMatematica(calculo) {
   if (!calculo) return '';
   if (calculo.tipoCalculo === 'conta') return respostaConta(calculo);
+  if (calculo.tipoCalculo === 'fibonacci') {
+    if (calculo.erro) return '🧮 ' + calculo.erro;
+    if (calculo.modo === 'termo') return '🧮 Fibonacci: F(' + calculo.n + ') = ' + calculo.valor;
+    if (calculo.modo === 'primeiros') {
+      return '🧮 Primeiros ' + calculo.n + ' termos de Fibonacci: ' + calculo.termos.join(', ');
+    }
+    return '🧮 Fibonacci com ate ' + calculo.digitos + ' digitos (' + calculo.termos.length +
+      ' termos): ' + calculo.termos.join(', ');
+  }
   if (calculo.tipoCalculo === 'integral') {
     return '🧮 ∫ de ' + fmtNum(calculo.a) + ' a ' + fmtNum(calculo.b) + ' de (' + calculo.integrando +
       ') dx: primitiva ' + calculo.primitiva + ', avaliada nos limites dá ' + fmtNum(calculo.resultado) + '.';
