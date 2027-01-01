@@ -29,6 +29,8 @@ const animaisVeterinaria = require('./animais-veterinaria');
 const psicologia = require('./psicologia');
 const servicosPublicos = require('./servicos-publicos');
 const culinaria = require('./culinaria');
+const idiomas = require('./idiomas');
+const religiaoFilosofia = require('./religiao-filosofia');
 const gerais = require('./gerais');
 
 // Ordem de roteamento: assunto nomeado especifico primeiro.
@@ -38,7 +40,7 @@ const gerais = require('./gerais');
 // antes de ecologia/medicina (pet doente), educacao/servicos
 // antes de direito (edital/beneficio); lei/tramitacao segue direito
 // pelas guardas internas. Culinaria por ultimo, antes de noticias.
-const PASTAS = [conscienciologia, tecnologia, psicologia, animaisVeterinaria, educacao, servicosPublicos, direito, medicina, saude, clima, esporte, geografia, historia, ciencias, ecologia, culinaria, noticias];
+const PASTAS = [conscienciologia, tecnologia, psicologia, animaisVeterinaria, educacao, idiomas, servicosPublicos, direito, medicina, saude, clima, esporte, geografia, historia, religiaoFilosofia, ciencias, ecologia, culinaria, noticias];
 const NOME_PASTA = new Map([
   [conscienciologia, 'conscienciologia'],
   [tecnologia, 'tecnologia'],
@@ -56,7 +58,9 @@ const NOME_PASTA = new Map([
   [animaisVeterinaria, 'animais-veterinaria'],
   [psicologia, 'psicologia'],
   [servicosPublicos, 'servicos-publicos'],
-  [culinaria, 'culinaria']
+  [culinaria, 'culinaria'],
+  [idiomas, 'idiomas'],
+  [religiaoFilosofia, 'religiao-filosofia']
 ]);
 const PASTA_GERAIS = gerais;
 
@@ -121,5 +125,5 @@ function instrucaoPrecisao(info, temBase) {
 module.exports = {
   PASTAS, PASTA_GERAIS, ASSUNTOS_COM_DONO_PROPRIO,
   detectarAssunto, buscarFontePrincipal, buscarFontesGerais,
-  instrucaoPrecisao, tecnologia, conscienciologia, ecologia, direito, ciencias, medicina, saude, clima, esporte, geografia, historia, noticias, educacao, animaisVeterinaria, psicologia, servicosPublicos, culinaria, gerais
+  instrucaoPrecisao, tecnologia, conscienciologia, ecologia, direito, ciencias, medicina, saude, clima, esporte, geografia, historia, noticias, educacao, animaisVeterinaria, psicologia, servicosPublicos, culinaria, idiomas, religiaoFilosofia, gerais
 };

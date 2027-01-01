@@ -195,6 +195,14 @@ function ehPedidoLeituraAudioCitada(texto) {
   return /^(me\s+)?(le|ler|leia|fala|falar|responde|responder|manda|mandar|diz|dizer)(\s+(isso|essa mensagem|o texto|a mensagem))?\s+(em|por)\s+audio(\s+(pra|para)\s+mim)?$/.test(t);
 }
 
+// "resume/explica em audio" citando video (ou link de video):
+// pedido dirigido a ele, chama no grupo mesmo sem legenda citada.
+function ehPedidoResumoAudioCitada(texto) {
+  const t = semVocativo(limpar(texto)).replace(/[.!?]+$/, '').trim();
+  return /^(me\s+)?(resume|resumir|resuma|resumo|explica|explicar)(\s+(esse|este|o|isso))?(\s+(video|reel|shorts))?\s+(em|por)\s+audio(\s+(pra|para)\s+mim)?$/.test(t) ||
+    /^(me\s+)?(resume|resumir|resuma|explica|explicar)\s+(em|por)\s+audio\s+(esse|este|o)\s+(video|reel|shorts)$/.test(t);
+}
+
 function temVocativo(texto) {
   const t = limpar(texto);
   return temNome(t) && vocativo(t);
@@ -252,6 +260,11 @@ function classificarChamada(entrada = {}) {
   // ele, chama mesmo sem vocativo/@/citada dele.
   if (citadoT && ehPedidoLeituraAudioCitada(t)) {
     return resultado('chamado', 'citada-le-audio');
+  }
+  if ((entrada.temVideoCitada ||
+      /(youtube\.com|youtu\.be|tiktok\.com|instagram\.com)/i.test(citadoT)) &&
+      ehPedidoResumoAudioCitada(t)) {
+    return resultado('chamado', 'citada-resumo-audio');
   }
 
   const voc = nomeNoTexto && (vocativo(t) ||
@@ -320,4 +333,4 @@ function classificarChamada(entrada = {}) {
   return resultado('sem-chamada', 'nome-sem-vocativo');
 }
 
-module.exports = { classificarChamada, disseQueNaoEPraEle, temNome, temVocativo, pedidoNaCitacao, semVocativo, ehPedidoLeituraAudioCitada };
+module.exports = { classificarChamada, disseQueNaoEPraEle, temNome, temVocativo, pedidoNaCitacao, semVocativo, ehPedidoLeituraAudioCitada, ehPedidoResumoAudioCitada };

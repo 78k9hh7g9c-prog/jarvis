@@ -16,7 +16,7 @@ function criarFluxoResumoVideo(deps) {
   const { downloads, letraMod, llm, responder, enviarTextoEmPartes,
     salvarTrocaCurta, baixarBufferDocumento, fotoServico, errosMod,
     definirPendente, apagarPendente, pendentesDownload,
-    enviarMidiasBaixadas } = deps;
+    enviarMidiasBaixadas, falarTextoCurto } = deps;
   const videosRecentes = new Map(); // Ultimo video por chat (janela, so RAM)
   const linksRecentes = new Map(); // Ultimo link de video por chat (grupo sem chamar guarda)
   const EXPIRACAO_VIDEO_RECENTE_MS = 2 * 60 * 60 * 1000;
@@ -187,7 +187,7 @@ function criarFluxoResumoVideo(deps) {
     return frase.length > 90 ? frase.slice(0, 87).trim() + '...' : frase;
   }
 
-  async function resumirComBase(sock, dados, msgOriginal, base) {
+  async function resumirComBase(sock, dados, msgOriginal, base, emAudio) {
     const tituloLimpo = limparTituloResumo(base.titulo);
     const prompt = resumoVideo.montarPromptResumoVideo(
       { ...base, titulo: tituloLimpo });
@@ -209,8 +209,16 @@ function criarFluxoResumoVideo(deps) {
     // Linha em branco entre titulo/assunto e o resumo (Lu 2027-01-01).
     const cabecalho = tituloLimpo ? '*' + tituloLimpo + '*\n\n'
       : (assunto ? '*Assunto: ' + assunto + '*\n\n' : '');
-    await enviarTextoEmPartes(sock, dados,
-      aplicarTravaSaidaUnica('🎬 ' + cabecalho + resumo + ' 🍿'), msgOriginal);
+    if (emAudio && falarTextoCurto) {
+      // Fala titulo/assunto + resumo limpos, sem markdown/emoji.
+      const falado = ((tituloLimpo || (assunto ? 'Assunto: ' + assunto : '')) +
+        (tituloLimpo || assunto ? '.\n\n' : '') + resumo)
+        .replace(/\*/g, '').trim();
+      await falarTextoCurto(sock, dados, falado, msgOriginal);
+    } else {
+      await enviarTextoEmPartes(sock, dados,
+        aplicarTravaSaidaUnica('🎬 ' + cabecalho + resumo + ' 🍿'), msgOriginal);
+    }
     salvarTrocaCurta(dados, '[resumo de video] ' +
       (tituloLimpo || assunto || 'video'));
   }
@@ -316,8 +324,10 @@ function criarFluxoResumoVideo(deps) {
           await concluirAmpulheta();
           return true;
         }
-        // resumo: cai no fluxo abaixo com pedido forcado
-        dados.texto = 'resume esse video';
+        // resumo: cai no fluxo abaixo com pedido forcado, sem
+        // perder o formato falado da resposta pendente.
+        dados.texto = /\b(em|por) audio\b/.test(normalizarTexto(dados.texto))
+          ? 'resume esse video em audio' : 'resume esse video';
       } else if (semLinkENome && !alvoProprio && !link) {
         // Assunto mudou: nao prende a conversa na pergunta.
         if (apagarPendente && pendentesDownload) {
@@ -420,7 +430,7 @@ function criarFluxoResumoVideo(deps) {
           const descricaoCapa = await descreverCapa(capa);
           if (titulo || assuntoBase || descricaoCapa) {
             await resumirComBase(sock, dados, msgOriginal,
-              { titulo, assuntoBase, transcricao: '', descricaoCapa, semFala: true });
+              { titulo, assuntoBase, transcricao: '', descricaoCapa, semFala: true }, pedido.emAudio);
           } else {
             await responder(sock, dados,
               'Esse video e grande demais pra eu ouvir (passa de 25 MB). Manda um trecho menor. 🙄',
@@ -449,7 +459,7 @@ function criarFluxoResumoVideo(deps) {
         }
         await resumirComBase(sock, dados, msgOriginal, {
           titulo, assuntoBase, transcricao: semFala ? '' : transcricao, descricaoCapa, semFala
-        });
+        }, pedido.emAudio);
       } finally {
         buffer = null;
         capa = null;

@@ -365,3 +365,13 @@ test('grupo: citar texto de qualquer autor e pedir le em audio chama', () => {
   const conversa = classificarChamada({ texto: 'concordo', textoCitado: 'Texto qualquer.', ehGrupo: true });
   assert.strictEqual(conversa.chamado, false);
 });
+
+
+test('grupo: citar video sem legenda e pedir resume em audio chama', () => {
+  for (const texto of ['resume em audio', 'explica esse video em audio']) {
+    const r = classificarChamada({ texto, textoCitado: '', temVideoCitada: true, ehGrupo: true });
+    assert.strictEqual(r.chamado, true, texto);
+  }
+  const semVideo = classificarChamada({ texto: 'resume em audio', ehGrupo: true });
+  assert.strictEqual(semVideo.chamado, false);
+});

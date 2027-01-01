@@ -20,7 +20,7 @@ function semChamada(texto) {
     .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-const RE_PEDIDO = /\b(resume|resumir|resuma|resumo|sintetiza|do que se trata|sobre o que (e|eh)|o que (acontece|rola|tem) (nesse|neste|no)|explica (esse|este|o)|me conta (esse|este|o)|fala sobre (esse|este|o))\b/;
+const RE_PEDIDO = /\b(resume|resumir|resuma|resumo|sintetiza|do que se trata|sobre o que (e|eh)|o que (acontece|rola|tem) (nesse|neste|no)|explica|explicar|me conta (esse|este|o)|fala sobre (esse|este|o))\b/;
 const RE_VIDEO = /\b(video|reels|shorts|tiktok|youtube|instagram)\b/;
 
 // Pedido de resumo de video: verbo de resumir + video/link de video
@@ -34,11 +34,14 @@ function analisarPedidoResumoVideo(texto, opcoes = {}) {
   if (/\b(baixa|baixar|download)\b/.test(t) && !/\b(resume|resumir|resumo)\b/.test(t)) return null;
   const temAlvo = Boolean(opcoes.temVideo || opcoes.temLinkVideo);
   if (!RE_PEDIDO.test(t)) return null;
-  if (RE_VIDEO.test(t)) return { acao: 'resumir-video' };
+  // "resume/explica em audio" marcando video/link: resume e FALA o
+  // resumo (Antonio), nao baixa musica nem manda texto (Lu 2027-01-01).
+  const emAudio = /\b(em|por) audio\b/.test(t);
+  if (RE_VIDEO.test(t)) return { acao: 'resumir-video', emAudio };
   if (temAlvo && /\b(esse|essa|isso|desse|dessa|disso|ele|ela)\b/.test(t)) {
-    return { acao: 'resumir-video' };
+    return { acao: 'resumir-video', emAudio };
   }
-  if (temAlvo && t.split(/\s+/).length <= 5) return { acao: 'resumir-video' };
+  if (temAlvo && t.split(/\s+/).length <= 6) return { acao: 'resumir-video', emAudio };
   return null;
 }
 

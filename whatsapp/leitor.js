@@ -200,7 +200,10 @@ function lerMensagem(sock, msg, opcoes = {}) {
 
   const msgCitada = ctx && ctx.quotedMessage ? desembruhar(ctx.quotedMessage) : null; // Mensagem citada desembrulhada
   const temFotoCitada = !!(msgCitada && msgCitada.imageMessage); // Indica foto na mensagem citada
-  const temVideoCitada = !!(msgCitada && msgCitada.videoMessage); // Indica video na mensagem citada
+  const docCitadoVideo = msgCitada && msgCitada.documentMessage;
+  const temVideoCitada = !!(msgCitada && (msgCitada.videoMessage ||
+    (docCitadoVideo && (/^video\//i.test(docCitadoVideo.mimetype || '') ||
+      /\.(mp4|mov|webm|mkv)$/i.test(docCitadoVideo.fileName || ''))))); // Video citado, inclusive documento-video
   const temDocumentoCitado = !!(msgCitada && msgCitada.documentMessage); // Documento na citada (PDF pra resumir)
   const temAudioCitado = !!(msgCitada && msgCitada.audioMessage); // Audio citado (transcrever/resumir/identificar)
 
@@ -254,6 +257,7 @@ function lerMensagem(sock, msg, opcoes = {}) {
       encaminhada,
       ehDona,
       nomesConhecidos: pessoas.map((p) => p.nome),
+      temVideoCitada,
       temMidia: temFoto || temVideo || temAudio || temDocumento || temFigurinha
     });
   } catch (e) {
@@ -269,6 +273,8 @@ function lerMensagem(sock, msg, opcoes = {}) {
   const chamadaRaiz = !!(chamadaMod.temVocativo(texto) || mencaoReal ||
     (textoCitado && chamadaMod.ehPedidoLeituraAudioCitada &&
       chamadaMod.ehPedidoLeituraAudioCitada(texto)) ||
+    (temVideoCitada && chamadaMod.ehPedidoResumoAudioCitada &&
+      chamadaMod.ehPedidoResumoAudioCitada(texto)) ||
     (respondeuBot && chamadaMod.pedidoNaCitacao(normalizarSemCorte(texto))));
   const fallbackDigitos = !!(!encaminhada && foiMarcado && !mencaoReal && !foiChamadoPorNome &&
     nivelChamada !== 'nao-e-pra-ele');

@@ -18,11 +18,28 @@ test('gatilhos: resume/do que se trata; baixa nao vira resumo', () => {
   assert.strictEqual(resumoVideo.analisarPedidoResumoVideo('que video legal', { temVideo: true }), null);
 });
 
+test('resume/explica em audio: formato falado detectado sem virar download', () => {
+  for (const texto of ['resume em audio', 'resume esse video em audio',
+    'explica em audio', 'explica esse video por audio',
+    'Jarves, resume em audio pra mim']) {
+    const pedido = resumoVideo.analisarPedidoResumoVideo(texto, { temVideo: true });
+    assert.ok(pedido, texto);
+    assert.strictEqual(pedido.emAudio, true, texto);
+  }
+  assert.strictEqual(
+    resumoVideo.analisarPedidoResumoVideo('resume esse video', { temVideo: true }).emAudio,
+    false);
+  assert.strictEqual(
+    resumoVideo.analisarPedidoResumoVideo('baixa a musica em audio', { temVideo: true }),
+    null);
+});
+
 function montarFluxo(opcoes = {}) {
   const enviados = [];
   const prompts = [];
   const pendentesDownload = new Map();
   const baixados = [];
+  const falados = [];
   const fluxo = criarFluxoResumoVideo({
     downloads: opcoes.downloads,
     letraMod: { transcreverAudio: opcoes.transcrever || (async () => ({ texto: 'A pessoa explica como plantar tomate em vaso, regando todo dia de manha e colhendo em noventa dias.' })) },
@@ -36,9 +53,10 @@ function montarFluxo(opcoes = {}) {
     definirPendente: (mapa, chave, valor) => mapa.set(chave, valor),
     apagarPendente: (mapa, chave) => mapa.delete(chave),
     pendentesDownload,
-    enviarMidiasBaixadas: async (sock, dados, resDl) => { baixados.push(resDl); }
+    enviarMidiasBaixadas: async (sock, dados, resDl) => { baixados.push(resDl); },
+    falarTextoCurto: async (sock, dados, texto) => { falados.push(texto); return true; }
   });
-  return { fluxo, enviados, prompts, pendentesDownload, baixados };
+  return { fluxo, enviados, prompts, pendentesDownload, baixados, falados };
 }
 
 function ctx(dados, message, extra = {}) {
@@ -318,4 +336,48 @@ test('video enviado com legenda e arquivo: legenda vira assunto, sem inventar ti
     { documentMessage: { mimetype: 'video/mp4', fileName: 'google-gemini-roubo.mp4', caption: 'Roubo de codigo do Gemini' } }));
   assert.ok(prompts[0].includes('Roubo de codigo do Gemini'), prompts[0]);
   assert.ok(enviados[0].startsWith('🎬 *Assunto: Roubo de codigo do Gemini*\n\nA fala explica'), enviados[0]);
+});
+
+
+test('video citado resume em audio: fala resumo, nao manda texto', async () => {
+  const { fluxo, enviados, falados } = montarFluxo({});
+  const tratou = await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'grupo-resume-audio', ehGrupo: true, foiChamado: true,
+      texto: 'resume em audio', temVideoCitada: true },
+    { extendedTextMessage: { text: 'resume em audio', contextInfo: {
+      quotedMessage: { videoMessage: { seconds: 60, caption: 'Tomate em vaso' } }
+    } } }));
+  assert.strictEqual(tratou, true);
+  assert.strictEqual(enviados.length, 0, 'sem resumo escrito');
+  assert.strictEqual(falados.length, 1);
+  assert.ok(falados[0].includes('Assunto: Tomate em vaso'), falados[0]);
+  assert.ok(falados[0].includes('Resumo fiel do video.'), falados[0]);
+  assert.ok(!falados[0].includes('*'), 'sem markdown falado: ' + falados[0]);
+});
+
+test('link citado explica em audio e pendente resumo em audio falam', async () => {
+  const downloads = { processarDownload: async () => {
+    const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-video-audio-'));
+    const caminho = path.join(pasta, 'a.mp3');
+    fs.writeFileSync(caminho, Buffer.from('mp3'));
+    return { titulo: 'Tomate em vaso', pasta, arquivos: [{ tipo: 'musica', caminho }] };
+  }, apagarPasta: (p) => fs.rmSync(p, { recursive: true, force: true }) };
+  const { fluxo, enviados, falados, pendentesDownload } = montarFluxo({ downloads });
+  await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-link-audio', texto: 'explica em audio',
+      textoCitado: 'https://youtu.be/abc' },
+    { extendedTextMessage: { text: 'explica em audio' } }));
+  assert.strictEqual(falados.length, 1);
+  assert.ok(falados[0].includes('Tomate em vaso'), falados[0]);
+
+  await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-pend-audio', texto: '', temVideo: true },
+    { videoMessage: { seconds: 60, caption: 'Tomate em vaso' } }));
+  const pendDl = pendentesDownload.get('x:eu');
+  enviados.length = 0;
+  await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-pend-audio', texto: 'resumo em audio' },
+    { extendedTextMessage: { text: 'resumo em audio' } }, { pendDl }));
+  assert.strictEqual(falados.length, 2, 'pendente tambem fala');
+  assert.strictEqual(enviados.length, 0);
 });

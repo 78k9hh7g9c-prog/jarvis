@@ -158,7 +158,8 @@ const { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento,
 const { tratarResumoVideo, registrarVideoRecente, pegarVideoRecente } = criarFluxoResumoVideo({
   downloads, letraMod, llm, responder, enviarTextoEmPartes,
   salvarTrocaCurta, baixarBufferDocumento, fotoServico, errosMod,
-  definirPendente, apagarPendente, pendentesDownload, enviarMidiasBaixadas
+  definirPendente, apagarPendente, pendentesDownload, enviarMidiasBaixadas,
+  falarTextoCurto: (...args) => falarTextoCurto(...args)
 });
 
 const { tratarPendentesDownload, tratarDownload } = criarFluxoDownloads({
