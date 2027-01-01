@@ -47,9 +47,32 @@ function ehPerguntaObra(texto) {
 // Continuacao da obra conhecida: qualquer pergunta/referencia ao assunto
 // em aberto volta pra fonte. Ex.: "E ainda tem coisas sobre conspiracoes
 // da alta sociedade ne?", "e o elenco?", "quantas temporadas tem?".
+function termosTituloExplicito(texto) {
+  return limparPedido(texto).split(' ').filter((p) => p && !PALAVRAS_PEDIDO.has(p));
+}
+
+// Titulo nomeado num fato direto ("quando foi publicada Harry Potter?",
+// "quem escreveu Duna?"): esse titulo manda, citada/ultima obra nao.
+// Palavra topica de continuacao ("conspiracoes", "feliz") nao entra aqui.
+function tituloExplicitoFato(texto) {
+  const t = limparPedido(texto);
+  const m = t.match(/\b(?:publicado|publicada|publicacao|lancado|lancada|lancamento|estreou|saiu)\s+(?:o\s+|a\s+)?(?:livro\s+|serie\s+|filme\s+|anime\s+|manga\s+|obra\s+)?(.+)$/) ||
+    t.match(/\bquem\s+escreveu\s+(?:o\s+|a\s+)?(?:livro\s+)?(.+)$/) ||
+    t.match(/\b(?:autor|autora)\s+(?:de|do|da)\s+(?:o\s+|a\s+)?(?:livro\s+)?(.+)$/);
+  if (!m) return '';
+  return m[1].split(' ').filter((p) => p && !PALAVRAS_PEDIDO.has(p)).join(' ');
+}
+
 function ehContinuacaoObra(texto, ultima, textoCitado = '') {
   if (!ultima || (!ultima.titulo && !ultima.consulta)) return false;
   const t = limparPedido(texto);
+  // Titulo explicito novo vence ultima obra/citada: perguntar Harry
+  // Potter citando a resposta de Duna nao e continuacao de Duna.
+  const explicito = tituloExplicitoFato(texto);
+  const tituloUltima = limparPedido(ultima.titulo || '');
+  if (explicito && tituloUltima && explicito !== tituloUltima &&
+      !(' ' + explicito + ' ').includes(' ' + tituloUltima + ' ') &&
+      !(' ' + tituloUltima + ' ').includes(' ' + explicito + ' ')) return false;
   if (!t || OUTRO_ASSUNTO.test(t)) return false;
   if (ehFalaMais(texto) || ehPedidoSinopseObra(texto) || ehPerguntaObra(texto)) return true;
   const titulo = limparPedido(ultima.titulo || '');
@@ -127,21 +150,29 @@ const PALAVRAS_PEDIDO = new Set([
 // ("feliz" citando o poster de Happy! busca Happy!, nao uma obra "Feliz").
 function montarConsultaObra({ texto = '', descricaoFoto = '', textoCitado = '', tituloContexto = '', tipoContexto = '' } = {}) {
   const tituloFoto = extrairTituloDaFoto(descricaoFoto);
-  const titulo = tituloFoto || String(tituloContexto || '').trim();
+  const explicito = tituloExplicitoFato(texto);
+  const contexto = String(tituloContexto || '').trim();
+  const mesmoContexto = explicito && contexto &&
+    (explicito === limparPedido(contexto) ||
+     (' ' + explicito + ' ').includes(' ' + limparPedido(contexto) + ' ') ||
+     (' ' + limparPedido(contexto) + ' ').includes(' ' + explicito + ' '));
+  // Pergunta atual nomeando obra vence citada/janela/ultima obra.
+  const titulo = tituloFoto || (explicito && !mesmoContexto ? explicito : contexto);
   const tipo = /\bfilme\b/.test(limparPedido(texto)) ? 'filme'
-    : /\blivro\b/.test(limparPedido(texto)) ? 'livro'
+    : /\b(livro|publicado|publicada|publicacao|autor|autora|editora)\b/.test(limparPedido(texto)) ? 'livro'
     : /\banime\b/.test(limparPedido(texto)) ? 'anime'
     : /\bmanga\b/.test(limparPedido(texto)) ? 'manga'
-    : (tipoContexto || 'serie');
+    : /\bserie\b/.test(limparPedido(texto)) ? 'serie'
+    : (explicito && !mesmoContexto ? 'serie' : (tipoContexto || 'serie'));
   if (titulo) {
-    return { titulo, tipo, consulta: tipo === 'livro' ? `${titulo} livro ano de publicacao autor editora` : `${titulo} ${tipo} sinopse elenco anos temporadas` };
+    return { titulo, tipo, consulta: tipo === 'livro' ? `${titulo} livro primeira publicacao ano autor editora` : `${titulo} ${tipo} sinopse elenco anos temporadas` };
   }
-  const termos = limparPedido([texto, textoCitado].join(' '))
-    .split(' ')
-    .filter((p) => p && !PALAVRAS_PEDIDO.has(p));
+  const termos = termosTituloExplicito(texto).length
+    ? termosTituloExplicito(texto)
+    : limparPedido(textoCitado).split(' ').filter((p) => p && !PALAVRAS_PEDIDO.has(p));
   if (!termos.length) return { titulo: '', tipo, consulta: '' };
   const nome = termos.join(' ');
-  return { titulo: nome, tipo, consulta: tipo === 'livro' ? `${nome} livro ano de publicacao autor editora` : `${nome} ${tipo} sinopse elenco anos temporadas` };
+  return { titulo: nome, tipo, consulta: tipo === 'livro' ? `${nome} livro primeira publicacao ano autor editora` : `${nome} ${tipo} sinopse elenco anos temporadas` };
 }
 
 function temBaseObra(baseFactual) {
@@ -245,9 +276,13 @@ function respostaFatoObra(texto, base) {
     return aplicarEmojiObra(`${titulo} é de ${base.autor} segundo a fonte (${base.fonte || 'fonte da obra'}).`);
   }
   if (/\b(ano|anos|quando|lancamento|estreia|estreou|lancou|saiu|publicado|publicada|publicacao)\b/.test(t)) {
-    return base.anos
-      ? aplicarEmojiObra(/publicad|publicacao/.test(t) ? `${titulo} foi publicado em ${base.anos} segundo a fonte (${base.fonte || 'fonte da obra'}).` : `${titulo} é de ${base.anos} segundo a fonte (${base.fonte || 'fonte da obra'}).`)
-      : naoConfirmado('o ano');
+    if (!base.anos) return naoConfirmado('o ano');
+    if (base.primeiroDaSerie) {
+      return aplicarEmojiObra(`${base.serieTitulo || titulo} é uma série; o primeiro livro, ${titulo}, foi publicado originalmente em ${base.anos} segundo a fonte (${base.fonte || 'fonte da obra'}).`);
+    }
+    return aplicarEmojiObra(/publicad|publicacao/.test(t)
+      ? `${titulo} foi publicado originalmente em ${base.anos} (primeira publicação, não edição posterior) segundo a fonte (${base.fonte || 'fonte da obra'}).`
+      : `${titulo} é de ${base.anos} segundo a fonte (${base.fonte || 'fonte da obra'}).`);
   }
   if (/\b(nota|avaliacao|imdb|rotten)\b/.test(t)) {
     return base.nota

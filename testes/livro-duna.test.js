@@ -91,3 +91,40 @@ test('Duna com @ real: mencao/nome de exibicao nao contamina titulo nem vira sin
   assert.match(semBase, /publica/i);
   assert.doesNotMatch(semBase, /sinopse|elenco|trama/i);
 });
+
+test('livro: primeira publicacao vence edicao/traducao posterior do mesmo autor', async () => {
+  const fetchMock = async () => resp({ docs: [
+    { title: 'DUNA', alternative_title: ['Duna'], first_publish_year: 2015, publish_year: [2015], author_name: ['Frank Herbert'] },
+    { title: 'Dune', alternative_title: ['Duna'], first_publish_year: 1965, publish_year: [1965, 2010], author_name: ['Frank Herbert'] }
+  ] });
+  const obra = await ent.buscarObra({ titulo: 'Duna', tipo: 'livro' }, { fetchImpl: fetchMock, log: () => {} });
+  assert.strictEqual(String(obra.anos), '1965');
+  assert.match(ent.respostaFatoObra('Quando foi publicado o livro Duna?', obra), /primeira publicação.*1965|1965/);
+  assert.doesNotMatch(ent.respostaFatoObra('Quando foi publicado o livro Duna?', obra), /2015/);
+});
+
+test('serie de livros ambigua: responde primeiro livro e esclarece', async () => {
+  const fetchMock = async (url) => {
+    if (String(url).includes('openlibrary')) return resp({ docs: [
+      { title: 'Harry Potter and the Chamber of Secrets', first_publish_year: 1998, author_name: ['J. K. Rowling'] },
+      { title: "Harry Potter and the Philosopher's Stone", first_publish_year: 1997, author_name: ['J. K. Rowling'] }
+    ] });
+    return resp({ items: [] });
+  };
+  const obra = await ent.buscarObra({ titulo: 'Harry Potter', tipo: 'livro' }, { fetchImpl: fetchMock, log: () => {} });
+  assert.strictEqual(String(obra.anos), '1997');
+  const r = ent.respostaFatoObra('Quando foi publicada Harry Potter?', obra);
+  assert.match(r, /série/i); assert.match(r, /primeiro livro/i); assert.match(r, /1997/);
+});
+
+test('pergunta atual com titulo explicito vence citada e ultima obra', () => {
+  const citada = '🎬 DUNA foi publicado em 2015 segundo a fonte (Open Library). 🍿';
+  const m = ent.montarConsultaObra({ texto: 'Quando foi publicada Harry Potter?', textoCitado: citada, tituloContexto: 'DUNA', tipoContexto: 'livro' });
+  assert.strictEqual(m.titulo, 'harry potter');
+  assert.strictEqual(m.tipo, 'livro');
+  assert.strictEqual(ent.ehContinuacaoObra('Jarv Quando foi publicada Harry Potter?', { titulo: 'DUNA', tipo: 'livro' }, citada), false);
+  const { criarFluxoObra } = require('../core/fluxos/obra');
+  const fluxo = criarFluxoObra({ obraMod: ent, textoUtil: require('../core/texto'), chavePendente: () => 'x' });
+  assert.strictEqual(fluxo.ehPerguntaDatasFontes({ texto: 'Quando foi publicada Harry Potter?', textoCitado: citada }), false);
+  assert.strictEqual(fluxo.ehPerguntaDatasFontes({ texto: 'Quais as fontes dessa pesquisa?', textoCitado: citada }), true);
+});

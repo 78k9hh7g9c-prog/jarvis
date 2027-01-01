@@ -22,7 +22,7 @@ async function fetchJson(fetchImpl, url, opcoes = {}) {
   return resp.json();
 }
 
-function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], anos, generos, sinopse, elenco, link, temporadas, episodios, nota, plataforma, status, duracao, autor, editora, paginas }) {
+function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], anos, generos, sinopse, elenco, link, temporadas, episodios, nota, plataforma, status, duracao, autor, editora, paginas, primeiroDaSerie = false, serieTitulo = '' }) {
   const linhas = [`Fonte: ${fonte}`, `Titulo: ${titulo}`];
   if (tipoEncontrado) linhas.push(`Tipo: ${tipoEncontrado}`);
   if (anos) linhas.push(`Anos: ${anos}`);
@@ -37,6 +37,7 @@ function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], an
   if (autor) linhas.push(`Autor: ${autor}`);
   if (editora) linhas.push(`Editora: ${editora}`);
   if (paginas) linhas.push(`Paginas: ${paginas}`);
+  if (primeiroDaSerie) linhas.push(`Primeiro livro da serie: ${serieTitulo}`);
   if (sinopse) linhas.push(`Sinopse da fonte: ${sinopse}`);
   if (link) linhas.push(`Link: ${link}`);
   return {
@@ -47,7 +48,8 @@ function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], an
     sinopse: sinopse || '', temporadas: temporadas || 0,
     episodios: episodios || 0, nota: nota || '',
     plataforma: plataforma || '', status: status || '', duracao: duracao || '',
-    autor: autor || '', editora: editora || '', paginas: paginas || 0
+    autor: autor || '', editora: editora || '', paginas: paginas || 0,
+    primeiroDaSerie: Boolean(primeiroDaSerie), serieTitulo: serieTitulo || ''
   };
 }
 
@@ -88,6 +90,8 @@ function pontuarContexto(resultado, contexto) {
     if (nome && nome.includes(' ') && ctx.includes(nome)) pontos += 4;
   }
   if (resultado.canal && ctx.includes(normalizarTitulo(resultado.canal))) pontos += 2;
+  const autor = normalizarTitulo(resultado.autor || '');
+  if (autor && autor.includes(' ') && ctx.includes(autor)) pontos += 4;
   return pontos;
 }
 
@@ -99,6 +103,44 @@ function escolherExato(pedido, resultados, contexto = '') {
   return exatos
     .map((r, i) => ({ r, i, pontos: pontuarContexto(r, contexto) }))
     .sort((a, b) => (b.pontos - a.pontos) || ((b.r.relevancia || 0) - (a.r.relevancia || 0)) || (a.i - b.i))[0].r;
+}
+
+// Livro: entre registros exatos/alternativos do mesmo autor, a
+// primeira publicacao vence edicao/traducao posterior (Duna 2015 nao
+// apaga Dune/Duna 1965). Homonimo de outro autor nao entra no desempate.
+function escolherLivroExato(pedido, candidatos, contexto = '') {
+  const exatos = (candidatos || []).filter((r) => tituloExato(pedido, r));
+  if (!exatos.length) return null;
+  const ordenados = exatos.map((r, i) => ({ r, i, pontos: pontuarContexto(r, contexto) }))
+    .sort((a, b) => (b.pontos - a.pontos) || ((b.r.relevancia || 0) - (a.r.relevancia || 0)) || (a.i - b.i));
+  const melhor = ordenados[0];
+  const autor = normalizarTitulo(melhor.r.autor || '');
+  const mesmoAutor = ordenados.filter(({ r }) => r.anos &&
+    (!autor || normalizarTitulo(r.autor || '') === autor));
+  if (!mesmoAutor.length) return melhor.r;
+  return mesmoAutor.sort((a, b) =>
+    (b.pontos - a.pontos) || String(a.r.anos).localeCompare(String(b.r.anos)) || (a.i - b.i))[0].r;
+}
+
+// Nome de serie sem livro exato ("Harry Potter"): so aceita como serie
+// com 2+ volumes prefixados do mesmo autor; responde o mais antigo,
+// marcado como primeiro livro, nunca fingindo titulo exato.
+function escolherPrimeiroDaSerie(pedido, candidatos) {
+  const alvo = normalizarTitulo(pedido);
+  const prefixados = (candidatos || []).filter((r) => r.anos &&
+    normalizarTitulo(r.titulo).startsWith(alvo + ' '));
+  const porAutor = new Map();
+  for (const r of prefixados) {
+    const autor = normalizarTitulo(r.autor || '');
+    if (!porAutor.has(autor)) porAutor.set(autor, []);
+    porAutor.get(autor).push(r);
+  }
+  const grupos = [...porAutor.values()].filter((g) => g.length >= 2)
+    .sort((a, b) => b.length - a.length);
+  if (!grupos.length) return null;
+  const primeiro = grupos[0].slice().sort((a, b) =>
+    String(a.anos).localeCompare(String(b.anos)) || ((b.relevancia || 0) - (a.relevancia || 0)))[0];
+  return { ...primeiro, primeiroDaSerie: true, serieTitulo: pedido };
 }
 
 // Serie: TVMaze /search/shows devolve a lista; singlesearch (um palpite
@@ -274,7 +316,7 @@ async function buscarFilmeTMDB(titulo, fetchImpl = fetch, chave = process.env.TM
 // Match exato de titulo, igual as outras fontes.
 async function buscarLivroOpenLibrary(titulo, fetchImpl = fetch, contexto = '') {
   const url = 'https://openlibrary.org/search.json?title=' + encodeURIComponent(titulo) +
-    '&fields=title,alternative_title,first_publish_year,publish_year,author_name,key,number_of_pages_median&limit=10';
+    '&fields=title,alternative_title,first_publish_year,publish_year,author_name,key,number_of_pages_median&limit=20';
   const dados = await fetchJson(fetchImpl, url);
   const docs = (dados && Array.isArray(dados.docs)) ? dados.docs : [];
   const candidatos = docs.filter((d) => d && d.title).map((d, i) => ({
@@ -287,12 +329,13 @@ async function buscarLivroOpenLibrary(titulo, fetchImpl = fetch, contexto = '') 
       link: d.key ? 'https://openlibrary.org' + d.key : ''
     }), relevancia: -i
   }));
-  return escolherExato(titulo, candidatos, contexto);
+  return escolherLivroExato(titulo, candidatos, contexto) ||
+    escolherPrimeiroDaSerie(titulo, candidatos);
 }
 
 async function buscarLivroGoogleBooks(titulo, fetchImpl = fetch, contexto = '') {
   const url = 'https://www.googleapis.com/books/v1/volumes?q=' +
-    encodeURIComponent('intitle:"' + titulo + '"') + '&maxResults=10';
+    encodeURIComponent('intitle:"' + titulo + '"') + '&maxResults=20';
   const dados = await fetchJson(fetchImpl, url);
   const items = (dados && Array.isArray(dados.items)) ? dados.items : [];
   const candidatos = items.filter((i) => i && i.volumeInfo && i.volumeInfo.title).map((item, i) => {
@@ -308,15 +351,9 @@ async function buscarLivroGoogleBooks(titulo, fetchImpl = fetch, contexto = '') 
       }), relevancia: -i
     };
   });
-  // Google Books devolve edicoes: entre exatos, a mais antiga e a
-  // publicacao original (reimpressao nao vira ano do livro).
-  const exatos = candidatos.filter((c) => tituloExato(titulo, c) && c.anos);
-  if (exatos.length) {
-    exatos.sort((a, b) => String(a.anos).localeCompare(String(b.anos)));
-    const ctx = escolherExato(titulo, exatos, contexto);
-    return ctx && pontuarContexto(ctx, contexto) > 0 ? ctx : exatos[0];
-  }
-  return escolherExato(titulo, candidatos, contexto);
+  // Google Books devolve edicoes: mesmo autor, mais antiga = original.
+  return escolherLivroExato(titulo, candidatos, contexto) ||
+    escolherPrimeiroDaSerie(titulo, candidatos);
 }
 
 // Cascata: principal do tipo pedido primeiro, depois as outras fontes
@@ -361,7 +398,9 @@ async function buscarObra({ titulo, tipo = 'serie', contexto = '' } = {}, opcoes
       log(`[entretenimento] fonte=${passo.fonte} tipo=${passo.tipo} tipoPedido=${tipo} resultado=erro`);
       continue;
     }
-    if (!resultado || !tituloExato(nome, resultado)) {
+    const serieOk = resultado && resultado.primeiroDaSerie &&
+      normalizarTitulo(resultado.serieTitulo || '') === normalizarTitulo(nome);
+    if (!resultado || (!tituloExato(nome, resultado) && !serieOk)) {
       log(`[entretenimento] fonte=${passo.fonte} tipo=${passo.tipo} tipoPedido=${tipo} resultado=sem-match-exato`);
       continue;
     }

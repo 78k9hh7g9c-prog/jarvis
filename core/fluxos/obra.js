@@ -81,8 +81,14 @@ function ehPerguntaDatasFontes(dados) {
   if (!dados || !String(dados.textoCitado || '').trim()) return false;
   if (ehPedidoPesquisaDeNovo(dados)) return false;
   const t = textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), '');
-  return /\b(data|datas|quando|fonte|fontes|pesquisa|pesquisas|consultou|consultado|atualizado)\b/.test(t) &&
-    t.split(' ').filter(Boolean).length <= 10;
+  // Pergunta nova com titulo/fato explicito nao e meta sobre a citada:
+  // "quando foi publicada Harry Potter?" citando Duna pesquisa Harry.
+  if (obraMod.ehPerguntaObraDireta && obraMod.ehPerguntaObraDireta(dados.texto)) return false;
+  const meta = /\b(datas?|fontes?)\b[^?]*\b(dessa|desta|da|de|do)\b[^?]*\b(pesquisa|pesquisas|resposta|mensagem|citada|consulta)\b/.test(t) ||
+    /^(quais|qual|que)\b[^?]*\b(datas?|fontes?)\b/.test(t) ||
+    /\bquando\b[^?]*\b(consultou|pesquisou|atualizou)\b/.test(t) ||
+    /\bde onde\b[^?]*\b(veio|tirou|pesquisou)\b/.test(t);
+  return meta && t.split(' ').filter(Boolean).length <= 12;
 }
 
 function extrairDatasFontesDaCitada(textoCitado) {

@@ -416,6 +416,16 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     // Continuar no PV: aceite/recusa de oferta ou pedido direto.
     if (await tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, concluirAmpulheta)) return;
 
+    // Ironia/provocacao atual vence musica/contexto e audio citado:
+    // deboche curto deterministico, sem transcrever nem textao.
+    if (pistas.ehProvocacaoIronica(dados.texto)) {
+      await responder(sock, dados,
+        pistas.respostaProvocacaoIronica(dados.texto, { ehGrupo: dados.ehGrupo }), msgOriginal);
+      salvarTrocaCurta(dados, '[provocacao ironica]');
+      await concluirAmpulheta();
+      return;
+    }
+
     // Pendentes de download/letra: oferta de traducao, formato e escolha.
     if (await tratarPendentesDownload(ctx)) return;
     pendDl = ctx.pendDl;

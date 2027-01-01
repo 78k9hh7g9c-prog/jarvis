@@ -143,6 +143,36 @@ const RESPOSTAS_GENERICAS = {
   parabens: ['Valeu demais!', 'Obrigado! 🎉', 'Aí sim, valeu!']
 };
 
+// Ironia/provocacao na mensagem ATUAL vence musica/contexto/citada:
+// resposta curta de deboche, zero token, sem textao e sem prefixo de
+// audio falho. Tarefa explicita na mesma frase nao e provocacao.
+const RE_TAREFA_EXPLICITA = /\b(resume|resumir|traduz|traduzir|transcreve|transcrever|baixa|baixar|download|letra|explica|explicar|pesquisa|pesquisar|busca|buscar|quando|qual|quais|quem|onde|quant[oa]s?|agenda|agendar|gera|gerar|manda|envia|leia|ler)\b/;
+const RE_PROVOCACAO = [
+  /^(aham|uhum|sei|claro|obvio|logico)(,?\s+(sei|claro|g[êe]nio|ne|né))?[.!…]*$/,
+  /\b(que|muito|tao|tão)\s+(inteligente|esperto|genio|gênio|sabio|sábio)\b[^?]*\b(voce|vc|tu|ne|né|mesmo)\b/,
+  /\b(voce|vc|tu)\s+(e|é)\s+(muito\s+)?(inteligente|esperto|genio|gênio|burro|idiota|otario|otário)\b/,
+  /\bsabe\s+(muito|tudo|demais)\b/,
+  /^grande coisa[.!…]*$/,
+  /\bparabens\b[^?]*\b(acertou uma|finalmente|ate que enfim|conseguiu uma)\b/,
+  /^(fdp|filho da puta|vai se foder|cala a boca|seu burro|idiota|otario|otário|imbecil|palhaco|palhaço)[.!…]*$/,
+  /\b(genio|gênio)\b[^?]*\b(kkk+|haha+|ne|né)\b/
+];
+function ehProvocacaoIronica(texto) {
+  const t = semVocativo(texto);
+  if (!t || t.split(/\s+/).length > 10 || RE_TAREFA_EXPLICITA.test(t)) return false;
+  return RE_PROVOCACAO.some((re) => re.test(t));
+}
+function respostaProvocacaoIronica(texto, opcoes = {}) {
+  const t = semVocativo(texto);
+  const base = /parabens/.test(t) ? 'Obrigado, foi difícil.'
+    : /fdp|filho da puta|vai se foder|cala a boca|burro|idiota|otario|imbecil|palhaco/.test(t)
+      ? 'Calma, respira.'
+      : /grande coisa/.test(t) ? 'Pois é, enorme.'
+      : /inteligente|esperto|genio|sabe muito|sabe tudo/.test(t) ? 'Eu tento.'
+      : 'Aham, sei.';
+  return base + (opcoes.ehGrupo ? DEBOCHE : EMOJI_PV);
+}
+
 function categoriaGenerica(t) {
   if (/^(bom dia|boa tarde|boa noite|oi|ola|opa|eai|e ai|hey|alo|salve|fala)/.test(t)) return 'saudacao';
   if (/tudo bem|como (voce|vc)|beleza|de boa|suave|tranquilo/.test(t)) return 'tudoBem';
@@ -397,6 +427,8 @@ module.exports = {
   ehHipoteseConceitual,
   classificarPista,
   respostaGenerica,
+  ehProvocacaoIronica,
+  respostaProvocacaoIronica,
   portaSaidaFactual,
   criarCacheAssunto,
   normalizarFrase,
