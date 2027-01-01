@@ -577,3 +577,30 @@ test('revisao: divergencia distante nao e escolha silenciosa', async () => {
   assert.match(resposta, /diverg/i, resposta);
   assert.match(resposta, /2015/, resposta);
 });
+
+test('revisao: variantes naturais de entidade nao herdam Duna', () => {
+  const eHarry = intencao.montarQuadroIntencao('e Harry Potter?', contextoDuna);
+  assert.strictEqual(eHarry.entidadeAtual, 'harry potter', JSON.stringify(eHarry));
+  assert.strictEqual(eHarry.relacaoContexto, 'citada-fundo');
+  assert.strictEqual(eHarry.contextoAutorizado, false);
+
+  const invertida = intencao.montarQuadroIntencao(
+    'Harry Potter foi publicado quando?', contextoDuna);
+  assert.strictEqual(invertida.entidadeAtual, 'harry potter', JSON.stringify(invertida));
+  assert.strictEqual(invertida.atributoPedido, 'primeiraPublicacao');
+  assert.strictEqual(invertida.modulo, 'obra');
+  assert.strictEqual(invertida.contextoAutorizado, false);
+
+  const roma = intencao.montarQuadroIntencao('história de Roma?', contextoDuna);
+  assert.strictEqual(roma.entidadeAtual, 'roma', JSON.stringify(roma));
+  assert.notStrictEqual(roma.atributoPedido, 'sinopse');
+  assert.notStrictEqual(roma.modulo, 'obra');
+  assert.strictEqual(roma.contextoAutorizado, false);
+
+  // Negativos: continuacao referencial legitima continua Duna.
+  for (const frase of ['e o autor?', 'e a versao atual dele?']) {
+    const q = intencao.montarQuadroIntencao(frase, contextoDuna);
+    assert.strictEqual(q.entidadeAtual, 'duna', frase + ' ' + JSON.stringify(q));
+    assert.strictEqual(q.relacaoContexto, 'continuacao', frase);
+  }
+});

@@ -68,6 +68,9 @@ function extrairEntidadeAtual(texto) {
   const bruto = String(texto || '').trim();
   const t = semVocativo(bruto);
   const padroes = [
+    // Invertida: "Harry Potter foi publicado quando?" — entidade
+    // antes do verbo, nao so a ultima palavra dela.
+    /^(.+?)\s+(?:foi\s+)?(?:publicado|publicada|lancado|lancada|estreou)\b/,
     /\b(?:publicado|publicada|publicacao|lancado|lancada|lancamento|estreou|saiu)\s+(?:o\s+|a\s+)?(?:livro\s+|serie\s+|filme\s+|anime\s+|manga\s+|obra\s+)?(.+)$/,
     /\bquem\s+escreveu\s+(?:o\s+|a\s+)?(?:livro\s+)?(.+)$/,
     /\b(?:autor|autora|editora|sinopse|elenco|trama|enredo)\s+(?:de|do|da)\s+(?:o\s+|a\s+)?(?:livro\s+|serie\s+|filme\s+|anime\s+|manga\s+|obra\s+)?(.+)$/,
@@ -90,6 +93,16 @@ function extrairEntidadeAtual(texto) {
         !/^(isso|essa|esse|ele|ela|dela|dele|disso)$/.test(entidade)) {
       return entidade;
     }
+  }
+  // Eliptica com entidade nomeada: "e Harry Potter?" troca de
+  // entidade, nao continua a anterior. So quando o resto e nome
+  // (sem palavra de pedido/atributo/referencial): "e o autor?" e
+  // "e a versao atual dele?" continuam referencial.
+  const eliptica = t.match(/^e\s+(.+?)\??$/);
+  if (eliptica && !/\b(autor|autora|editora|versao|atual|hoje|agora|depois|antes|dele|dela|disso|desse|dessa|esse|essa|isso|ele|ela|temporada|temporadas|episodio|episodios|elenco|sinopse|preco|cotacao|quando|qual|quais|quem|onde|quantos|quantas|ano|anos)\b/.test(eliptica[1])) {
+    const entidade = limparEntidade(eliptica[1]);
+    if (entidade && entidade.split(' ').length <= 4 &&
+        entidade === normalizar(eliptica[1]).trim()) return entidade;
   }
   // Nome proprio capitalizado fora do comeco, em pergunta factual.
   const semChamada = bruto.replace(/^\s*@?\S+\s*[,:\s]+/, '');
@@ -116,8 +129,10 @@ function detectarAtributo(t) {
   if (/\beditora\b/.test(t)) return 'editora';
   if (/\b(paginas|quantas paginas)\b/.test(t)) return 'paginasEdicao';
   if (/\b(elenco|ator|atriz|atores|personagens?)\b/.test(t)) return 'elenco';
+  // "historia de Roma" e historia factual, nao sinopse: sinopse so
+  // com marcador de obra ou referencial a obra citada.
   if (/\b(sinopse|resenha|trama|enredo)\b/.test(t) ||
-      /\bhistoria\s+(de|do|da|desse|dessa)\b/.test(t)) return 'sinopse';
+      /\bhistoria\s+(desse|dessa|disso|do filme|da serie|do livro|do anime|do manga|da novela|da obra)\b/.test(t)) return 'sinopse';
   if (/\b(manda a letra|traduz a letra|letra (de|da|do|dessa|desse))\b/.test(t)) return 'letra';
   if (/\b(versao|atualizou|atualizacao)\b/.test(t)) return 'versao';
   if (/\b(preco|cotacao|quanto custa|quanto vale|quanto esta)\b/.test(t)) return 'preco';
