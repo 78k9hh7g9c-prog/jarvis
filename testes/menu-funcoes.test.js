@@ -24,26 +24,19 @@ test('gatilhos do menu entram; ajuda com assunto nao', () => {
   }
 });
 
-test('menu e topico por topico com bullet, com agenda e sem detetive', () => {
+test('menu aprovado Lu 2027-01-01: titulos negrito, palavra-chave, conversa por ultimo', () => {
   const linhas = MENU_FUNCOES.split('\n');
-  const topicos = linhas.filter((l) => l.startsWith('• '));
-  assert.ok(topicos.length >= 20);
-  assert.match(MENU_FUNCOES, /Livro em PDF e EPUB lido em áudio, capítulo por capítulo/);
-  assert.match(MENU_FUNCOES, /Bolsa e cotação: ação da B3.*dólar, euro, cripto, Selic e IPCA.*recomendação de compra ou venda não/);
-  assert.doesNotMatch(MENU_FUNCOES, /detetive/i);
-  assert.match(MENU_FUNCOES, /\*Agenda\*\n• \*Mensagem programada\*:/);
-  assert.match(MENU_FUNCOES, /• \*Postagem agendada\*:.*de dois em dois dias posta sobre ecologia.*com fonte/);
-  assert.match(MENU_FUNCOES, /Outra pessoa agendando só vale com o OK da minha dona/);
-  assert.match(MENU_FUNCOES, /Jarves, agendas.*cancela a agenda.*perguntando qual/);
-  assert.doesNotMatch(MENU_FUNCOES, /_[^_\n]+_/);
-  assert.match(MENU_FUNCOES, /Assuntos que eu pesquiso nas fontes próprias: tecnologia e código, Conscienciologia, ecologia, direito e leis em tramitação, ciências, entretenimento e financeiro/);
-  assert.match(MENU_FUNCOES, /Pesquisar com fonte e explicar assunto/);
-  assert.match(MENU_FUNCOES, /Gero imagem e refaço foto.*baixa qualidade/);
-  assert.match(MENU_FUNCOES, /Resumo de vídeo, perguntando se quer a música, o vídeo ou o resumo/);
-    assert.match(MENU_FUNCOES, /Conta até nível de faculdade, fórmula complicada em foto/);
-  assert.match(MENU_FUNCOES, /Cartinha de boas-vindas \(se pedirem\)/);
+  for (const titulo of ['*Áudio e livro*','*Texto, documento e foto*','*Música e vídeo*','*Dinheiro*','*Grupo*','*Agenda*','*Conversa e pesquisa*']) assert.ok(linhas.includes(titulo), titulo);
+  assert.ok(MENU_FUNCOES.indexOf('*Conversa e pesquisa*') > MENU_FUNCOES.indexOf('*Agenda*'));
+  assert.match(MENU_FUNCOES, /\*Transcrever, resumir ou traduzir áudio\*.*\*"transcreve"\*/);
+  assert.match(MENU_FUNCOES, /\*Livro em PDF e EPUB lido em áudio\*.*lê cinco páginas a partir da página 20.*\*marcador\*/);
+  assert.match(MENU_FUNCOES, /inclusive reel.*baixa a música desse link/);
+  assert.match(MENU_FUNCOES, /\*Assuntos nas fontes próprias:\*.*medicina, psicologia.*serviços públicos, culinária.*\*sem diagnosticar ninguém\*/);
+  assert.match(MENU_FUNCOES, /rodapé \*Mensagem programada\*/);
+  assert.match(MENU_FUNCOES, /lista completa no PV da dona/);
+  assert.match(MENU_FUNCOES, /só quem colocou apaga/);
+  assert.doesNotMatch(MENU_FUNCOES, /_[^_\n]+_|detetive/i);
   assert.strictEqual(linhas[linhas.length - 1], '(Tudo isso também faço no PV)');
-  assert.match(linhas[linhas.length - 2], /é só pedir/);
 });
 
 test('PV e grupo chamando recebem o menu; grupo sem chamar, silencio', async () => {
