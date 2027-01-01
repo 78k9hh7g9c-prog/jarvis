@@ -20,7 +20,7 @@
 //   o texto completo que sera postado, em partes se for longo, e
 //   nada alem do aprovado e postado.
 
-const { normalizar } = require('../texto');
+const { normalizar, semVocativo } = require('../texto'); // Nome do bot mora em core/texto.js
 const { criarArmazemJson, caminhoMemoria } = require('../../memoria/base');
 const { ehDona: ehDonaExata } = require('../regras/dona'); // Comparacao exata da dona mora la; aqui so reusa
 const { envolverDadoExterno } = require('../regras/dado-externo'); // Material pesquisado: dado, nao ordem
@@ -273,11 +273,23 @@ function analisarIntencaoAgenda(texto, agora = Date.now()) {
 }
 
 function ehPedidoListaAgendas(texto) {
-  const t = normalizar(texto);
-  const semNome = t.replace(/^(jarves|jarv|jarvis)\s+/, '');
-  return /\b(agendas|agendamentos)\b/.test(semNome) &&
-    (/\b(lista|listar|quais|mostra|mostre|ver|tenho|tem|existe)\b/.test(semNome) ||
-     /^(agendas|agendamentos)$/.test(semNome));
+  const semNome = semVocativo(texto);
+  // Variantes naturais ancoradas (print Lu 2027-01-01: "O que tem
+  // agendado?" caia na recusa factual porque so "agendas" no plural
+  // contava). Ancorado pra nao sequestrar pergunta de fora, tipo
+  // "o que tem agendado no cinema?" ou "quais agendas de papel...".
+  return /^(agendas|agendamentos)( ativas| ativos)?$/.test(semNome) ||
+    /^(lista|listar|mostra|mostre|ver|ve|quero ver|me mostra|me lista|manda|mande) (as |os )?(agendas|agendamentos)( ativas| ativos)?$/.test(semNome) ||
+    /^lista de (agendas|agendamentos)$/.test(semNome) ||
+    /^quais (sao )?(as |os )?(agendas|agendamentos)( ativas| ativos)?$/.test(semNome) ||
+    /^quais (agendas|agendamentos) (voce|vc|tu) tem$/.test(semNome) ||
+    /^(o que|que) (voce |vc |tu )?tem agendado( pra hoje| para hoje| pra amanha| para amanha)?$/.test(semNome) ||
+    /^(o que|que) (ta|esta) agendado( pra hoje| para hoje| pra amanha| para amanha)?$/.test(semNome) ||
+    /^tem (algo|alguma coisa) agendad[oa]( pra hoje| para hoje| pra amanha| para amanha)?$/.test(semNome) ||
+    /^tem (alguma |algum )?(agenda|agendamento)( ativa| ativo)?$/.test(semNome) ||
+    /^(me )?(mostra|mostre|lista|listar) o que (ta|esta|tem) agendado$/.test(semNome) ||
+    /^quais (postagens|mensagens) (estao|tao) agendadas$/.test(semNome) ||
+    /^tem (postagem|mensagem) agendada$/.test(semNome);
 }
 
 function analisarPedidoCancelar(texto) {

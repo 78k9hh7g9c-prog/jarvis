@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { criarFluxoAgenda, analisarPedidoAgenda, comRodapeMensagemProgramada } = require('../core/fluxos/agenda');
+const { criarFluxoAgenda, analisarPedidoAgenda, ehPedidoListaAgendas, comRodapeMensagemProgramada } = require('../core/fluxos/agenda');
 const autoridade = require('../core/regras/autoridade');
 
 function montar() {
@@ -199,4 +199,47 @@ test('print Lu: destino "grupo de/do/da <nome>" diario 2h tema direito resumo e 
     'posta todo dia as 2h no grupo Jurídico SD sobre direito', agora);
   assert.equal(semPreposicao.grupoNome, 'Jurídico SD');
   assert.equal(semPreposicao.assunto, 'direito');
+});
+
+test('print Lu: listar agendas nas variantes naturais, PV direto e grupo so confirma', async () => {
+  for (const texto of [
+    'O que tem agendado?',
+    'Jarves, o que tem agendado?',
+    'quais agendas',
+    'quais são as agendas?',
+    'mostra agendas',
+    'mostra as agendas',
+    'tem algo agendado?',
+    'tem alguma agenda ativa?',
+    'o que você tem agendado?',
+    'me mostra o que tá agendado'
+  ]) assert.equal(ehPedidoListaAgendas(texto), true, texto);
+
+  for (const texto of [
+    'agenda uma mensagem pra amanhã',
+    'cancela a agenda',
+    'o que tem agendado no cinema amanhã?',
+    'quais agendas de papel você recomenda?'
+  ]) assert.equal(ehPedidoListaAgendas(texto), false, texto);
+
+  const { fluxo, enviadas, avisosDona, ctx } = montar();
+  await fluxo.tratarAgenda(ctx({ texto: 'de dois em dois dias posta nesse grupo sobre ecologia' }));
+  enviadas.length = 0;
+
+  // PV: a lista sai direto na conversa.
+  assert.equal(await fluxo.tratarAgenda(ctx({
+    texto: 'O que tem agendado?', ehGrupo: false, chatId: 'dona@s.whatsapp.net'
+  })), true);
+  assert.match(enviadas.at(-1).texto, /Agendas ativas/);
+  assert.match(enviadas.at(-1).texto, /ecologia/);
+  assert.equal(avisosDona.length, 0);
+
+  // Grupo chamando: completa so no PV da dona, grupo so confirma.
+  assert.equal(await fluxo.tratarAgenda(ctx({
+    texto: 'Jarves, tem algo agendado?'
+  })), true);
+  assert.match(enviadas.at(-1).texto, /PV da minha dona/);
+  assert.doesNotMatch(enviadas.at(-1).texto, /ecologia/);
+  assert.equal(avisosDona.length, 1);
+  assert.match(avisosDona[0], /ecologia/);
 });
