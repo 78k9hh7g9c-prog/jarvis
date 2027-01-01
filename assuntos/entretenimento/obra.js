@@ -8,7 +8,12 @@ const { envolverDadoExterno } = require('../../core/regras/dado-externo'); // Fo
 const { instrucaoLivros } = require('./livros');
 
 function limparPedido(texto) {
-  return semNomeBot(normalizarSemCorte(texto), ' ')
+  // Mencao real chega sanitizada como @NomeDeExibicao (ex.: @Agente
+  // Jarves) ou @participante/@<digitos>: e chamada, nao titulo da obra.
+  const semMencao = String(texto || '')
+    .replace(/@\d{7,}/g, ' ')
+    .replace(/@[A-Za-zÀ-ÿ][\wÀ-ÿ-]*/g, ' ');
+  return semNomeBot(normalizarSemCorte(semMencao), ' ')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -114,7 +119,8 @@ const PALAVRAS_PEDIDO = new Set([
   'quem', 'quantos', 'quantas', 'quando', 'onde', 'assistir', 'nota',
   'anos', 'ano', 'tem', 'ainda', 'coisas', 'sobre', 'foi', 'publicado',
   'publicada', 'publicacao', 'lancado', 'lancada', 'lancamento', 'estreia',
-  'estreou', 'saiu', 'autor', 'autora', 'escreveu', 'editora', 'paginas'
+  'estreou', 'saiu', 'autor', 'autora', 'escreveu', 'editora', 'paginas', 'agente',
+  'participante', 'pessoa'
 ]);
 
 // Consulta factual da obra: titulo da foto vence a palavra do pedido
@@ -142,7 +148,12 @@ function temBaseObra(baseFactual) {
   return Boolean(baseFactual && baseFactual.blocoRefinado && !baseFactual.semBase);
 }
 
-function respostaSemBaseObra(titulo) {
+function respostaSemBaseObra(titulo, tipo = '') {
+  if (tipo === 'livro') {
+    return titulo
+      ? `🎬 Não consegui confirmar a publicação de ${titulo} nas fontes de livros agora, então não vou inventar ano nem autor. Manda o nome certinho ou tenta de novo daqui a pouco. 🍿`
+      : '🎬 Não consegui confirmar qual é o livro nas fontes de livros agora, então não vou inventar ano nem autor. Manda o nome certinho. 🍿';
+  }
   return titulo
     ? `🎬 Não consegui confirmar a sinopse de ${titulo} nas fontes agora, então não vou inventar elenco, trama nem datas. Manda o nome certinho ou tenta de novo daqui a pouco. 🍿`
     : '🎬 Não consegui confirmar qual é a obra nem achar base pra sinopse, então não vou inventar. Manda o nome certinho ou uma foto legível do pôster. 🍿';

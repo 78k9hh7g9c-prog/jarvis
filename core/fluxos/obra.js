@@ -135,7 +135,7 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
     tipoContexto
   });
   if (!consulta) {
-    return { textoResposta: obraMod.respostaSemBaseObra(''), contextoInvariantes: { semBase: false, contradicoes: [], linksPermitidos: [], obra: true } };
+    return { textoResposta: obraMod.respostaSemBaseObra('', tipo), contextoInvariantes: { semBase: false, contradicoes: [], linksPermitidos: [], obra: true } };
   }
   // Cascata de entretenimento: principal do tipo pedido, depois as outras
   // fontes sucessivamente; so sem resultado compativel em nenhuma cai na
@@ -170,7 +170,7 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
     baseFactual = baseGuardada;
   }
   if (!obraMod.temBaseObra(baseFactual)) {
-    return { textoResposta: obraMod.respostaSemBaseObra(titulo), contextoInvariantes: { semBase: false, contradicoes: [], linksPermitidos: baseFactual.linksPermitidos || [], obra: true } };
+    return { textoResposta: obraMod.respostaSemBaseObra(titulo, tipo), contextoInvariantes: { semBase: false, contradicoes: [], linksPermitidos: baseFactual.linksPermitidos || [], obra: true } };
   }
   const tipoEncontrado = baseFactual.tipoEncontrado || tipo;
   // Base completa guardada por chat+remetente pra continuacao.

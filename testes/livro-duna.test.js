@@ -74,3 +74,20 @@ test('lista de livros: titulos, subtitulos e fontes', () => {
   assert.match(ent.instrucaoLivros(), /primeira edição/);
   assert.match(ent.instrucaoLivros(), /ordem cronológica/);
 });
+
+test('Duna com @ real: mencao/nome de exibicao nao contamina titulo nem vira sinopse', () => {
+  for (const q of [
+    'Quando foi publicado o livro Duna? @Agente Jarves',
+    'Quando foi publicado o livro Duna? @participante',
+    '@Agente Jarves quando foi publicado o livro Duna?',
+    'Quando foi publicado o livro Duna? @5511999990001'
+  ]) {
+    const m = ent.montarConsultaObra({ texto: q });
+    assert.strictEqual(m.titulo, 'duna', q);
+    assert.strictEqual(m.tipo, 'livro', q);
+    assert.doesNotMatch(m.consulta, /participante|agente|5511999990001/i, q);
+  }
+  const semBase = ent.respostaSemBaseObra('duna', 'livro');
+  assert.match(semBase, /publica/i);
+  assert.doesNotMatch(semBase, /sinopse|elenco|trama/i);
+});
