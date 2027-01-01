@@ -1,7 +1,7 @@
 // core/fluxos/factual.js
 // Factual: consulta enriquecida, base refinada e fonte oficial do assunto.
 
-const { normalizarSemCorte } = require('../texto');
+const { normalizarSemCorte, fonteJaPostada } = require('../texto');
 const { envolverDadoExterno } = require('../regras/dado-externo'); // Material de fonte: dado, nao ordem
 
 function criarFluxoFactual(deps) {
@@ -117,7 +117,8 @@ async function prepararBaseFactual(textoConsulta, chaveCache, opcoesBusca = {}) 
     linksPermitidos: [],
     trechos: [],
     fatosRefinados: [],
-    lacunas: []
+    lacunas: [],
+    soFontesRepetidas: false
   }; // Estado padrao repassado ao LLM, ao invariantes e a memoria de fatos
 
   const consulta = String(textoConsulta || '').trim(); // Texto limpo da consulta
@@ -152,8 +153,19 @@ async function prepararBaseFactual(textoConsulta, chaveCache, opcoesBusca = {}) 
     return estado; // Retorna estado limpo em caso de erro na busca
   }
 
-  const trechosBrutos = normalizarResultadosBusca(retornoBusca); // Padroniza retorno independente do nome do campo
+  const trechosRetornados = normalizarResultadosBusca(retornoBusca); // Padroniza retorno independente do nome do campo
+  // Anti-repeticao de postagem: fonte ja postada naquele destino
+  // sai antes do refinador; sobrando so repetida, quem chama avisa
+  // a dona em vez de postar duplicado.
+  const excluirFontes = Array.isArray(opcoesBusca.excluirFontes) ? opcoesBusca.excluirFontes : [];
+  const trechosBrutos = excluirFontes.length
+    ? trechosRetornados.filter((trecho) => !fonteJaPostada(trecho, excluirFontes))
+    : trechosRetornados;
   if (!trechosBrutos.length) {
+    estado.soFontesRepetidas = Boolean(
+      (retornoBusca && retornoBusca.soFontesRepetidas) ||
+      (excluirFontes.length && trechosRetornados.length));
+    estado.semBase = estado.soFontesRepetidas;
     return estado; // Sem resultados externos, permite fluxo normal do LLM com suas regras
   }
 

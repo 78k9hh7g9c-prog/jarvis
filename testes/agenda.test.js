@@ -9,28 +9,33 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { criarFluxoAgenda, analisarPedidoAgenda, ehPedidoListaAgendas, comRodapeMensagemProgramada } = require('../core/fluxos/agenda');
+const { criarFluxoAgenda, analisarPedidoAgenda, analisarPedidoPostagemImediata, ehPedidoListaAgendas, comRodapeMensagemProgramada } = require('../core/fluxos/agenda');
 const autoridade = require('../core/regras/autoridade');
 
-function montar(sockExtra = {}) {
+function montar(sockExtra = {}, depsExtra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-agenda-'));
   const enviadas = [];
   const avisosDona = [];
+  const buscas = [];
   const fluxo = criarFluxoAgenda({
     caminhoArquivo: path.join(dir, 'agendas.json'),
     responder: async (sock, dados, texto) => { enviadas.push({ chatId: dados.chatId, texto }); },
     salvarTrocaCurta: () => {},
     avisarDonaPV: async (sock, aviso) => { avisosDona.push(aviso); return true; },
     eDona: (dados) => dados.ehDona === true,
-    prepararBaseFactual: async () => ({
-      blocoRefinado: 'Fato confirmado na fonte.',
-      semBase: false,
-      linksPermitidos: ['https://exemplo.org/fonte']
-    }),
+    prepararBaseFactual: async (consulta, chave, opcoes) => {
+      buscas.push({ consulta, opcoes });
+      return {
+        blocoRefinado: 'Fato confirmado na fonte.',
+        semBase: false,
+        linksPermitidos: ['https://exemplo.org/fonte']
+      };
+    },
     assuntosMod: { detectarAssunto: () => null },
     llm: { responder: async () => 'Novidade confirmada sobre o assunto.' },
     errosMod: null,
-    enviarTextoUnico: async (sock, destino, texto) => { enviadas.push({ chatId: destino, texto }); }
+    enviarTextoUnico: async (sock, destino, texto) => { enviadas.push({ chatId: destino, texto }); },
+    ...depsExtra
   });
   const sock = { groupMetadata: async () => ({ subject: 'Grupo SD' }), ...sockExtra };
   const ctx = (dados) => ({
@@ -39,7 +44,7 @@ function montar(sockExtra = {}) {
     msgOriginal: {},
     concluirAmpulheta: async () => {}
   });
-  return { fluxo, enviadas, avisosDona, ctx, dir, sock };
+  return { fluxo, enviadas, avisosDona, buscas, ctx, dir, sock };
 }
 
 test('parser: recorrente, semanal com horario e unica', () => {
@@ -282,4 +287,209 @@ test('ver mensagem no grupo registra destino conhecido', async () => {
   });
   await fluxo.registrarGrupoConhecido(sock, { chatId: '333@g.us', ehGrupo: true });
   assert.equal(fluxo.carregar().gruposConhecidos['333@g.us'].nome, 'Jurídico SD');
+});
+
+test('print Lu: postagem imediata em grupo nomeado pesquisa direito, posta e copia exata pra dona', async () => {
+  const pedido = analisarPedidoPostagemImediata(
+    'Faça uma postagem no grupo jurídico sobre uma novidade que está pra aprovar. ' +
+    'Mande o link fonte e a explicação.');
+  assert.equal(pedido.grupoNome, 'jurídico');
+  assert.match(pedido.assunto, /novidade que está pra aprovar/);
+  assert.doesNotMatch(pedido.assunto, /link fonte|explicação/);
+  assert.equal(analisarPedidoPostagemImediata(
+    'Poste todos os dias no grupo Jurídico SD sobre direito às 2h30'), null);
+  assert.equal(analisarPedidoPostagemImediata(
+    'agenda uma postagem no grupo Jurídico SD sobre direito pra amanhã'), null);
+
+  const { fluxo, enviadas, avisosDona, buscas, ctx } = montar({
+    groupFetchAllParticipating: async () => ({
+      '111@g.us': { subject: 'Jurídico SD' },
+      '222@g.us': { subject: 'Clube do Livro' }
+    })
+  }, {
+    assuntosMod: {
+      detectarAssunto: (consulta) => /projeto de lei|tramitacao/.test(consulta)
+        ? { assunto: 'direito', consulta, dominios: ['camara.leg.br', 'senado.leg.br'] }
+        : null
+    },
+    llm: { responder: async () => '*Novidade em tramitação*\nExplicação curta do que muda e em que fase está.' }
+  });
+
+  assert.equal(await fluxo.tratarAgenda(ctx({
+    chatId: 'dona@s.whatsapp.net', ehGrupo: false,
+    texto: 'Faça uma postagem no grupo jurídico sobre uma novidade que está pra aprovar. ' +
+      'Mande o link fonte e a explicação.'
+  })), true);
+
+  assert.equal(buscas.length, 1);
+  assert.match(buscas[0].consulta, /projeto de lei/);
+  assert.match(buscas[0].consulta, /tramitacao|tramitação/);
+  assert.equal(buscas[0].opcoes.fontePreferida.assunto, 'direito');
+  assert.equal(enviadas.length, 1);
+  assert.equal(enviadas[0].chatId, '111@g.us');
+  assert.match(enviadas[0].texto, /Explicação curta/);
+  assert.match(enviadas[0].texto, /Fonte: https:\/\/exemplo\.org\/fonte/);
+  assert.doesNotMatch(enviadas[0].texto, /Mensagem programada/);
+  assert.deepEqual(avisosDona, [enviadas[0].texto]);
+});
+
+test('postagem imediata: terceiro nao posta nem recebe copia da dona', async () => {
+  const { fluxo, enviadas, avisosDona, ctx } = montar({
+    groupFetchAllParticipating: async () => ({ '111@g.us': { subject: 'Jurídico SD' } })
+  });
+  assert.equal(await fluxo.tratarAgenda(ctx({
+    chatId: 'terceiro@s.whatsapp.net', ehGrupo: false, ehDona: false,
+    remetente: 'terceiro', nomeRemetente: 'Ana',
+    texto: 'Faça uma postagem no grupo Jurídico SD sobre uma novidade de direito'
+  })), true);
+  assert.equal(enviadas.length, 1);
+  assert.equal(enviadas[0].chatId, 'terceiro@s.whatsapp.net');
+  assert.match(enviadas[0].texto, /Só minha dona/);
+  assert.equal(avisosDona.length, 0);
+});
+
+test('postagem imediata sem base: nao posta no grupo nem copia inventada', async () => {
+  const { fluxo, enviadas, avisosDona, ctx } = montar({
+    groupFetchAllParticipating: async () => ({ '111@g.us': { subject: 'Jurídico SD' } })
+  }, {
+    prepararBaseFactual: async () => ({ blocoRefinado: '', semBase: true, linksPermitidos: [] })
+  });
+  assert.equal(await fluxo.tratarAgenda(ctx({
+    chatId: 'dona@s.whatsapp.net', ehGrupo: false,
+    texto: 'poste agora no grupo Jurídico SD sobre uma novidade de direito'
+  })), true);
+  assert.equal(enviadas.length, 1);
+  assert.equal(enviadas[0].chatId, 'dona@s.whatsapp.net');
+  assert.match(enviadas[0].texto, /não confirmei|nao confirmei/i);
+  assert.equal(avisosDona.length, 0);
+});
+
+test('agenda disparada: copia exata do texto do grupo vai pro PV da dona', async () => {
+  const { fluxo, enviadas, avisosDona, ctx } = montar();
+  await fluxo.tratarAgenda(ctx({ texto: 'de dois em dois dias posta nesse grupo sobre ecologia' }));
+  const agenda = { ...fluxo.carregar().agendas[0] };
+  enviadas.length = 0;
+  avisosDona.length = 0;
+  const postadas = await fluxo.verificarVencidas(
+    { groupMetadata: async () => ({ subject: 'Grupo SD' }) },
+    agenda.proximaEm + 1000);
+  assert.equal(postadas, 1);
+  assert.equal(enviadas.length, 1);
+  assert.match(enviadas[0].texto, /\*Mensagem programada\*$/);
+  assert.deepEqual(avisosDona, [enviadas[0].texto]);
+});
+
+test('anti-repeticao: mesma fonte no mesmo grupo nao posta de novo e avisa a dona', async () => {
+  let chamada = 0;
+  const { fluxo, enviadas, avisosDona, buscas, ctx } = montar({
+    groupFetchAllParticipating: async () => ({ '111@g.us': { subject: 'Jurídico SD' } })
+  }, {
+    prepararBaseFactual: async (consulta, chave, opcoes) => {
+      buscas.push({ consulta, opcoes });
+      chamada += 1;
+      const link = chamada === 1
+        ? 'https://www.exemplo.org/noticia/?utm_source=grupo'
+        : 'https://exemplo.org/noticia';
+      return {
+        blocoRefinado: 'Manchete repetida confirmada.',
+        semBase: false,
+        linksPermitidos: [link],
+        trechos: [{ titulo: 'Manchete repetida', trecho: 'Manchete repetida confirmada.', link }]
+      };
+    }
+  });
+  const pedido = {
+    chatId: 'dona@s.whatsapp.net', ehGrupo: false,
+    texto: 'Faça uma postagem no grupo Jurídico SD sobre uma novidade de direito'
+  };
+  assert.equal(await fluxo.tratarAgenda(ctx(pedido)), true);
+  assert.equal(enviadas.filter((e) => e.chatId === '111@g.us').length, 1);
+  assert.equal(avisosDona.length, 1);
+  const historico = fluxo.carregar().historicoPostagens;
+  assert.equal(historico.length, 1);
+  assert.equal(historico[0].chatId, '111@g.us');
+  assert.equal(historico[0].linkNormalizado, 'https://exemplo.org/noticia');
+  assert.equal(historico[0].titulo, 'Manchete repetida');
+  assert.match(historico[0].assunto, /novidade de direito/);
+  assert.ok(historico[0].postadoEm > 0);
+
+  assert.equal(await fluxo.tratarAgenda(ctx(pedido)), true);
+  assert.equal(buscas[1].opcoes.excluirFontes.length, 1);
+  assert.equal(enviadas.filter((e) => e.chatId === '111@g.us').length, 1);
+  assert.equal(avisosDona.length, 1);
+  assert.match(enviadas.at(-1).texto, /já postei|ja postei/i);
+  assert.match(enviadas.at(-1).texto, /não postei|nao postei/i);
+  assert.equal(fluxo.carregar().historicoPostagens.length, 1);
+});
+
+test('anti-repeticao: exclui fonte velha e posta a nova do mesmo resultado', async () => {
+  let chamada = 0;
+  const prompts = [];
+  const { fluxo, enviadas, ctx } = montar({
+    groupFetchAllParticipating: async () => ({ '111@g.us': { subject: 'Jurídico SD' } })
+  }, {
+    prepararBaseFactual: async () => {
+      chamada += 1;
+      if (chamada === 1) return {
+        blocoRefinado: 'Fonte velha confirmada.', semBase: false,
+        linksPermitidos: ['https://exemplo.org/velha'],
+        trechos: [{ titulo: 'Fonte velha', trecho: 'Fonte velha confirmada.', link: 'https://exemplo.org/velha' }]
+      };
+      return {
+        blocoRefinado: 'Fonte velha confirmada. Fonte nova confirmada.', semBase: false,
+        linksPermitidos: ['https://exemplo.org/velha', 'https://exemplo.org/nova'],
+        trechos: [
+          { titulo: 'Fonte velha', trecho: 'Fonte velha confirmada.', link: 'https://exemplo.org/velha' },
+          { titulo: 'Fonte nova', trecho: 'Fonte nova confirmada.', link: 'https://exemplo.org/nova' }
+        ]
+      };
+    },
+    llm: { responder: async (prompt) => { prompts.push(prompt); return '*Fonte nova*\nExplicação nova.'; } }
+  });
+  const pedido = {
+    chatId: 'dona@s.whatsapp.net', ehGrupo: false,
+    texto: 'poste agora no grupo Jurídico SD sobre uma novidade de direito'
+  };
+  await fluxo.tratarAgenda(ctx(pedido));
+  await fluxo.tratarAgenda(ctx(pedido));
+  const posts = enviadas.filter((e) => e.chatId === '111@g.us');
+  assert.equal(posts.length, 2);
+  assert.match(posts[1].texto, /Fonte: https:\/\/exemplo\.org\/nova/);
+  assert.doesNotMatch(prompts.at(-1), /Fonte velha|exemplo\.org\/velha/);
+  assert.equal(fluxo.carregar().historicoPostagens.length, 2);
+});
+
+test('anti-repeticao: mesma fonte em outro grupo pode postar', async () => {
+  const { fluxo, enviadas, ctx } = montar({
+    groupFetchAllParticipating: async () => ({
+      '111@g.us': { subject: 'Jurídico SD' },
+      '222@g.us': { subject: 'Clube do Livro' }
+    })
+  });
+  await fluxo.tratarAgenda(ctx({
+    chatId: 'dona@s.whatsapp.net', ehGrupo: false,
+    texto: 'poste agora no grupo Jurídico SD sobre uma novidade de direito'
+  }));
+  await fluxo.tratarAgenda(ctx({
+    chatId: 'dona@s.whatsapp.net', ehGrupo: false,
+    texto: 'poste agora no grupo Clube do Livro sobre uma novidade de direito'
+  }));
+  assert.deepEqual(enviadas.map((e) => e.chatId), ['111@g.us', '222@g.us']);
+  assert.equal(fluxo.carregar().historicoPostagens.length, 2);
+});
+
+test('anti-repeticao agenda: disparo repetido nao posta e avisa a dona', async () => {
+  const { fluxo, enviadas, avisosDona, ctx } = montar();
+  await fluxo.tratarAgenda(ctx({ texto: 'de dois em dois dias posta nesse grupo sobre ecologia' }));
+  let agenda = { ...fluxo.carregar().agendas[0] };
+  assert.equal(await fluxo.verificarVencidas({}, agenda.proximaEm + 1000), 1);
+  enviadas.length = 0;
+  avisosDona.length = 0;
+  agenda = { ...fluxo.carregar().agendas[0] };
+  assert.equal(await fluxo.verificarVencidas({}, agenda.proximaEm + 1000), 0);
+  assert.equal(enviadas.length, 0);
+  assert.equal(avisosDona.length, 1);
+  assert.match(avisosDona[0], /já postei|ja postei/i);
+  assert.match(avisosDona[0], /não postei|nao postei/i);
+  assert.ok(fluxo.carregar().agendas[0].proximaEm > agenda.proximaEm);
 });

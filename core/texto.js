@@ -211,6 +211,41 @@ function reformularConsultaClassificacao(texto) {
   return (centrais.join(' ') + ' ' + extras).trim();
 }
 
+// Link de fonte comparavel pro historico anti-repeticao: www,
+// barra final, fragmento e parametro de rastreio nao fazem a mesma
+// materia virar fonte nova. Parametro que identifica a materia fica.
+function normalizarLinkFonte(link) {
+  try {
+    const url = new URL(String(link || '').trim());
+    if (!/^https?:$/.test(url.protocol)) return '';
+    url.hostname = url.hostname.toLowerCase().replace(/^www\./, '');
+    url.hash = '';
+    url.pathname = url.pathname.replace(/\/+$/, '') || '/';
+    const rastreio = /^(utm_.+|fbclid|gclid|dclid|igshid|mc_cid|mc_eid|ref|ref_src|source)$/i;
+    const parametros = [...url.searchParams.entries()]
+      .filter(([nome]) => !rastreio.test(nome))
+      .sort(([a, va], [b, vb]) => a.localeCompare(b) || va.localeCompare(vb));
+    url.search = '';
+    for (const [nome, valor] of parametros) url.searchParams.append(nome, valor);
+    return url.toString().replace(/\/$/, '');
+  } catch {
+    return '';
+  }
+}
+
+// Fonte ja postada: mesmo link normalizado ou mesmo titulo
+// normalizado (titulo generico curto nao bloqueia sozinho).
+function fonteJaPostada(fonte, historico) {
+  const link = normalizarLinkFonte(fonte && (fonte.link || fonte.url || fonte.href));
+  const titulo = normalizar(fonte && (fonte.titulo || fonte.title));
+  return (Array.isArray(historico) ? historico : []).some((item) => {
+    const linkItem = item.linkNormalizado || normalizarLinkFonte(item.link);
+    if (link && linkItem && link === linkItem) return true;
+    const tituloItem = item.tituloNormalizado || normalizar(item.titulo);
+    return titulo.length >= 12 && tituloItem === titulo;
+  });
+}
+
 module.exports = {
   escaparRegex,
   tirarAcento,
@@ -236,5 +271,7 @@ module.exports = {
   temContradicao,
   temSinalEstudo,
   ehPerguntaClassificacao,
-  reformularConsultaClassificacao
+  reformularConsultaClassificacao,
+  normalizarLinkFonte,
+  fonteJaPostada
 };

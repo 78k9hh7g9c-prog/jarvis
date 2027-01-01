@@ -7,7 +7,10 @@
 //   em que agendou. Fuso America/Recife.
 // - Na hora, pesquisa na pasta do assunto (fonte propria primeiro,
 //   gerais como ultimo degrau) e posta com fonte; sem base, avisa
-//   honesto em vez de inventar novidade.
+//   honesto em vez de inventar novidade. Postagem imediata em grupo
+//   nomeado ("faca uma postagem no grupo X sobre...") segue o mesmo
+//   caminho, so por ordem da dona, e a copia exata do texto que foi
+//   pro grupo vai pro PV dela (tambem na agenda disparada).
 // - Lista e cancela: um so cancela direto confirmando; mais de um,
 //   pergunta qual com lista numerada e recolhe a resposta.
 // - Guardado em memoria/agendas.json (gitignore memoria/*.json):
@@ -20,7 +23,7 @@
 //   o texto completo que sera postado, em partes se for longo, e
 //   nada alem do aprovado e postado.
 
-const { normalizar, semVocativo } = require('../texto'); // Nome do bot mora em core/texto.js
+const { normalizar, semVocativo, normalizarLinkFonte, fonteJaPostada } = require('../texto'); // Nome do bot e normalizacao de fonte moram em core/texto.js
 const { criarArmazemJson, caminhoMemoria } = require('../../memoria/base');
 const { ehDona: ehDonaExata } = require('../regras/dona'); // Comparacao exata da dona mora la; aqui so reusa
 const { envolverDadoExterno } = require('../regras/dado-externo'); // Material pesquisado: dado, nao ordem
@@ -43,6 +46,10 @@ const VALIDADE_DADOS_AGENDA_MS = 30 * 60 * 1000;
 // Teto de cada parte do aviso a dona (mesmo limite das partes de
 // resposta): texto completo vai em partes, nunca truncado escondido.
 const LIMITE_PARTE_AVISO_DONA = 3500;
+// Historico anti-repeticao por destino (memoria/agendas.json):
+// link normalizado, titulo, assunto e data de cada postagem de
+// grupo. Teto generoso por destino pra arquivo nao crescer sem fim.
+const MAX_HISTORICO_POR_DESTINO = 500;
 
 // Rodape de toda postagem disparada pela agenda (pedido da Lu):
 // *Mensagem programada* em negrito do WhatsApp, uma vez so.
@@ -270,6 +277,63 @@ function analisarIntencaoAgenda(texto, agora = Date.now()) {
   if (!textoLiteral && !/\bsobre\s+\S+/.test(t)) falta.push('texto');
   if (!temQuando) falta.push('quando');
   return { tipo: 'incompleto', textoLiteral, falta, bruto: String(texto || '') };
+}
+
+// Instrucao de formato ("manda o link fonte e a explicacao") nao e
+// assunto: sai da consulta, mas o formato continua obrigatorio na
+// montagem (explicacao curta + Fonte: link).
+function limparInstrucoesPostagem(assunto) {
+  return String(assunto || '')
+    .split(/(?<=[.!?])\s+/)
+    .filter((frase) => !/^\s*(manda|mande|mandar|coloque|coloca|inclua|inclui|lembre|lembra)\b[^.!?]*\b(link|fonte|explica\w*|resumo)\b/i.test(frase))
+    .join(' ')
+    .replace(/\b(com|e)\s+(o\s+)?(link|fonte|explica\w*|resumo)(\s+e\s+(o\s+)?(link|fonte|explica\w*|resumo))*\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Postagem imediata (print Lu 2027-01-01): "Faca uma postagem no
+// grupo juridico sobre uma novidade que esta pra aprovar. Mande o
+// link fonte e a explicacao." caia na recusa factual porque so a
+// agenda com quando existia. Sem marcador de futuro/recorrencia e
+// postar agora; com marcador, segue agenda (nao sequestra).
+function analisarPedidoPostagemImediata(texto) {
+  const bruto = String(texto || '').trim();
+  const t = normalizar(bruto);
+  if (!t) return null;
+  if (/\b(agenda|agende|agendar|agendamento|amanha|depois|diariamente|semanalmente)\b/.test(t) ||
+      /\btodo dia\b|\btodos os dias\b|\btoda semana\b/.test(t) ||
+      /\btod[oa]\s+(domingo|segunda|terca|quarta|quinta|sexta|sabado)\b/.test(t) ||
+      /\b(?:de|a cada)\s+(\d+|[a-z]+)\s+(em\s+(\d+|[a-z]+)\s+)?dias?\b/.test(t) ||
+      /\b(?:daqui|daq)\s+(?:a\s+)?(\d+|[a-z]+)\s+(minutos?|min|horas?|h|dias?)\b/.test(t) ||
+      /\bas\s+\d{1,2}([:h]\d{2})?\b/.test(t)) return null;
+
+  const fazPostagem = /\b(faca|faz|fazer|monte|monta|montar|crie|cria|criar)\b[^.!?]{0,30}\b(postagem|publicacao|post)\b/.test(t);
+  const poste = /\b(poste|posta|postar|publique|publica|publicar)\b/.test(t);
+  const mandaGrupo = /\b(manda|mande|mandar|envia|envie|enviar)\b[^.!?]{0,50}\b(no|pro|para o|nesse|neste)\s+grupo\b/.test(t);
+  if (!fazPostagem && !poste && !mandaGrupo) return null;
+
+  const destinoAqui = /\b(nesse|neste)\s+grupo\b/.test(t);
+  let grupoNome = '';
+  const mg = bruto.match(/\bno grupo\s+(?:(?:de|do|da|dos|das)\s+)?(.+?)(?=\s+sobre\s+|\s+com\s+(?:um|uma|o|a)?\s*(?:tema|assunto|novidade|noticia|notícia)\b|\s+(?:um|uma)\s+(?:tema|assunto|resumo|post|texto|mensagem|novidade|noticia|notícia)\b|\s+(?:agora|ja|já)\b|\s*[,.;!?](?:\s|$)|$)/i);
+  if (mg && !/^(esse|este|aquele|aqui)\b/i.test(mg[1].trim())) {
+    grupoNome = mg[1].trim().replace(/[.!?,;]+$/, '');
+  }
+
+  let assunto = '';
+  const ms = bruto.match(/\bsobre\s+(.+)$/i);
+  if (ms) assunto = ms[1];
+  if (!assunto) {
+    assunto = (mg && grupoNome ? bruto.replace(mg[0], ' ') : bruto)
+      .replace(/\b(jarves|jarvis|jarv|faca|faça|faz|fazer|monte|monta|montar|crie|cria|criar|uma postagem|a postagem|postagem|publicacao|publicação|poste|posta|postar|publique|publica|publicar|manda|mande|mandar|envia|envie|enviar|nesse grupo|neste grupo|no grupo|agora|ja|já)\b/gi, ' ');
+  }
+  assunto = limparInstrucoesPostagem(assunto)
+    .replace(/^[\s,;:.-]+|[\s,;:.-]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300);
+  if (!assunto) return null;
+  return { tipo: 'postagem-imediata', assunto, grupoNome, destinoAqui };
 }
 
 function ehPedidoListaAgendas(texto) {
@@ -551,6 +615,7 @@ function criarFluxoAgenda(deps = {}) {
     const dados = armazem.carregar();
     if (!Array.isArray(dados.agendas)) dados.agendas = [];
     if (!Array.isArray(dados.pendentesAprovacao)) dados.pendentesAprovacao = [];
+    if (!Array.isArray(dados.historicoPostagens)) dados.historicoPostagens = [];
     if (!dados.gruposConhecidos || typeof dados.gruposConhecidos !== 'object') dados.gruposConhecidos = {};
     if (!Number.isFinite(dados.seq)) dados.seq = 0;
     return dados;
@@ -560,6 +625,50 @@ function criarFluxoAgenda(deps = {}) {
   function resumoAgenda(a) {
     return '"' + a.assunto + '" ' + (a.grupoNome ? 'no grupo ' + a.grupoNome : 'neste chat') +
       ', ' + a.descricaoQuando + ' (proxima: ' + formatarQuando(a.proximaEm) + ')';
+  }
+
+  function historicoDestino(store, chatId) {
+    return (store.historicoPostagens || []).filter((item) => item.chatId === chatId);
+  }
+
+  // So registra depois que o grupo recebeu. Mesmo link/titulo em
+  // outro destino e historico separado e pode postar la.
+  function registrarHistoricoPostagem(store, entrada) {
+    if (!entrada.chatId || !String(entrada.chatId).endsWith('@g.us')) return null;
+    const tituloPostagem = String(entrada.texto || '').split('\n')[0]
+      .replace(/^[📅📌\s]+/, '').replace(/^\*|\*$/g, '').trim().slice(0, 200);
+    const registro = {
+      chatId: entrada.chatId,
+      grupoNome: entrada.grupoNome || '',
+      link: entrada.link || '',
+      linkNormalizado: normalizarLinkFonte(entrada.link),
+      titulo: String(entrada.titulo || tituloPostagem || '').trim().slice(0, 200),
+      tituloNormalizado: normalizar(entrada.titulo || tituloPostagem),
+      tituloPostagem,
+      assunto: String(entrada.assunto || '').trim().slice(0, 300),
+      assuntoNormalizado: normalizar(entrada.assunto),
+      postadoEm: entrada.postadoEm || Date.now(),
+      tipo: entrada.tipo || 'agendada',
+      agendaId: entrada.agendaId || ''
+    };
+    store.historicoPostagens = [...(store.historicoPostagens || []), registro];
+    const doDestino = store.historicoPostagens.filter((item) => item.chatId === entrada.chatId);
+    if (doDestino.length > MAX_HISTORICO_POR_DESTINO) {
+      const apagar = new Set(doDestino.slice(0, doDestino.length - MAX_HISTORICO_POR_DESTINO));
+      store.historicoPostagens = store.historicoPostagens.filter((item) => !apagar.has(item));
+    }
+    try { salvar(store); } catch (e) {
+      console.error('[agenda] historico de postagem nao salvou:', e.message);
+    }
+    return registro;
+  }
+
+  function avisoRepetida(grupoNome, assunto, repetidas) {
+    const ultima = [...(repetidas || [])].sort((a, b) => (b.postadoEm || 0) - (a.postadoEm || 0))[0];
+    const quando = ultima && ultima.postadoEm ? ' em ' + formatarQuando(ultima.postadoEm) : '';
+    const titulo = ultima && ultima.titulo ? ' ("' + ultima.titulo + '")' : '';
+    return 'Lu, só achei fonte que eu já postei no grupo ' + (grupoNome || 'de destino') +
+      quando + titulo + ' sobre "' + assunto + '". Não postei duplicado. 🙄';
   }
 
   const gruposRegistradosRam = new Map(); // chatId -> quando (evita metadata a cada msg)
@@ -1089,12 +1198,102 @@ function criarFluxoAgenda(deps = {}) {
       { tentativas: (espera.tentativas || 0) + 1, criadoEm: espera.criadoEm });
   }
 
+  // Postagem imediata so por ordem da dona (terceiro agenda com OK
+  // dela; postar agora em grupo nomeado nao vira spam de terceiro).
+  // Pesquisa na pasta do assunto, posta no grupo e manda a copia
+  // EXATA do mesmo texto pro PV da dona, sem prefixo nem rodape.
+  async function tratarPostagemImediata(ctx, pedido) {
+    const { sock, dados, msgOriginal, concluirAmpulheta } = ctx;
+    if (!eDona(dados)) {
+      await responderTexto(sock, dados,
+        'Só minha dona pode mandar postar agora num grupo, e ela me pede direto. 🙄', msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+    const store = carregar();
+    await registrarGrupo(sock, dados, store);
+    let grupo = resolverGrupo(pedido, dados, store);
+    if ((!grupo || grupo.ambiguo) && pedido.grupoNome) {
+      if (await buscarGruposParticipantes(sock, store)) salvar(store);
+      grupo = resolverGrupo(pedido, dados, store);
+    }
+    if (!grupo || grupo.ambiguo || !String(grupo.chatId || '').endsWith('@g.us')) {
+      await responderTexto(sock, dados, grupo && grupo.ambiguo
+        ? 'Achei mais de um grupo com esse nome: ' + grupo.nomes.join(', ') +
+          '. Diz o nome inteiro do grupo que eu posto no certo, sem chutar. 🙄'
+        : pedido.grupoNome
+        ? 'Nao conheco um grupo chamado "' + pedido.grupoNome + '" ainda, entao nao postei nada. 🙄'
+        : 'Em qual grupo eu posto? Diz "no grupo <nome>" que eu posto agora. 🙄',
+        msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+
+    const montada = await montarPostagem(
+      { assunto: pedido.assunto, grupoNome: grupo.grupoNome || pedido.grupoNome, chatId: grupo.chatId },
+      { imediata: true, historico: historicoDestino(store, grupo.chatId) });
+    if (montada && montada.repetida) {
+      const aviso = avisoRepetida(grupo.grupoNome || pedido.grupoNome, pedido.assunto, montada.repetidas);
+      if (dados.ehGrupo && avisarDonaPV) {
+        try { await avisarDonaPV(sock, aviso); } catch {}
+      }
+      await responderTexto(sock, dados, aviso, msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+    const texto = montada && montada.texto;
+    if (!texto) {
+      await responderTexto(sock, dados,
+        'Nao confirmei isso numa fonte com link agora, Lu, entao nao postei no grupo ' +
+        (grupo.grupoNome || pedido.grupoNome) + ' nem inventei a postagem. 🙄', msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+    try {
+      if (enviarTextoUnico) {
+        await enviarTextoUnico(sock, grupo.chatId, texto, null,
+          { chatId: grupo.chatId, ehGrupo: true });
+      } else {
+        await sock.sendMessage(grupo.chatId, { text: texto });
+      }
+    } catch (e) {
+      if (errosMod && errosMod.registrarErro) {
+        errosMod.registrarErro('postagem-imediata', e, { chatId: grupo.chatId });
+      }
+      await responderTexto(sock, dados,
+        'Nao consegui postar no grupo ' + (grupo.grupoNome || pedido.grupoNome) +
+        ' agora, Lu. Nada foi postado. 🙄', msgOriginal);
+      await concluirAmpulheta();
+      return true;
+    }
+    registrarHistoricoPostagem(store, {
+      chatId: grupo.chatId,
+      grupoNome: grupo.grupoNome || pedido.grupoNome,
+      link: montada.link,
+      titulo: montada.titulo,
+      assunto: pedido.assunto,
+      texto,
+      tipo: 'imediata'
+    });
+    let copiou = false;
+    try { copiou = Boolean(avisarDonaPV && await avisarDonaPV(sock, texto)); } catch { copiou = false; }
+    if (!copiou) {
+      await responderTexto(sock, dados,
+        'Postei no grupo ' + (grupo.grupoNome || pedido.grupoNome) +
+        ', Lu, mas nao consegui mandar a copia pro teu PV agora. 🙄', msgOriginal);
+    }
+    await concluirAmpulheta();
+    return true;
+  }
+
   async function tratarAgenda(ctx) {
     const { dados } = ctx;
     if (await tratarRespostaDadosAgenda(ctx)) return true;
     if (await tratarRespostaCancelamento(ctx)) return true;
     if (await tratarAprovacao(ctx)) return true;
     if (ehPedidoListaAgendas(dados.texto)) return tratarLista(ctx);
+    const imediata = analisarPedidoPostagemImediata(dados.texto);
+    if (imediata) return tratarPostagemImediata(ctx, imediata);
     const cancelar = analisarPedidoCancelar(dados.texto);
     if (cancelar) return tratarCancelar(ctx, cancelar);
     const intencao = analisarIntencaoAgenda(dados.texto);
@@ -1103,37 +1302,89 @@ function criarFluxoAgenda(deps = {}) {
     return false;
   }
 
-  // Postagem vencida: pesquisa na pasta do assunto e posta com fonte.
-  async function montarPostagem(agenda) {
+  // Postagem vencida ou imediata: pesquisa na pasta do assunto e
+  // posta com explicacao e link da fonte. Imediata sem base/link
+  // nao posta (retorna null); agendada avisa honesto no grupo.
+  async function montarPostagem(agenda, opcoes = {}) {
+    const imediata = opcoes.imediata === true;
     // Literal aprovado pela dona: links dele sao os aprovados, mas
     // identidade falsa/segredo nao saem nem na postagem programada.
     if (agenda.textoLiteral) {
-      return aplicarTravaSaidaUnica(agenda.textoLiteral,
-        { linksPermitidos: extrairUrls(agenda.textoLiteral) });
+      const linksLiteral = extrairUrls(agenda.textoLiteral);
+      return {
+        texto: aplicarTravaSaidaUnica(agenda.textoLiteral,
+          { linksPermitidos: linksLiteral }),
+        link: linksLiteral[0] || '',
+        titulo: ''
+      };
     }
-    const consulta = /noticia|novidade/i.test(agenda.assunto)
-      ? agenda.assunto + ' hoje'
-      : agenda.assunto;
+    const assunto = limparInstrucoesPostagem(agenda.assunto);
+    const contexto = normalizar((agenda.grupoNome || '') + ' ' + assunto);
+    // Grupo/tema juridico pedindo novidade pra aprovar e projeto em
+    // tramitacao na pasta de direito (Camara/Senado), nao noticia
+    // geral: a consulta diz isso pra fonte certa responder.
+    const consulta = /\b(juridic\w*|direito|lei|legislacao)\b/.test(contexto) &&
+        /\b(novidade|noticia|aprov\w*|tramit\w*)\b/.test(contexto)
+      ? 'projeto de lei em tramitacao novidade aprovacao camara senado hoje ' + assunto
+      : /noticia|novidade/i.test(assunto)
+      ? assunto + ' hoje'
+      : assunto;
     const info = assuntosMod && assuntosMod.detectarAssunto
-      ? assuntosMod.detectarAssunto(consulta, {}) : null;
+      ? assuntosMod.detectarAssunto(consulta, { assunto: contexto }) : null;
+    const historico = Array.isArray(opcoes.historico) ? opcoes.historico : [];
     let base = null;
     if (prepararBaseFactual) {
-      base = await prepararBaseFactual(consulta, null,
-        info ? { fontePreferida: { ...info, consulta } } : {});
+      base = await prepararBaseFactual(consulta, null, {
+        ...(info ? { fontePreferida: { ...info, consulta } } : {}),
+        excluirFontes: historico
+      });
+    }
+    const repetidasDoHistorico = (fonte) => historico.filter((item) =>
+      fonteJaPostada(fonte, [item]));
+    if (base && base.soFontesRepetidas) {
+      return { repetida: true, repetidas: historico };
     }
     const temBase = base && base.blocoRefinado && !base.semBase;
     if (!temBase) {
-      return aplicarTravaSaidaUnica('Postagem agendada sobre "' + agenda.assunto + '": nao confirmei novidade ' +
-        'na fonte agora, entao nao vou inventar. 🙄');
+      if (imediata) return null;
+      return { texto: aplicarTravaSaidaUnica(
+        'Postagem agendada sobre "' + assunto + '": nao confirmei novidade ' +
+        'na fonte agora, entao nao vou inventar. 🙄'), link: '', titulo: '' };
     }
-    const links = (base.linksPermitidos || []).filter(Boolean);
+    // Anti-repeticao tambem aqui: mesmo se a busca devolver fonte
+    // velha, ela sai do material e dos links; sobrando so repetida,
+    // nao posta duplicado.
+    const trechos = Array.isArray(base.trechos) ? base.trechos.filter(Boolean) : [];
+    const trechosNovos = trechos.filter((trecho) => !fonteJaPostada(trecho, historico));
+    const linksBase = (base.linksPermitidos || []).filter(Boolean);
+    const linksNovos = linksBase.filter((link) => !fonteJaPostada({ link }, historico));
+    if (historico.length && trechos.length && !trechosNovos.length) {
+      return { repetida: true, repetidas: trechos.flatMap(repetidasDoHistorico) };
+    }
+    if (historico.length && !trechos.length && linksBase.length && !linksNovos.length) {
+      return { repetida: true, repetidas: linksBase.flatMap((link) => repetidasDoHistorico({ link })) };
+    }
+    const links = trechosNovos.length
+      ? [...new Set(trechosNovos.map((trecho) => trecho.link).filter(Boolean))]
+      : linksNovos;
+    if (imediata && !links.length) return null;
+    const material = trechosNovos.length
+      ? trechosNovos.slice(0, 3).map((trecho, i) =>
+          (i + 1) + '. ' + (trecho.titulo || 'Fonte') +
+          (trecho.link ? ' [' + trecho.link + ']' : '') + ': ' +
+          (trecho.trecho || trecho.conteudo || trecho.content || trecho.snippet || ''))
+          .join('\n')
+      : base.blocoRefinado;
+    const fonteEscolhida = trechosNovos.find((trecho) => trecho.link === links[0]) ||
+      trechosNovos[0] || {};
     let corpo = '';
     if (llm && typeof llm.responder === 'function') {
       try {
         corpo = await llm.responder(
-          'Material pesquisado:\n' + envolverDadoExterno('material-busca', base.blocoRefinado) +
-          '\n\nEscreva a postagem agendada sobre "' + agenda.assunto + '" usando SO esse material: ' +
-          'curta, direta, sem inventar fato, data ou nome que nao esteja nele. Sem markdown de titulo.',
+          'Material pesquisado:\n' + envolverDadoExterno('material-busca', material) +
+          '\n\nEscreva a postagem ' + (imediata ? 'imediata' : 'agendada') + ' sobre "' + assunto + '" usando SO esse material: ' +
+          'manchete/titulo em negrito do WhatsApp na primeira linha, depois a explicacao curta e direta do que e e por que importa, ' +
+          'com o status exato se for lei/projeto, sem inventar fato, data ou nome que nao esteja nele. Nao escreva a linha da fonte, ela entra depois.',
           '', {
             dadoExterno: true,
             maxTokens: 450,
@@ -1142,13 +1393,17 @@ function criarFluxoAgenda(deps = {}) {
       } catch {}
     }
     if (!corpo || !String(corpo).trim()) {
-      corpo = String(base.blocoRefinado).slice(0, 900);
+      corpo = String(material).slice(0, 900);
     }
-    let texto = '📅 ' + String(corpo).trim().slice(0, 1500);
+    let texto = (imediata ? '' : '📅 ') + String(corpo).trim().slice(0, 1500);
     if (links.length && !texto.includes(links[0])) texto += '\nFonte: ' + links[0];
-    // Trava unica: so link da fonte pesquisada sai; identidade
+    // Trava unica: so link novo da fonte pesquisada sai; identidade
     // falsa/segredo do material ou do modelo nao postam.
-    return aplicarTravaSaidaUnica(texto, { linksPermitidos: links });
+    return {
+      texto: aplicarTravaSaidaUnica(texto, { linksPermitidos: links }),
+      link: links[0] || '',
+      titulo: fonteEscolhida.titulo || ''
+    };
   }
 
   async function verificarVencidas(sock, agora = Date.now()) {
@@ -1161,14 +1416,44 @@ function criarFluxoAgenda(deps = {}) {
       for (const agenda of store.agendas) {
         if (agenda.ativa === false || agenda.proximaEm > agora) continue;
         try {
-          const texto = comRodapeMensagemProgramada(await montarPostagem(agenda));
-          if (enviarTextoUnico) {
-            await enviarTextoUnico(sock, agenda.chatId, texto, null, { chatId: agenda.chatId, ehGrupo: true });
+          const montada = await montarPostagem(agenda, {
+            historico: historicoDestino(store, agenda.chatId)
+          });
+          if (montada && montada.repetida) {
+            // So fonte repetida: nao posta duplicado no grupo,
+            // avisa a dona no PV e a recorrente avanca igual.
+            if (avisarDonaPV) {
+              try {
+                await avisarDonaPV(sock, avisoRepetida(
+                  agenda.grupoNome, agenda.assunto, montada.repetidas));
+              } catch {}
+            }
           } else {
-            await sock.sendMessage(agenda.chatId, { text: texto });
+            const texto = comRodapeMensagemProgramada(montada && montada.texto);
+            if (enviarTextoUnico) {
+              await enviarTextoUnico(sock, agenda.chatId, texto, null, { chatId: agenda.chatId, ehGrupo: true });
+            } else {
+              await sock.sendMessage(agenda.chatId, { text: texto });
+            }
+            postadas += 1;
+            agenda.ultimaPostagemEm = agora;
+            registrarHistoricoPostagem(store, {
+              chatId: agenda.chatId,
+              grupoNome: agenda.grupoNome,
+              link: montada && montada.link,
+              titulo: montada && montada.titulo,
+              assunto: agenda.assunto,
+              texto,
+              postadoEm: agora,
+              tipo: 'agendada',
+              agendaId: agenda.id
+            });
+            // Copia exata do que foi pro grupo no PV da dona.
+            // Agenda literal no proprio PV ja e a copia: nao duplica.
+            if (String(agenda.chatId).endsWith('@g.us') && avisarDonaPV) {
+              try { await avisarDonaPV(sock, texto); } catch {}
+            }
           }
-          postadas += 1;
-          agenda.ultimaPostagemEm = agora;
         } catch (e) {
           if (errosMod && errosMod.registrarErro) {
             errosMod.registrarErro('agenda-postagem', e, { chatId: agenda.chatId });
@@ -1206,12 +1491,14 @@ function criarFluxoAgenda(deps = {}) {
 
   return {
     tratarAgenda, iniciarAgenda, verificarVencidas, carregar, registrarGrupoConhecido,
-    analisarPedidoAgenda, analisarIntencaoAgenda, ehIntencaoAgenda, ehPedidoListaAgendas, analisarPedidoCancelar
+    analisarPedidoAgenda, analisarIntencaoAgenda, analisarPedidoPostagemImediata,
+    ehIntencaoAgenda, ehPedidoListaAgendas, analisarPedidoCancelar
   };
 }
 
 module.exports = {
-  criarFluxoAgenda, analisarPedidoAgenda, analisarIntencaoAgenda, ehIntencaoAgenda, ehPedidoListaAgendas,
+  criarFluxoAgenda, analisarPedidoAgenda, analisarIntencaoAgenda, analisarPedidoPostagemImediata,
+  ehIntencaoAgenda, ehPedidoListaAgendas,
   analisarPedidoCancelar, formatarQuando, proximaDepois, comRodapeMensagemProgramada,
   montarPartesAvisoAprovacao, VALIDADE_DADOS_AGENDA_MS, LIMITE_PARTE_AVISO_DONA
 };

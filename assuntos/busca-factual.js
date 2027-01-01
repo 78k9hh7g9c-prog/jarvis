@@ -12,7 +12,7 @@ const { buscarNaWikipedia } = require('../apis/fontes/wikipedia'); // Fonte enci
 const { lerLink } = require('../servicos/leitura-link'); // Leitura de link (HTML/texto/PDF) com anti-SSRF
 const assuntos = require('./index'); // Pastas de assuntos: fonte principal/cascata/precisao por tema
 const { comTeto } = require('../apis/fontes/auxiliares'); // Teto unico por fonte
-const { palavrasChave, ehPerguntaClassificacao, reformularConsultaClassificacao } = require('../core/texto'); // Consulta simplificada pro retry + lista/classificacao
+const { palavrasChave, ehPerguntaClassificacao, reformularConsultaClassificacao, fonteJaPostada } = require('../core/texto'); // Consulta simplificada pro retry + lista/classificacao + anti-repeticao
 
 const MAX_TRECHOS_PROVA = 3; // Maximo de trechos retornados na busca factual
 
@@ -54,11 +54,12 @@ function obterChavesTavily() {
 }
 
 // Deduplica resultados por URL normalizada e limita ao maximo permitido
-function consolidarItens(listaAtual, novosItens, limite = MAX_TRECHOS_PROVA) {
+function consolidarItens(listaAtual, novosItens, limite = MAX_TRECHOS_PROVA, excluirFontes = []) {
   const mapa = new Set(listaAtual.map((item) => String(item.link || '').trim())); // Registra links ja incluidos
   const saida = listaAtual.slice(); // Copia lista atual
   for (const item of novosItens || []) {
     if (saida.length >= limite) break; // Respeita limite maximo de trechos
+    if (excluirFontes.length && fonteJaPostada(item, excluirFontes)) continue;
     const link = String(item && item.link ? item.link : '').trim(); // URL do item
     const trecho = cortarTrecho(item && item.trecho ? item.trecho : '', LIMITE_TRECHO); // Trecho no limite definido
     const titulo = String(item && item.titulo ? item.titulo : '').trim(); // Titulo do resultado
@@ -85,6 +86,14 @@ async function buscarParaProvar(termo, limite = MAX_TRECHOS_PROVA, opcoes = {}) 
   const fnTavily = deps.buscarNoTavily || buscarNoTavily;
   const fnDdg = deps.buscarNoDuckDuckGo || buscarNoDuckDuckGo;
   const fnWiki = deps.buscarNaWikipedia || buscarNaWikipedia;
+  const excluirFontes = Array.isArray(opcoes.excluirFontes) ? opcoes.excluirFontes : [];
+  let viuFonteRepetida = false;
+  const consolidar = (novosItens) => {
+    if (excluirFontes.length && (novosItens || []).some((item) =>
+      fonteJaPostada(item, excluirFontes))) viuFonteRepetida = true;
+    return consolidarItens([], novosItens || [], maxItens, excluirFontes)
+      .slice(0, maxItens);
+  };
   const buscarTavilyComRotacao = async (consulta, extras = {}) => {
     for (const chave of obterChavesTavily()) {
       const res = await fnTavily(consulta, chave,
@@ -118,9 +127,11 @@ async function buscarParaProvar(termo, limite = MAX_TRECHOS_PROVA, opcoes = {}) 
       timeoutMs, buscarNosDominios, getJson: deps.getJson
     }), timeoutMs, null);
     if (oficiais && oficiais.length) {
-      return consolidarItens([], oficiais, maxItens).slice(0, maxItens);
+      const novosOficiais = consolidar(oficiais);
+      if (novosOficiais.length) return novosOficiais;
     }
-    // Sem base oficial: segue a cascata geral abaixo, sem inventar.
+    // Sem base oficial nova (ou so fonte ja postada): segue a
+    // cascata geral abaixo procurando outra, sem inventar.
   }
 
   // 2) Ultimo degrau: pasta de fontes gerais.
@@ -137,7 +148,7 @@ async function buscarParaProvar(termo, limite = MAX_TRECHOS_PROVA, opcoes = {}) 
   const consultaGerais = ehPerguntaClassificacao(q)
     ? reformularConsultaClassificacao(q) : q;
   let gerais = await assuntos.buscarFontesGerais(consultaGerais, depsGerais);
-  if (!gerais || !gerais.length) {
+  if (!gerais || !consolidar(gerais).length) {
     // Pergunta em frase pode voltar vazia de todas as fontes;
     // tenta uma vez so com as palavras-chave antes de desistir.
     // Sem base mesmo assim: recusa honesta continua (anti-invencao).
@@ -146,7 +157,11 @@ async function buscarParaProvar(termo, limite = MAX_TRECHOS_PROVA, opcoes = {}) 
       gerais = await assuntos.buscarFontesGerais(simplificada, depsGerais);
     }
   }
-  return consolidarItens([], gerais || [], maxItens).slice(0, maxItens);
+  const novosGerais = consolidar(gerais || []);
+  if (!novosGerais.length && viuFonteRepetida) {
+    novosGerais.soFontesRepetidas = true;
+  }
+  return novosGerais;
 }
 
 module.exports = {
