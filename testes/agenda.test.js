@@ -173,3 +173,30 @@ test('rodape *Mensagem programada* em negrito, uma vez so, sem duplicar', () => 
   assert.equal(comRodapeMensagemProgramada('oi\n\n_Mensagem programada_'), 'oi\n\n*Mensagem programada*');
   assert.equal(comRodapeMensagemProgramada('oi\nMensagem programada'), 'oi\n*Mensagem programada*');
 });
+
+test('print Lu: destino "grupo de/do/da <nome>" diario 2h tema direito resumo e link', () => {
+  const agora = Date.UTC(2027, 0, 1, 16, 54); // 13:54 Recife
+  const p = analisarPedidoAgenda(
+    'Poste todos os dias no grupo de Jurídico SD um tema de direito, você pode escolher ' +
+    'entre novidades que estão sendo aprovadas ou algo que já foi aprovado. ' +
+    'Lembre de colocar o link de onde você tirou a manchete. ' +
+    'Manda o resumo e o link. Às 2h00 todos os dias', agora);
+  assert.equal(p.grupoNome, 'Jurídico SD');
+  assert.deepEqual(p.recorrencia, { tipo: 'dias', cadaDias: 1 });
+  assert.equal(p.hora, 2);
+  assert.equal(p.minuto, 0);
+  assert.match(p.assunto, /tema de direito/);
+  assert.match(p.assunto, /resumo e o link/);
+  assert.doesNotMatch(p.assunto, /Jurídico SD|todos os dias|2h00/);
+
+  const doGrupo = analisarPedidoAgenda(
+    'posta todo dia as 9h no grupo do Clube do Livro um tema de literatura', agora);
+  assert.equal(doGrupo.grupoNome, 'Clube do Livro');
+  const daFamilia = analisarPedidoAgenda(
+    'posta todo dia as 9h no grupo da Família um resumo de noticias', agora);
+  assert.equal(daFamilia.grupoNome, 'Família');
+  const semPreposicao = analisarPedidoAgenda(
+    'posta todo dia as 2h no grupo Jurídico SD sobre direito', agora);
+  assert.equal(semPreposicao.grupoNome, 'Jurídico SD');
+  assert.equal(semPreposicao.assunto, 'direito');
+});

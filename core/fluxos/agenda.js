@@ -216,30 +216,36 @@ function analisarPedidoAgenda(texto, agora = Date.now()) {
   }
   if (!recorrencia || !proximaEm) return null;
 
-  // Grupo nomeado: "no grupo X" (X ate o fim ou ate sobre/de/as).
+  // Grupo nomeado: "no grupo X", "no grupo de/do/da X" (print Lu
+  // 2027-01-01: "no grupo de Juridico SD um tema de direito... as
+  // 2h00 todos os dias" virava nome gigante e ele pedia o grupo de
+  // novo). O nome para antes do assunto/horario/recorrencia.
   let grupoNome = '';
-  const mg = bruto.match(/\bno grupo\s+(.+?)(?=\s+sobre\s+|\s+de\s+\d|\s+a cada\s+|\s+daqui\s+|\s+as\s+\d|$)/i);
+  const mg = bruto.match(/\bno grupo\s+(?:(?:de|do|da|dos|das)\s+)?(.+?)(?=\s+sobre\s+|\s+(?:um|uma)\s+(?:tema|assunto|resumo|post|texto|mensagem|novidade|noticia|notícia)\b|\s+todos os dias\b|\s+todo dia\b|\s+diariamente\b|\s+(?:as|às)\s+\d|\s+de\s+\d|\s+a cada\s+|\s+daqui\s+|\s+(?:amanha|amanhã)\b|\s+tod[oa]\s+(?:domingo|segunda|terca|terça|quarta|quinta|sexta|sabado|sábado|semana)\b|\s*[,.;!?](?:\s|$)|$)/i);
   if (mg && !/^(esse|este|aquele|aqui)\b/i.test(mg[1].trim())) {
-    grupoNome = mg[1].trim().replace(/[.!?]+$/, '');
+    grupoNome = mg[1].trim().replace(/[.!?,;]+$/, '');
   }
+  // Assunto nao carrega o destino: tira "no grupo de X" do texto.
+  const brutoSemDestino = mg && grupoNome ? bruto.replace(mg[0], ' ') : bruto;
 
   // Assunto: depois de "sobre", senao o resto util do pedido.
   let assunto = textoLiteral;
   const ms = !assunto && bruto.match(/\bsobre\s+(.+)$/i);
   if (ms) assunto = ms[1];
   if (!assunto) {
-    assunto = bruto
+    assunto = brutoSemDestino
       .replace(/\b(jarves|jarv|agenda|agende|agendar|posta|poste|postar|publica|publique|publicar|manda|mande|mandar|nesse grupo|neste grupo|no grupo|aqui)\b/gi, ' ')
       .replace(/\b(de|a cada)\s+(\d+|\w+)\s+(em\s+(\d+|\w+)\s+)?dias?\b/gi, ' ')
       .replace(/\bdaqui\s+(a\s+)?(\d+|\w+)\s+dias?\b/gi, ' ')
+      .replace(/\btodos os dias\b|\bdiariamente\b/gi, ' ')
       .replace(/\btod[oa]\s+(domingo|segunda|terca|quarta|quinta|sexta|sabado|dia|semana)\b/gi, ' ')
-      .replace(/\bas\s+\d{1,2}([:h]\d{2})?h?\s*(da\s+(manha|tarde|noite|madrugada))?/gi, ' ')
+      .replace(/\b(?:as|às)\s+\d{1,2}([:h]\d{2})?h?\s*(da\s+(manha|tarde|noite|madrugada))?/gi, ' ')
       .replace(/\b(ultimas noticias|novidades|noticias)\s+(de|do|da|sobre)\s+/gi, 'ultimas noticias de ');
   }
   assunto = assunto
     .replace(/\s+(de|a cada)\s+(\d+|\w+)\s+(em\s+(\d+|\w+)\s+)?dias?\s*$/i, '')
     .replace(/\s+daqui\s+(a\s+)?(\d+|\w+)\s+dias?\s*$/i, '')
-    .replace(/\s+as\s+\d{1,2}([:h]\d{2})?\s*(da\s+(manha|tarde|noite|madrugada))?\s*$/i, '')
+    .replace(/\s+(?:as|às)\s+\d{1,2}([:h]\d{2})?\s*(da\s+(manha|tarde|noite|madrugada))?\s*$/i, '')
     .replace(/^[\s,;:.-]+|[\s,;:.-]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -562,11 +568,12 @@ function criarFluxoAgenda(deps = {}) {
     }
     if (pedido.grupoNome) {
       const alvo = normalizar(pedido.grupoNome);
-      for (const [chatId, info] of Object.entries(store.gruposConhecidos)) {
-        if (normalizar(info.nome) === alvo || normalizar(info.nome).includes(alvo)) {
-          return { chatId, grupoNome: info.nome };
-        }
-      }
+      const conhecidos = Object.entries(store.gruposConhecidos)
+        .map(([chatId, info]) => ({ chatId, nome: info.nome, norm: normalizar(info.nome) }));
+      const achado = conhecidos.find((g) => g.norm === alvo) ||
+        conhecidos.find((g) => g.norm.includes(alvo)) ||
+        conhecidos.find((g) => g.norm.length >= 3 && alvo.includes(g.norm));
+      if (achado) return { chatId: achado.chatId, grupoNome: achado.nome };
       return null;
     }
     if (dados.ehGrupo) {
