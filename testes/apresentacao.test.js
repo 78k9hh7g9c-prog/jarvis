@@ -9,7 +9,7 @@ const textoUtil = require('../core/texto');
 const { classificarChamada } = require('../whatsapp/chamada');
 
 const TEXTO_EXATO = [
-  'Olá 😄, eu sou o Jarves, agente de WhatsApp da Moon. Entendo pedido sem comando: é só falar comigo normal.',
+  'Olá 😄, eu sou Jarves, agente de WhatsApp da Moon. Entendo pedido sem comando: é só falar comigo normal.',
   '',
   '• Pesquiso assunto na fonte certa — direito, medicina, psicologia, idiomas, religião, clima, esporte e mais',
   '• Resumo vídeo, documento e áudio; leio texto e livro em áudio',

@@ -72,7 +72,7 @@ const MENU_FUNCOES = [
 // Carta de apresentacao (texto exato aprovado pela Lu, 2027-01-01).
 // Zero token: "se apresenta", "apresenta-se" ou "quem e voce".
 const CARTA_APRESENTACAO = [
-  'Olá 😄, eu sou o Jarves, agente de WhatsApp da Moon. Entendo pedido sem comando: é só falar comigo normal.',
+  'Olá 😄, eu sou Jarves, agente de WhatsApp da Moon. Entendo pedido sem comando: é só falar comigo normal.',
   '',
   '• Pesquiso assunto na fonte certa — direito, medicina, psicologia, idiomas, religião, clima, esporte e mais',
   '• Resumo vídeo, documento e áudio; leio texto e livro em áudio',
