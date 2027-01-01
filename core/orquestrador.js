@@ -21,7 +21,7 @@ function tentarCarregar(caminho) {
 }
 
 const textoUtil = require('./texto'); // Normalizar/opiniao compartilhados
-const { QUER_CONTINUAR, ERRO_OUVIR_AUDIO, MENU_FUNCOES, ehPedidoMenu } = require('./conversa/mensagens'); // Mensagens prontas num lugar so
+const { QUER_CONTINUAR, ERRO_OUVIR_AUDIO, MENU_FUNCOES, ehPedidoMenu, ehPedidoApresentacao } = require('./conversa/mensagens'); // Mensagens prontas num lugar so
 const luaresMod = require('./regras/luares'); // Luares (dona) x lua/luar (astro)
 const autoridade = require('./regras/autoridade'); // Recado da dona nao e autorizacao; interno barrado antes do LLM
 const identidade = require('./regras/identidade'); // Verdade sobre quem ele e; acusacao confere, nao se defende no automatico
@@ -599,11 +599,15 @@ function classificarTipoChamada(dados) {
       nomeRemetente: dados.nomeRemetente,
       ehGrupo: dados.ehGrupo
     });
+    if (avaliacao.tipo === 'apresentacao') return { tipo: 'apresentacao', recusado: false };
     if (avaliacao.barrar) return { tipo: 'burla barrada', recusado: true };
 
     if (temPossivelComandoVozPara(dados)) return { tipo: 'comando voz', recusado: false };
     if (boasVindas.ehPedidoBoasVindas(texto, dados)) return { tipo: 'boas-vindas', recusado: false };
     if (analisarPedidoAgenda(texto) || analisarPedidoPostagemImediata(texto) || ehIntencaoAgenda(texto) || ehPedidoListaAgendas(texto) || analisarPedidoCancelar(texto)) return { tipo: 'agenda', recusado: false };
+    if (ehPedidoApresentacao(textoUtil.semNomeBot(textoUtil.normalizar(texto), ''))) {
+      return { tipo: 'apresentacao', recusado: false };
+    }
     if (ehPedidoMenu(textoUtil.semNomeBot(textoUtil.normalizar(texto), ''))) {
       return { tipo: 'menu', recusado: false };
     }

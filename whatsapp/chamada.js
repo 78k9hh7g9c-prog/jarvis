@@ -69,7 +69,8 @@ const PEDIDOS = [
   'espera', 'escuta', 've', 'diz', 'fala', 'falar', 'chama', 'chamar',
   'lembra', 'lembrar', 'apaga', 'apagar', 'salva', 'salvar', 'verifica',
   'confere', 'analisa', 'descreve', 'le', 'ler', 'ouve', 'pensa', 'decide',
-  'da', 'dar', 'recebe', 'receber', 'acolhe', 'acolher'
+  'da', 'dar', 'recebe', 'receber', 'acolhe', 'acolher',
+  'apresenta', 'apresente', 'apresentar'
 ];
 const RE_PEDIDO = new RegExp('^(' + PEDIDOS.join('|') + ')\\b');
 
@@ -109,6 +110,7 @@ function vocativo(t) {
         (RE_PEDIDO.test(restoSemSaudacao) || PERGUNTAS.test(restoSemSaudacao))) return true;
     if (/^(sinopse|resumo|letra|traducao|preco|cotacao|musica|filme|serie|anime|manga|link|audio|foto|video)\b/.test(resto)) return true; // "Jarver sinopse da serie feliz"
     if (/^(menu|funcoes|comandos)( por favor)?[?!.]*$/.test(resto)) return true; // "Jarvis menu" sem virgula (print Lu 2026-12-26)
+    if (/^(se apresenta|apresenta[- ]se|quem e (voce|vc|tu))( por favor)?[?!.]*$/.test(resto)) return true; // carta de apresentacao
     if (SEGUNDA_PESSOA.test(resto)) return true; // "Jarvis voce errou nisso"
     if (t.includes('?')) return true; // "Jarvis quanto e 2+2?"
     return false;
@@ -116,6 +118,7 @@ function vocativo(t) {
   // "..., Jarvis, ..." / "..., Jarvis?" / "baixa isso, Jarvis"
   if (new RegExp(',\\s*@?' + NOME + '\\b\\s*([,?!.]|$)').test(t)) return true;
   if (new RegExp('^(menu|funcoes|comandos)\\s+@?' + NOME + '[?!.]*$').test(t)) return true; // "menu Jarvis"
+  if (new RegExp('^(se apresenta|apresenta[- ]se|quem e (voce|vc|tu))\\s+@?' + NOME + '[?!.]*$').test(t)) return true; // "apresenta-se Jarvis"
   if (new RegExp('\\b' + NOME + '\\s*\\?\\s*$').test(t) && !terceiraPessoa(t)) return true;
   return false;
 }
@@ -213,6 +216,7 @@ function temVocativo(texto) {
 // citando ele nao e pedido.
 function pedidoNaCitacao(t) {
   if (!t) return false;
+  if (/^(se apresenta|apresenta[- ]se|quem e (voce|vc|tu))( por favor)?[?!.]*$/.test(t)) return true;
   if (t.includes('?')) return true;
   if (RE_PEDIDO.test(t) || PERGUNTAS.test(t)) return true;
   // Continuacao/resposta dirigida a fala dele: "sim" citando a oferta,

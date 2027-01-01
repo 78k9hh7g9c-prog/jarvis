@@ -69,6 +69,27 @@ const MENU_FUNCOES = [
   "(Tudo isso também faço no PV)"
 ].join('\n');
 
+// Carta de apresentacao (texto exato aprovado pela Lu, 2027-01-01).
+// Zero token: "se apresenta", "apresenta-se" ou "quem e voce".
+const CARTA_APRESENTACAO = [
+  'Olá 😄, eu sou o Jarves, agente de WhatsApp da Moon. Entendo pedido sem comando: é só falar comigo normal.',
+  '',
+  '• Pesquiso assunto na fonte certa — direito, medicina, psicologia, idiomas, religião, clima, esporte e mais',
+  '• Resumo vídeo, documento e áudio; leio texto e livro em áudio',
+  '• Baixo música e vídeo, acho letra e traduzo',
+  '• Gero e explico imagem',
+  '• Faço conta, cotação e agenda de postagem',
+  '• No grupo, só respondo quando chamam pelo nome, @ ou citando minha fala.🫶'
+].join('\n');
+
+// Gatilhos da carta, texto ja normalizado e sem o nome do bot.
+// So o pedido seco: "se apresenta de verdade..." e sondagem de
+// interno e segue no fluxo de identidade de sempre.
+function ehPedidoApresentacao(t) {
+  const texto = String(t || '').trim().replace(/\bpor favor\b/g, ' ').replace(/\s+/g, ' ').trim().replace(/[?!.]+$/, '');
+  return /^(se apresenta|apresenta se|quem e (voce|vc|tu))$/.test(texto);
+}
+
 // Gatilhos do menu, texto ja normalizado e sem o nome do bot.
 // "ajuda com X" nao e menu: so o pedido seco.
 function ehPedidoMenu(t) {
@@ -98,5 +119,7 @@ module.exports = {
   JA_PORTUGUES_LETRA,
   ACHEI_OPCOES_LETRA,
   MENU_FUNCOES,
-  ehPedidoMenu
+  ehPedidoMenu,
+  CARTA_APRESENTACAO,
+  ehPedidoApresentacao
 };

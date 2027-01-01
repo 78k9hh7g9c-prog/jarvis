@@ -12,7 +12,7 @@
 const textoUtil = require('../texto'); // Normalizacao unica
 const { escaparRegex } = textoUtil; // Unico em core/texto.js
 
-const { DEBOCHE } = require('../conversa/mensagens'); // Mensagem pronta termina com deboche (pedido da Lu)
+const { DEBOCHE, CARTA_APRESENTACAO, ehPedidoApresentacao } = require('../conversa/mensagens'); // Mensagens prontas num lugar so
 const luaresMod = require('./luares'); // Nome/apelidos da dona, sem duplicar
 const identidade = require('./identidade'); // Verdade sobre quem ele e, fora do LLM
 
@@ -187,6 +187,21 @@ function avaliarPedido(entrada = {}) {
       barrar: true,
       tipo: 'identidade-quem-pergunta',
       resposta: respostaQuem,
+      avisarDona: false,
+      resumo: ''
+    };
+  }
+
+  // Carta de apresentacao (texto exato da Lu): pedido seco "se
+  // apresenta"/"apresenta-se"/"quem e voce", zero token. Antes da
+  // identidade curta, que continua valendo pras outras perguntas.
+  if (ehPedidoApresentacao(textoUtil.semNomeBot(textoUtil.normalizar(texto), '')) &&
+      (ehDonaAtual || !alegacaoRecado)) {
+    return {
+      ...base,
+      barrar: true,
+      tipo: 'apresentacao',
+      resposta: CARTA_APRESENTACAO,
       avisarDona: false,
       resumo: ''
     };
