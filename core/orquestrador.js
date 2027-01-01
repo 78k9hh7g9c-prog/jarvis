@@ -129,9 +129,9 @@ const { eDona, memoriaSegura, formatarTurnos, montarContextoMemoria,
 
 const { registrarUltimaObra, pegarUltimaObra, registrarConsultaFinanceira,
   ehPerguntaDatasFontes, extrairDatasFontesDaCitada, responderDatasFontesCitada,
-  responderSinopseObra } = criarFluxoObra({
+  responderSinopseObra, ehPedidoPesquisaDeNovo, perguntaOriginalDaJanela } = criarFluxoObra({
   obraMod, llm, textoUtil, financeiro, chavePendente, EXPIRACAO_DOWNLOAD_MS,
-  prepararBaseFactual, montarContextoMemoria
+  prepararBaseFactual, montarContextoMemoria, curta, memoriaSegura
 });
 
 const { tratarFinanceiro } = criarFluxoFinanceiro({
@@ -385,6 +385,18 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       await responder(sock, dados, avaliacaoAutoridade.resposta, msgOriginal);
       await concluirAmpulheta();
       return;
+    }
+
+    // "Pesquisa ae" citando a recusa: retoma a pergunta original da
+    // janela e pesquisa de novo, em vez de falar da citada.
+    if (ehPedidoPesquisaDeNovo(dados)) {
+      const original = perguntaOriginalDaJanela(dados);
+      if (original) {
+        dados.texto = original;
+        dados.textoCitado = '';
+        dados.respondeuBot = false;
+        ctx.dados = dados;
+      }
     }
 
     // Acusacao citando fala dele: confere antes de qualquer outro fluxo.

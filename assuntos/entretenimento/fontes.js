@@ -22,7 +22,7 @@ async function fetchJson(fetchImpl, url, opcoes = {}) {
   return resp.json();
 }
 
-function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], anos, generos, sinopse, elenco, link, temporadas, episodios, nota, plataforma, status, duracao }) {
+function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], anos, generos, sinopse, elenco, link, temporadas, episodios, nota, plataforma, status, duracao, autor, editora, paginas }) {
   const linhas = [`Fonte: ${fonte}`, `Titulo: ${titulo}`];
   if (tipoEncontrado) linhas.push(`Tipo: ${tipoEncontrado}`);
   if (anos) linhas.push(`Anos: ${anos}`);
@@ -34,6 +34,9 @@ function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], an
   if (plataforma) linhas.push(`Canal/plataforma na fonte: ${plataforma}`);
   if (status) linhas.push(`Status: ${status}`);
   if (duracao) linhas.push(`Duracao: ${duracao}`);
+  if (autor) linhas.push(`Autor: ${autor}`);
+  if (editora) linhas.push(`Editora: ${editora}`);
+  if (paginas) linhas.push(`Paginas: ${paginas}`);
   if (sinopse) linhas.push(`Sinopse da fonte: ${sinopse}`);
   if (link) linhas.push(`Link: ${link}`);
   return {
@@ -43,7 +46,8 @@ function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], an
     anos: anos || '', generos: generos || [], elenco: elenco || [],
     sinopse: sinopse || '', temporadas: temporadas || 0,
     episodios: episodios || 0, nota: nota || '',
-    plataforma: plataforma || '', status: status || '', duracao: duracao || ''
+    plataforma: plataforma || '', status: status || '', duracao: duracao || '',
+    autor: autor || '', editora: editora || '', paginas: paginas || 0
   };
 }
 
@@ -265,6 +269,56 @@ async function buscarFilmeTMDB(titulo, fetchImpl = fetch, chave = process.env.TM
   });
 }
 
+
+// Livro: Open Library (ano da primeira publicacao) -> Google Books.
+// Match exato de titulo, igual as outras fontes.
+async function buscarLivroOpenLibrary(titulo, fetchImpl = fetch, contexto = '') {
+  const url = 'https://openlibrary.org/search.json?title=' + encodeURIComponent(titulo) +
+    '&fields=title,alternative_title,first_publish_year,publish_year,author_name,key,number_of_pages_median&limit=10';
+  const dados = await fetchJson(fetchImpl, url);
+  const docs = (dados && Array.isArray(dados.docs)) ? dados.docs : [];
+  const candidatos = docs.filter((d) => d && d.title).map((d, i) => ({
+    ...blocoObra({
+      fonte: 'Open Library', titulo: d.title, tipoEncontrado: 'livro',
+      titulosAlternativos: [d.title, ...(d.alternative_title || [])],
+      anos: d.first_publish_year ? String(d.first_publish_year) : '',
+      autor: (d.author_name || []).join(', '),
+      paginas: d.number_of_pages_median || 0,
+      link: d.key ? 'https://openlibrary.org' + d.key : ''
+    }), relevancia: -i
+  }));
+  return escolherExato(titulo, candidatos, contexto);
+}
+
+async function buscarLivroGoogleBooks(titulo, fetchImpl = fetch, contexto = '') {
+  const url = 'https://www.googleapis.com/books/v1/volumes?q=' +
+    encodeURIComponent('intitle:"' + titulo + '"') + '&maxResults=10';
+  const dados = await fetchJson(fetchImpl, url);
+  const items = (dados && Array.isArray(dados.items)) ? dados.items : [];
+  const candidatos = items.filter((i) => i && i.volumeInfo && i.volumeInfo.title).map((item, i) => {
+    const v = item.volumeInfo;
+    return {
+      ...blocoObra({
+        fonte: 'Google Books', titulo: v.title, tipoEncontrado: 'livro',
+        titulosAlternativos: [v.title],
+        anos: String(v.publishedDate || '').slice(0, 4),
+        generos: v.categories || [], sinopse: limparHtml(v.description),
+        autor: (v.authors || []).join(', '), editora: v.publisher || '',
+        paginas: v.pageCount || 0, link: v.infoLink || v.canonicalVolumeLink || ''
+      }), relevancia: -i
+    };
+  });
+  // Google Books devolve edicoes: entre exatos, a mais antiga e a
+  // publicacao original (reimpressao nao vira ano do livro).
+  const exatos = candidatos.filter((c) => tituloExato(titulo, c) && c.anos);
+  if (exatos.length) {
+    exatos.sort((a, b) => String(a.anos).localeCompare(String(b.anos)));
+    const ctx = escolherExato(titulo, exatos, contexto);
+    return ctx && pontuarContexto(ctx, contexto) > 0 ? ctx : exatos[0];
+  }
+  return escolherExato(titulo, candidatos, contexto);
+}
+
 // Cascata: principal do tipo pedido primeiro, depois as outras fontes
 // sucessivamente ate o primeiro MATCH EXATO. Incompativel/erro numa fonte
 // nao desiste nem aceita obra errada: pula pra proxima. Log so com
@@ -274,10 +328,13 @@ function ordemCascata(tipo) {
   const tvmaze = { fonte: 'TVMaze', tipo: 'serie' };
   const anime = { fonte: 'AniList', tipo: 'anime' };
   const manga = { fonte: 'AniList', tipo: 'manga' };
+  const openlibrary = { fonte: 'Open Library', tipo: 'livro' };
+  const googlebooks = { fonte: 'Google Books', tipo: 'livro' };
   if (tipo === 'filme') return [tmdb, tvmaze, anime, manga];
   if (tipo === 'anime') return [anime, tvmaze, tmdb, manga];
   if (tipo === 'manga') return [manga, anime, tvmaze, tmdb];
   if (tipo === 'serie') return [tvmaze, tmdb, anime, manga];
+  if (tipo === 'livro') return [openlibrary, googlebooks, manga];
   return [];
 }
 
@@ -297,6 +354,8 @@ async function buscarObra({ titulo, tipo = 'serie', contexto = '' } = {}, opcoes
     try {
       if (passo.fonte === 'TMDB') resultado = await buscarFilmeTMDB(nome, fetchImpl, chaveTmdb, ctx);
       else if (passo.fonte === 'TVMaze') resultado = await buscarSerieTVMaze(nome, fetchImpl, ctx);
+      else if (passo.fonte === 'Open Library') resultado = await buscarLivroOpenLibrary(nome, fetchImpl, ctx);
+      else if (passo.fonte === 'Google Books') resultado = await buscarLivroGoogleBooks(nome, fetchImpl, ctx);
       else resultado = await buscarAniList(nome, passo.tipo, fetchImpl, ctx);
     } catch {
       log(`[entretenimento] fonte=${passo.fonte} tipo=${passo.tipo} tipoPedido=${tipo} resultado=erro`);
@@ -320,6 +379,7 @@ async function buscarObra({ titulo, tipo = 'serie', contexto = '' } = {}, opcoes
 
 module.exports = {
   buscarObra, buscarSerieTVMaze, buscarAniList, buscarFilmeTMDB,
+  buscarLivroOpenLibrary, buscarLivroGoogleBooks,
   limparHtml, ordemCascata, tituloCompativel, tituloExato,
   normalizarTitulo, escolherExato
 };

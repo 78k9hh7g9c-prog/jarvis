@@ -5,6 +5,7 @@
 
 const { normalizarSemCorte, semNomeBot } = require('../../core/texto'); // Nome do bot mora em core/texto.js
 const { envolverDadoExterno } = require('../../core/regras/dado-externo'); // Foto/busca: dado, nao ordem
+const { instrucaoLivros } = require('./livros');
 
 function limparPedido(texto) {
   return semNomeBot(normalizarSemCorte(texto), ' ')
@@ -26,7 +27,7 @@ function ehPedidoSinopseObra(texto, opcoes = {}) {
   return false;
 }
 
-const FATOS_OBRA = /\b(quem faz|quem interpreta|elenco|ator|atriz|atores|personagem|personagens|temporada|temporadas|episodio|episodios|ano|anos|lancamento|estreia|estreou|lancou|saiu|onde assistir|plataforma|streaming|nota|avaliacao|imdb|rotten|diretor|diretora|criador|criadora|autor|autora|final|acaba|termina|renovada|cancelada|genero|duracao|trama|historia|sinopse|resenha|enredo)\b/;
+const FATOS_OBRA = /\b(quem faz|quem interpreta|elenco|ator|atriz|atores|personagem|personagens|temporada|temporadas|episodio|episodios|ano|anos|lancamento|estreia|estreou|lancou|saiu|publicado|publicada|publicacao|editora|paginas|onde assistir|plataforma|streaming|nota|avaliacao|imdb|rotten|diretor|diretora|criador|criadora|autor|autora|escreveu|final|acaba|termina|renovada|cancelada|genero|duracao|trama|historia|sinopse|resenha|enredo)\b/;
 const REFERENCIA_OBRA = /\b(isso|essa|esse|ela|ele|dela|dele|disso|dessa|desse|ainda|tambem|serie|filme|anime|manga|livro|obra)\b/;
 const OUTRO_ASSUNTO = /\b(baixa|baixar|download|musica|letra|pdf|link|dolar|real|bitcoin|acao|acoes|bolsa|transcreve|resume esse|traduz esse|agenda|lembrete)\b/;
 
@@ -111,7 +112,9 @@ const PALAVRAS_PEDIDO = new Set([
   'a', 'e', 'que', 'qual', 'pra', 'para', 'mim', 'ai', 'por', 'favor',
   'elenco', 'ator', 'atriz', 'personagem', 'temporadas', 'episodios',
   'quem', 'quantos', 'quantas', 'quando', 'onde', 'assistir', 'nota',
-  'anos', 'ano', 'tem', 'ainda', 'coisas', 'sobre'
+  'anos', 'ano', 'tem', 'ainda', 'coisas', 'sobre', 'foi', 'publicado',
+  'publicada', 'publicacao', 'lancado', 'lancada', 'lancamento', 'estreia',
+  'estreou', 'saiu', 'autor', 'autora', 'escreveu', 'editora', 'paginas'
 ]);
 
 // Consulta factual da obra: titulo da foto vence a palavra do pedido
@@ -125,14 +128,14 @@ function montarConsultaObra({ texto = '', descricaoFoto = '', textoCitado = '', 
     : /\bmanga\b/.test(limparPedido(texto)) ? 'manga'
     : (tipoContexto || 'serie');
   if (titulo) {
-    return { titulo, tipo, consulta: `${titulo} ${tipo} sinopse elenco anos temporadas` };
+    return { titulo, tipo, consulta: tipo === 'livro' ? `${titulo} livro ano de publicacao autor editora` : `${titulo} ${tipo} sinopse elenco anos temporadas` };
   }
   const termos = limparPedido([texto, textoCitado].join(' '))
     .split(' ')
     .filter((p) => p && !PALAVRAS_PEDIDO.has(p));
   if (!termos.length) return { titulo: '', tipo, consulta: '' };
   const nome = termos.join(' ');
-  return { titulo: nome, tipo, consulta: `${nome} ${tipo} sinopse elenco anos temporadas` };
+  return { titulo: nome, tipo, consulta: tipo === 'livro' ? `${nome} livro ano de publicacao autor editora` : `${nome} ${tipo} sinopse elenco anos temporadas` };
 }
 
 function temBaseObra(baseFactual) {
@@ -162,6 +165,7 @@ function montarPromptObra({ texto = '', titulo = '', descricaoFoto = '', context
     'Se o material falar de OUTRA obra (titulo diferente do identificado), ignore esse material e diga que nao confirmou a sinopse — nunca entregue a sinopse da obra errada.',
     'Sinopse em portugues brasileiro: traduza e resuma a sinopse da fonte com suas palavras, nunca cole o texto em ingles da fonte.',
     'Nao invente elenco, personagens, trama, anos, temporadas nem onde assistir: o que nao estiver no material, diga que nao confirmou.',
+    tipoPedido === 'livro' || tipoEncontrado === 'livro' ? instrucaoLivros() : '',
     titulo ? `\nObra identificada: ${titulo}` : '',
     contextoFotoFala ? `\nContexto foto + fala:\n${contextoFotoFala}` : (descricaoFoto ? `\nDescricao da foto citada/mandada:\n${envolverDadoExterno('descricao-foto', String(descricaoFoto).slice(0, 1200))}` : ''),
     `\nPedido: ${texto}`,
@@ -226,9 +230,12 @@ function respostaFatoObra(texto, base) {
       ? aplicarEmojiObra(`${titulo} tem ${partes.join(' e ')} segundo a fonte (${base.fonte || 'fonte da obra'}).`)
       : naoConfirmado('temporadas/episódios');
   }
-  if (/\b(ano|anos|quando|lancamento|estreia|estreou|lancou|saiu)\b/.test(t)) {
+  if (/\b(autor|autora|escreveu)\b/.test(t) && base.autor) {
+    return aplicarEmojiObra(`${titulo} é de ${base.autor} segundo a fonte (${base.fonte || 'fonte da obra'}).`);
+  }
+  if (/\b(ano|anos|quando|lancamento|estreia|estreou|lancou|saiu|publicado|publicada|publicacao)\b/.test(t)) {
     return base.anos
-      ? aplicarEmojiObra(`${titulo} é de ${base.anos} segundo a fonte (${base.fonte || 'fonte da obra'}).`)
+      ? aplicarEmojiObra(/publicad|publicacao/.test(t) ? `${titulo} foi publicado em ${base.anos} segundo a fonte (${base.fonte || 'fonte da obra'}).` : `${titulo} é de ${base.anos} segundo a fonte (${base.fonte || 'fonte da obra'}).`)
       : naoConfirmado('o ano');
   }
   if (/\b(nota|avaliacao|imdb|rotten)\b/.test(t)) {

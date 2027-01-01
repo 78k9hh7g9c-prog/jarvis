@@ -2,9 +2,9 @@
 // Obra: ultima obra, datas/fontes citadas e sinopse com base.
 
 function criarFluxoObra(deps) {
-  const { obraMod, llm, textoUtil, financeiro, chavePendente, EXPIRACAO_DOWNLOAD_MS, prepararBaseFactual, montarContextoMemoria } = deps;
+  const { obraMod, llm, textoUtil, financeiro, chavePendente, EXPIRACAO_DOWNLOAD_MS, prepararBaseFactual, montarContextoMemoria, curta, memoriaSegura } = deps;
   const ultimasConsultasFinanceiras = new Map(); // Fonte/data da ultima consulta por chat+remetente (RAM, 5h)
-  return { registrarUltimaObra, pegarUltimaObra, registrarConsultaFinanceira, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, responderDatasFontesCitada, responderSinopseObra };
+  return { registrarUltimaObra, pegarUltimaObra, registrarConsultaFinanceira, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, responderDatasFontesCitada, responderSinopseObra, ehPedidoPesquisaDeNovo, recuperarPerguntaOriginal, perguntaOriginalDaJanela };
 
 function registrarUltimaObra(dados, obra) {
   if (dados) obraMod.registrarUltimaObra(chavePendente(dados), obra);
@@ -27,10 +27,59 @@ function registrarConsultaFinanceira(dados, consulta) {
   } catch { /* guardar fonte/data nunca quebra a resposta */ }
 }
 
+
+// "Pesquisa ae" citando a recusa dele: nao e pergunta sobre data/fonte
+// da citada, e ordem de pesquisar de novo a pergunta original, que
+// esta na janela (pergunta da pessoa antes da recusa do bot) ou na
+// citada anterior guardada na janela.
+function ehPedidoPesquisaDeNovo(dados) {
+  if (!dados) return false;
+  const t = textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), '');
+  if (!/^(pesquisa|pesquisar|procura|procurar|confere|conferir|busca|buscar)( ae| ai| isso| de novo| denovo| por favor| pfv)?$/.test(t)) return false;
+  const citado = textoUtil.normalizar(dados.textoCitado || '');
+  return /nao confirmei|nao consegui confirmar|sem base|nao vou inventar/.test(citado);
+}
+
+function recuperarPerguntaOriginal(dados, janela) {
+  const itens = (Array.isArray(janela) ? janela : [])
+    .filter((m) => m && (!dados.messageId || m.messageId !== dados.messageId));
+  // Citada anterior: a recusa citada veio respondendo uma pergunta
+  // guardada como textoCitado de algum item da janela.
+  for (let i = itens.length - 1; i >= 0; i--) {
+    const m = itens[i];
+    if (m.quem === 'bot' && /nao confirmei|nao consegui confirmar/.test(textoUtil.normalizar(m.texto || ''))) {
+      for (let j = i - 1; j >= 0; j--) {
+        const antes = itens[j];
+        if (antes.quem !== 'bot' && String(antes.texto || '').trim() &&
+            !/^(pesquisa|procura|confere|busca)\b/.test(textoUtil.normalizar(antes.texto))) {
+          return String(antes.texto).trim();
+        }
+        if (antes.textoCitado && String(antes.textoCitado).trim() &&
+            !/nao confirmei/.test(textoUtil.normalizar(antes.textoCitado))) {
+          return String(antes.textoCitado).trim();
+        }
+      }
+    }
+  }
+  for (let i = itens.length - 1; i >= 0; i--) {
+    const m = itens[i];
+    if (m.quem !== 'bot' && /\?/.test(String(m.texto || ''))) return String(m.texto).trim();
+  }
+  return '';
+}
+
+function perguntaOriginalDaJanela(dados) {
+  const janela = memoriaSegura
+    ? memoriaSegura('janela-pesquisa-de-novo', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
+    : (curta ? curta.buscarJanela(dados.chatId) : []);
+  return recuperarPerguntaOriginal(dados, janela);
+}
+
 // "Quais sao as datas dessas pesquisas/fontes?" citando a resposta dele:
 // resolve pela citada + ultima consulta guardada, sem pedir titulo.
 function ehPerguntaDatasFontes(dados) {
   if (!dados || !String(dados.textoCitado || '').trim()) return false;
+  if (ehPedidoPesquisaDeNovo(dados)) return false;
   const t = textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), '');
   return /\b(data|datas|quando|fonte|fontes|pesquisa|pesquisas|consultou|consultado|atualizado)\b/.test(t) &&
     t.split(' ').filter(Boolean).length <= 10;
@@ -98,8 +147,19 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
   if (!obraMod.temBaseObra(baseFactual)) {
     // Fallback generico so com trecho da obra do titulo exato: busca que
     // devolve outra obra nao vira sinopse (HAPPY! nao vira Off Campus).
-    const generica = await prepararBaseFactual(consulta);
-    baseFactual = obraMod.filtrarBaseFactualPorTitulo(generica, titulo) ||
+    let generica = await prepararBaseFactual(consulta);
+    baseFactual = obraMod.filtrarBaseFactualPorTitulo(generica, titulo);
+    if (!obraMod.temBaseObra(baseFactual)) {
+      // Consulta reformulada antes de recusar: titulo + fato pedido
+      // (livro: ano de publicacao/autor; Wikipedia entra na cadeia
+      // da busca factual como ultimo degrau).
+      const reformulada = tipo === 'livro'
+        ? `${titulo} livro ano de publicacao autor wikipedia`
+        : `${titulo} ${tipo} ano lancamento wikipedia`;
+      generica = await prepararBaseFactual(reformulada);
+      baseFactual = obraMod.filtrarBaseFactualPorTitulo(generica, titulo);
+    }
+    baseFactual = baseFactual ||
       { blocoRefinado: '', semBase: true, contradicoes: [], linksPermitidos: [] };
     console.log(`[entretenimento] fonte=busca-factual tipoPedido=${tipo} resultado=${obraMod.temBaseObra(baseFactual) ? 'achou' : 'nao-achou'}`);
   }

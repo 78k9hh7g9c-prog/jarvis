@@ -6,5 +6,6 @@
 const obra = require('./obra');
 const fontes = require('./fontes');
 const contexto = require('./contexto');
+const livros = require('./livros');
 
-module.exports = { ...obra, ...fontes, ...contexto };
+module.exports = { ...obra, ...fontes, ...contexto, ...livros };
