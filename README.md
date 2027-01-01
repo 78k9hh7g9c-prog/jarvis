@@ -10,10 +10,11 @@ conversa, fatos e temas.
 
 ## Como rodar
 
-Pré-requisito: Node.js instalado.
+Pré-requisito: Node.js 20 ou mais novo (versão fixada em `.nvmrc` e
+`engines` do `package.json`).
 
 ```bash
-npm install
+npm ci
 cp .env.example .env   # preencher os valores no .env (ver abaixo)
 npm start
 ```

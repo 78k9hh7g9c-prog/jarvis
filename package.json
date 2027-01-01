@@ -18,5 +18,8 @@
     "ogg-opus-decoder": "^1.7.5",
     "opusscript": "^0.1.1",
     "pino": "^9.3.2"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

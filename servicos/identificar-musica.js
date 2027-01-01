@@ -16,6 +16,10 @@ const URL_SHAZAM_PADRAO = 'https://' + HOST_SHAZAM_PADRAO + '/songs/v2/detect';
 const TAXA_SHAZAM = 44100;
 const DURACAO_TRECHO_SEG = 5; // 5s mono 16-bit = 441 KB, abaixo do teto de 500 KB
 const TAMANHO_MAX_AUDIO = 20 * 1024 * 1024;
+// Teto do PCM retido: 15 min a 16 kHz mono 16-bit ~= 29 MB. Audio
+// de bitrate baixo nao expande inteiro na RAM: decodifica em
+// pedacos e para de reter ao bater o teto (cortado=true).
+const MAX_AMOSTRAS = 15 * 60 * 16000;
 
 // Pedido de identificar a musica do audio citado/legenda. Conversa
 // comum ("que musica voce recomenda?") nao dispara: precisa apontar
@@ -81,7 +85,8 @@ function decodificarWav(buffer) {
   }
   if (!dados || !dados.length) throw new Error('wav sem dados de audio');
   const bytesPorAmostra = Math.max(1, Math.floor(bits / 8));
-  const totalQuadros = Math.floor(dados.length / (bytesPorAmostra * canais));
+  const totalQuadrosBruto = Math.floor(dados.length / (bytesPorAmostra * canais));
+  const totalQuadros = Math.min(totalQuadrosBruto, MAX_AMOSTRAS);
   const channelData = [];
   for (let c = 0; c < canais; c++) channelData.push(new Float32Array(totalQuadros));
   for (let i = 0; i < totalQuadros; i++) {
@@ -96,7 +101,7 @@ function decodificarWav(buffer) {
       channelData[c][i] = Math.max(-1, Math.min(1, valor));
     }
   }
-  return { channelData, sampleRate: taxa };
+  return { channelData, sampleRate: taxa, cortado: totalQuadrosBruto > MAX_AMOSTRAS };
 }
 
 let promessaMp3 = null;
@@ -108,9 +113,23 @@ async function decodificarMp3(buffer) {
   const decoder = new MPEGDecoder();
   try {
     await decoder.ready;
-    const r = decoder.decode(new Uint8Array(buffer));
-    if (!r || !r.samplesDecoded) throw new Error('mp3 sem amostras decodificadas');
-    return { channelData: r.channelData, sampleRate: r.sampleRate };
+    const pedacos = [];
+    let total = 0; let taxa = 44100; let cortado = false;
+    for (let i = 0; i < buffer.length; i += 256 * 1024) {
+      const r = decoder.decode(new Uint8Array(buffer.subarray(i, i + 256 * 1024)));
+      if (!r || !r.samplesDecoded) continue;
+      taxa = r.sampleRate || taxa;
+      const canal = r.channelData && r.channelData[0];
+      if (!canal) continue;
+      const cabe = Math.min(canal.length, MAX_AMOSTRAS - total);
+      if (cabe > 0) { pedacos.push(canal.subarray(0, cabe)); total += cabe; }
+      if (total >= MAX_AMOSTRAS) { cortado = true; break; }
+    }
+    if (!total) throw new Error('mp3 sem amostras decodificadas');
+    const mono = new Float32Array(total);
+    let pos = 0;
+    for (const pedaco of pedacos) { mono.set(pedaco, pos); pos += pedaco.length; }
+    return { channelData: [mono], sampleRate: taxa, cortado };
   } finally {
     try { decoder.free(); } catch {}
   }
@@ -122,9 +141,29 @@ async function decodificarOgg(buffer) {
   const decoder = new OggOpusDecoder();
   try {
     await decoder.ready;
+    if (typeof decoder.decode === 'function') {
+      const pedacos = [];
+      let total = 0; let taxa = 48000; let cortado = false;
+      for (let i = 0; i < buffer.length; i += 256 * 1024) {
+        const r = await decoder.decode(new Uint8Array(buffer.subarray(i, i + 256 * 1024)));
+        if (!r || !r.samplesDecoded) continue;
+        taxa = r.sampleRate || taxa;
+        const canal = r.channelData && r.channelData[0];
+        if (!canal) continue;
+        const cabe = Math.min(canal.length, MAX_AMOSTRAS - total);
+        if (cabe > 0) { pedacos.push(canal.subarray(0, cabe)); total += cabe; }
+        if (total >= MAX_AMOSTRAS) { cortado = true; break; }
+      }
+      if (!total) throw new Error('ogg sem amostras decodificadas');
+      const mono = new Float32Array(total);
+      let pos = 0;
+      for (const pedaco of pedacos) { mono.set(pedaco, pos); pos += pedaco.length; }
+      return { channelData: [mono], sampleRate: taxa, cortado };
+    }
     const r = await decoder.decodeFile(new Uint8Array(buffer));
     if (!r || !r.samplesDecoded) throw new Error('ogg sem amostras decodificadas');
-    return { channelData: r.channelData, sampleRate: r.sampleRate };
+    const canal = r.channelData[0].subarray(0, MAX_AMOSTRAS);
+    return { channelData: [canal], sampleRate: r.sampleRate, cortado: r.channelData[0].length > MAX_AMOSTRAS };
   } finally {
     try { decoder.free(); } catch {}
   }
@@ -314,6 +353,7 @@ function extrairTrechoLetra(textoTranscrito) {
 }
 
 module.exports = {
+  MAX_AMOSTRAS,
   extrairTrechoLetra,
   ehPedidoIdentificar,
   detectarFormato,

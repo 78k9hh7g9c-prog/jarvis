@@ -14,6 +14,13 @@ const { definirInicio } = require('./leitor'); // Marca o timestamp inicial para
 const AUTH_DIR = path.join(__dirname, '..', 'auth'); // Pasta onde ficam salvas as credenciais de sessão
 const QR_TXT = path.join(__dirname, '..', 'qr.txt'); // Caminho do arquivo de texto com o QR code atual
 
+// Espera crescente entre reconexoes: 3s, 6s, 12s... teto 60s.
+// Reconectar a cada 3s sem parar arrisca limitacao do numero.
+function calcularEsperaReconexao(tentativa) {
+  return Math.min(3000 * Math.pow(2, Math.max(0, tentativa || 0)), 60000);
+}
+let tentativasReconexao = 0; // Zera quando a conexao abre
+
 // Remove o arquivo qr.txt se existir
 function apagarQr() {
   try { if (fs.existsSync(QR_TXT)) fs.unlinkSync(QR_TXT); } catch (e) {} // Apaga qr.txt ignorando falhas de E/S
@@ -48,6 +55,7 @@ async function conectar(onMensagem, onPronto) {
     const { connection, lastDisconnect, qr } = update; // Extrai estado da conexão, motivo de queda e QR
     if (qr) salvarQr(qr); // Salva novo QR code sempre que o WhatsApp solicitar pareamento
     if (connection === 'open') {
+      tentativasReconexao = 0; // Sucesso zera a espera crescente
       apagarQr(); // Remove qr.txt assim que a conexão abre
       definirInicio(Date.now()); // Atualiza o timestamp inicial no momento em que fica online
       console.log('Jarves conectado.'); // Confirma conexão ativa no console
@@ -59,8 +67,9 @@ async function conectar(onMensagem, onPronto) {
         console.log('Sessão deslogada. Apague a pasta auth e gere QR novo.'); // Avisa quando a sessão foi encerrada no aparelho
         return; // Não tenta reconectar automaticamente se foi deslogado
       }
-      console.log('Conexão caiu. Tentando reconectar em 3 segundos.'); // Registra tentativa de reconexão
-      setTimeout(() => conectar(onMensagem, onPronto), 3000); // Agenda nova tentativa após 3 segundos
+      const espera = calcularEsperaReconexao(tentativasReconexao++);
+      console.log('Conexão caiu. Tentando reconectar em ' + Math.round(espera / 1000) + ' segundos.');
+      setTimeout(() => conectar(onMensagem, onPronto), espera);
     }
   });
 
@@ -74,4 +83,4 @@ async function conectar(onMensagem, onPronto) {
   return sock; // Retorna a instância do socket criada
 }
 
-module.exports = { conectar }; // Exporta a função principal de conexão
+module.exports = { conectar, calcularEsperaReconexao }; // Exporta a função principal de conexão

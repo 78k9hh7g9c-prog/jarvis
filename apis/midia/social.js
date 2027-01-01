@@ -119,20 +119,6 @@ function extrairItensDeRespostaSocial(dados, preferenciaTipo = '') {
   const titulo = origem.title || origem.caption || (dados && dados.title) || (dados && dados.caption) || 'midia-social'; // Define titulo geral
   const limiteAlbum = obterMaxAlbumItens(); // Respeita MAX_ALBUM_ITEMS do .env
 
-  // Pediram so o som: o /fetch traz music_url (ou music.download_url)
-  // junto do video; devolve o audio, nao o video.
-  if (preferenciaTipo === 'musica' || preferenciaTipo === 'resumo') {
-    const musicaOrigem = origem.music && typeof origem.music === 'object' ? origem.music : null;
-    const musicaDados = dados && dados.music && typeof dados.music === 'object' ? dados.music : null;
-    const urlMusica = origem.music_url
-      || (musicaOrigem && (musicaOrigem.download_url || musicaOrigem.url))
-      || (dados && dados.music_url)
-      || (musicaDados && (musicaDados.download_url || musicaDados.url))
-      || '';
-    const itemMusica = criarItemMidia(urlMusica, 'musica', titulo, 'mp3');
-    if (itemMusica) return { titulo, itens: [itemMusica] };
-  }
-
   let listaBruta = []; // Candidatos encontrados na resposta
 
   if (Array.isArray(origem.medias)) listaBruta = origem.medias;
@@ -144,6 +130,36 @@ function extrairItensDeRespostaSocial(dados, preferenciaTipo = '') {
   else if (origem.medias && typeof origem.medias === 'object') listaBruta = Object.values(origem.medias);
   else if (origem.media && typeof origem.media === 'object') listaBruta = [origem.media];
   else if (dados && dados.media && typeof dados.media === 'object') listaBruta = [dados.media];
+
+  // Pediram so o som: procura audio de verdade (music_url, item
+  // type audio/mp3/m4a). So video na resposta NAO vira "musica":
+  // devolve semAudio pra quem chama cair pra reserva ou avisar.
+  if (preferenciaTipo === 'musica') {
+    const musicaOrigem = origem.music && typeof origem.music === 'object' ? origem.music : null;
+    const musicaDados = dados && dados.music && typeof dados.music === 'object' ? dados.music : null;
+    let urlMusica = origem.music_url
+      || (musicaOrigem && (musicaOrigem.download_url || musicaOrigem.url))
+      || (dados && dados.music_url)
+      || (musicaDados && (musicaDados.download_url || musicaDados.url))
+      || origem.audio_url || (dados && dados.audio_url) || '';
+    if (!urlMusica) {
+      for (const item of listaBruta) {
+        if (!item || typeof item !== 'object') continue;
+        const rotulo = String(item.type || item.ext || item.quality || item.format || '').toLowerCase();
+        const urlItem = item.download_url || item.url || item.link || item.audio_url || '';
+        if (/audio|mp3|m4a|aac|ogg/.test(rotulo) || /\.(mp3|m4a|aac|ogg)(\?|$)/i.test(urlItem)) { urlMusica = urlItem; break; }
+      }
+    }
+    const itemMusica = criarItemMidia(urlMusica, 'musica', titulo, 'mp3');
+    if (itemMusica) return { titulo, itens: [itemMusica] };
+    return { titulo, itens: [], semAudio: true };
+  }
+  if (preferenciaTipo === 'resumo') {
+    const musicaOrigem = origem.music && typeof origem.music === 'object' ? origem.music : null;
+    const urlMusica = origem.music_url || (musicaOrigem && (musicaOrigem.download_url || musicaOrigem.url)) || (dados && dados.music_url) || '';
+    const itemMusica = criarItemMidia(urlMusica, 'musica', titulo, 'mp3');
+    if (itemMusica) return { titulo, itens: [itemMusica] };
+  }
 
   // Resumo: da lista de qualidades, so a menor existente (audio
   // primeiro, depois menor altura/tamanho); nunca a maior/1080p.
@@ -330,6 +346,9 @@ async function tentarDestinoSocial(destino, urlLimpa, videoIdYt, preferenciaTipo
         }
         ultimoErro = new Error('API social retornou HTTP ' + resp.status); // Registra falha HTTP
         ultimoErro.statusHttp = resp.status; // Causa pra quem decide fallback/erro honesto
+        // Cota/chave (401/403/429): trocar formato nao resolve e so
+        // amplifica gasto de cota. Para na primeira.
+        if ([401, 403, 429].includes(resp.status)) break;
         continue; // Tenta proximo formato
       }
 
@@ -351,7 +370,12 @@ async function tentarDestinoSocial(destino, urlLimpa, videoIdYt, preferenciaTipo
         break;
       }
 
-      const { titulo, itens } = extrairItensDeRespostaSocial(dados, preferenciaTipo); // Extrai midias da resposta
+      const { titulo, itens, semAudio } = extrairItensDeRespostaSocial(dados, preferenciaTipo); // Extrai midias da resposta
+      if (semAudio) {
+        ultimoErro = new Error('A API so devolveu o video, sem o audio separado.');
+        ultimoErro.semAudio = true;
+        break;
+      }
       if (!itens.length) {
         ultimoErro = new Error('Nenhuma midia encontrada na resposta da API social.'); // Sem itens uteis
         continue; // Tenta proximo formato
@@ -406,7 +430,7 @@ async function consultarMidiaSocial(link, preferenciaTipo = '') {
   const ehInstagram = urlLimpa.toLowerCase().includes('instagram.com');
   const jaEhFetch = destino.host === HOST_TUDO_EM_UM && destino.url === URL_FETCH_TUDO_EM_UM;
   const statusErro = primeira.erro && primeira.erro.statusHttp;
-  if (ehInstagram && !jaEhFetch && statusErro !== 429) {
+  if ((ehInstagram || (primeira.erro && primeira.erro.semAudio)) && !jaEhFetch && statusErro !== 429) {
     const reserva = { host: HOST_TUDO_EM_UM, url: URL_FETCH_TUDO_EM_UM };
     console.log('[MIDIA] instagram API principal falhou, caindo pra reserva ' + descreverDestinoLog(reserva.host, reserva.url));
     const segunda = await tentarDestinoSocial(reserva, urlLimpa, videoIdYt, preferenciaTipo, apiKey);
