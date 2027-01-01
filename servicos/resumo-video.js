@@ -73,19 +73,23 @@ function amostrarTranscricao(texto, teto = 7000) {
     limpo.slice(-parte)].join('\n');
 }
 
-function montarPromptResumoVideo({ titulo, transcricao, descricaoCapa, semFala }) {
+function montarPromptResumoVideo({ titulo, assuntoBase, transcricao, descricaoCapa, semFala }) {
   const partes = [
     'Resuma do que se trata este video, em portugues claro e direto, ' +
     'em paragrafos curtos (WhatsApp).',
     'Regras estritas anti-alucinacao:',
-    '1. Use SOMENTE o titulo, a transcricao do audio e a descricao da capa abaixo.',
+    '1. Use SOMENTE o titulo/legenda, a transcricao do audio e a descricao da capa abaixo.',
     '2. NAO invente cena, pessoa, fala, numero ou desfecho que nao estejam nessas fontes.',
     semFala
       ? '3. O video nao tem fala detectada: diga isso e resuma so pelo titulo e pela capa, sem fingir que assistiu frame a frame.'
       : '3. A base e a fala transcrita; a capa so ajuda a situar. Nao descreva imagem alem do que a capa mostra.',
-    '4. Se algo nao der pra saber, escreva: nao da pra saber pelo audio/capa.'
+    '4. Se algo nao der pra saber, escreva: nao da pra saber pelo audio/capa.',
+    titulo
+      ? '5. Responda SOMENTE o resumo: nao repita o titulo, a descricao da capa nem a transcricao, e nao ponha cabecalho tipo "Resumo do video".'
+      : '5. Nao ha titulo oficial: abra com uma linha "Assunto: <tema curto derivado da legenda, da fala ou da capa>" e depois o resumo. Nao invente titulo oficial nem escreva que algo nao foi fornecido.'
   ];
   if (titulo) partes.push('Titulo:\n' + envolverDadoExterno('titulo-video', titulo));
+  if (!titulo && assuntoBase) partes.push('Legenda/assunto conhecido:\n' + envolverDadoExterno('legenda-video', assuntoBase));
   if (descricaoCapa) partes.push('Capa do video (descricao):\n' + envolverDadoExterno('descricao-capa-video', descricaoCapa));
   if (transcricao) partes.push('Transcricao do audio:\n' + envolverDadoExterno('transcricao-video', amostrarTranscricao(transcricao)));
   return partes.join('\n');

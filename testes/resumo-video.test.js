@@ -250,8 +250,72 @@ test('cabecalho limpo: midia-social e Resumo do video nunca saem', async () => {
     { extendedTextMessage: { text: 'resume' } }));
   assert.ok(!enviados[0].includes('midia-social'), enviados[0]);
   assert.ok(!/Resumo do v/i.test(enviados[0]), enviados[0]);
-  assert.ok(enviados[0].startsWith('🎬 *A pessoa* explica *tomate em vaso*'), enviados[0]);
+  assert.ok(enviados[0].startsWith('🎬 *Assunto: '), enviados[0]);
+  assert.ok(enviados[0].includes('\n*A pessoa* explica *tomate em vaso*'), enviados[0]);
   assert.ok(!enviados[0].includes('**'), 'sem markdown duplo: ' + enviados[0]);
   assert.ok(!enviados[0].includes('dia.*'), 'sem asterisco solto no fim: ' + enviados[0]);
   assert.ok(!/^\* solto/m.test(enviados[0]), 'sem asterisco solto no comeco: ' + enviados[0]);
+});
+
+test('saida limpa: campo ausente e rotulo interno do prompt nunca vazam', async () => {
+  const downloads = { processarDownload: async () => {
+    const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-video-limpo-'));
+    const caminho = path.join(pasta, 'a.mp3');
+    fs.writeFileSync(caminho, Buffer.from('mp3'));
+    return { titulo: '', pasta, arquivos: [{ tipo: 'musica', caminho }] };
+  }, apagarPasta: (p) => fs.rmSync(p, { recursive: true, force: true }) };
+  const { fluxo, enviados } = montarFluxo({
+    downloads,
+    respostaLlm: '**Título:** (não fornecido)\n**Descrição da capa:** (não fornecida)\n\n*Resumo do vídeo (WhatsApp):\n\nO **Google** foi hackeado, segundo a fala do vídeo.'
+  });
+  await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'grupo-limpo', ehGrupo: true, foiChamado: true, texto: 'Jarves resume esse video https://youtu.be/abc' },
+    { extendedTextMessage: { text: 'Jarves resume pra mim' } }));
+  assert.ok(!/não fornecid/i.test(enviados[0]), enviados[0]);
+  assert.ok(!/Título:|Descrição da capa:|Resumo do vídeo \(WhatsApp\)/i.test(enviados[0]), enviados[0]);
+  assert.ok(enviados[0].startsWith('🎬 *Assunto: '), enviados[0]);
+  assert.ok(enviados[0].includes('\nO *Google* foi hackeado'), enviados[0]);
+  assert.ok(!enviados[0].includes('**'), enviados[0]);
+});
+
+test('saida limpa: titulo real fica uma vez, sem repetir campo do modelo', async () => {
+  const downloads = { processarDownload: async () => {
+    const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'jarves-video-titulo-real-'));
+    const caminho = path.join(pasta, 'a.mp3');
+    fs.writeFileSync(caminho, Buffer.from('mp3'));
+    return { titulo: 'Tomate em vaso', pasta, arquivos: [{ tipo: 'musica', caminho }] };
+  }, apagarPasta: (p) => fs.rmSync(p, { recursive: true, force: true }) };
+  const { fluxo, enviados } = montarFluxo({
+    downloads,
+    respostaLlm: '**Título:** Tomate em vaso\n**Transcrição do áudio:** texto interno\n*Resumo do vídeo:*\nA pessoa rega todo dia.'
+  });
+  await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'pv-titulo-real', texto: 'resume esse video https://youtu.be/abc' },
+    { extendedTextMessage: { text: 'resume' } }));
+  assert.ok(enviados[0].startsWith('🎬 *Tomate em vaso*\nA pessoa rega'), enviados[0]);
+  assert.strictEqual((enviados[0].match(/Tomate em vaso/g) || []).length, 1, enviados[0]);
+  assert.ok(!/Transcrição|Resumo do vídeo/i.test(enviados[0]), enviados[0]);
+});
+
+test('video enviado sem legenda: assunto sai da fala/capa, nao vira titulo oficial', async () => {
+  const { fluxo, enviados, prompts } = montarFluxo({
+    respostaLlm: 'Assunto: Google hackeado e codigo do Gemini roubado\n\nSegundo a fala, invasores entraram com credencial de funcionario.'
+  });
+  await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'grupo-assunto', ehGrupo: true, foiChamado: true, texto: 'Jarves resume pra mim' },
+    { videoMessage: { seconds: 60, caption: '', jpegThumbnail: Buffer.from('jpg') } }));
+  assert.ok(prompts[0].includes('Assunto:'), prompts[0]);
+  assert.ok(enviados[0].startsWith('🎬 *Assunto: Google hackeado e codigo do Gemini roubado*\nSegundo a fala'), enviados[0]);
+  assert.ok(!/não fornecid|Título:/i.test(enviados[0]), enviados[0]);
+});
+
+test('video enviado com legenda e arquivo: legenda vira assunto, sem inventar titulo', async () => {
+  const { fluxo, enviados, prompts } = montarFluxo({
+    respostaLlm: 'A fala explica o incidente e o que foi levado.'
+  });
+  await fluxo.tratarResumoVideo(ctx(
+    { chatId: 'grupo-legenda', ehGrupo: true, foiChamado: true, texto: 'Jarves resume pra mim' },
+    { documentMessage: { mimetype: 'video/mp4', fileName: 'google-gemini-roubo.mp4', caption: 'Roubo de codigo do Gemini' } }));
+  assert.ok(prompts[0].includes('Roubo de codigo do Gemini'), prompts[0]);
+  assert.ok(enviados[0].startsWith('🎬 *Assunto: Roubo de codigo do Gemini*\nA fala explica'), enviados[0]);
 });

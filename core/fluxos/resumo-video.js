@@ -38,13 +38,15 @@ function criarFluxoResumoVideo(deps) {
       msg,
       duracao: Number(video.seconds || video.duration || 0),
       capa: video.jpegThumbnail ? Buffer.from(video.jpegThumbnail) : null,
-      legenda: String(video.caption || '')
+      legenda: String(video.caption || ''),
+      tituloMetadado: String(video.title || ''),
+      nomeArquivo: ''
     });
     if (m.videoMessage) return montar(m.videoMessage, msgOriginal);
     const doc = m.documentMessage;
     if (doc && (/^video\//i.test(doc.mimetype || '') ||
         /\.(mp4|mov|webm|mkv)$/i.test(doc.fileName || ''))) {
-      return { msg: msgOriginal, duracao: 0, capa: null, legenda: String(doc.caption || '') };
+      return { msg: msgOriginal, duracao: 0, capa: null, legenda: String(doc.caption || ''), tituloMetadado: String(doc.title || ''), nomeArquivo: String(doc.fileName || '') };
     }
     const citada = contextoCitada(msgOriginal);
     if (citada && citada.videoMessage) {
@@ -55,7 +57,9 @@ function criarFluxoResumoVideo(deps) {
         /\.(mp4|mov|webm|mkv)$/i.test(docCitado.fileName || ''))) {
       return {
         msg: { key: msgOriginal.key, message: citada },
-        duracao: 0, capa: null, legenda: String(docCitado.caption || '')
+        duracao: 0, capa: null, legenda: String(docCitado.caption || ''),
+        tituloMetadado: String(docCitado.title || ''),
+        nomeArquivo: String(docCitado.fileName || '')
       };
     }
     return null;
@@ -135,21 +139,76 @@ function criarFluxoResumoVideo(deps) {
   }
 
   function limparResumoVideo(texto) {
-    return limparMarkdownWhatsApp(String(texto || '').trim()
-      .replace(/^(🎬\s*)?\*?midia[-_ ]social\*?\s*\n?/i, '')
-      .replace(/^(🎬\s*)?\*?resumo do v[ií]deo\*?:?\s*\n?/i, ''));
+    const semRotulo = (linha) => linha.trim()
+      .replace(/^🎬\s*/, '').replace(/^\*+|\*+$/g, '').trim();
+    const ehCabecalhoInterno = (linha) => {
+      const l = semRotulo(linha);
+      return /^midia[-_ ]social$/i.test(l) ||
+        /^resumo do v[ií]deo(\s*\(whatsapp\))?\s*:?$/i.test(l) ||
+        /^(t[ií]tulo|descri[cç][aã]o da capa|capa do v[ií]deo(\s*\(descri[cç][aã]o\))?|transcri[cç][aã]o do [aá]udio)\s*:/i.test(l);
+    };
+    const ehCampoAusente = (linha) =>
+      /^(t[ií]tulo|descri[cç][aã]o da capa|capa do v[ií]deo(\s*\(descri[cç][aã]o\))?|transcri[cç][aã]o do [aá]udio)\s*:\s*\(?\s*n[aã]o fornecid[ao]\s*\)?\s*$/i
+        .test(semRotulo(linha));
+    const linhas = String(texto || '').trim().split('\n');
+    let inicio = 0;
+    while (inicio < linhas.length &&
+        (!linhas[inicio].trim() || ehCabecalhoInterno(linhas[inicio]))) inicio++;
+    const corpo = linhas.slice(inicio)
+      .filter((linha) => !ehCampoAusente(linha) &&
+        !/^resumo do v[ií]deo(\s*\(whatsapp\))?\s*:?$/i.test(semRotulo(linha)))
+      .join('\n');
+    return limparMarkdownWhatsApp(corpo);
+  }
+
+  // Assunto conhecido sem titulo oficial: legenda do video enviado
+  // ou nome de arquivo com sentido. Nome generico de camera/WhatsApp
+  // nao vira assunto.
+  function assuntoDoAlvo(alvo) {
+    const legenda = String((alvo && alvo.legenda) || '')
+      .replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (legenda) return legenda;
+    const nome = String((alvo && alvo.nomeArquivo) || '')
+      .replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+    if (!nome || /^(vid|img|video|whatsapp video|documento)(\s|\d|$)/i.test(nome) ||
+        !/[a-zA-ZÀ-ÿ]{3}/.test(nome)) return '';
+    return nome.slice(0, 120);
+  }
+
+  function primeiraFrase(texto) {
+    const limpo = limparMarkdownWhatsApp(String(texto || ''))
+      .replace(/\s+/g, ' ').trim();
+    if (!limpo) return '';
+    const frase = (limpo.split(/(?<=[.!?])\s+/)[0] || limpo).trim();
+    return frase.length > 90 ? frase.slice(0, 87).trim() + '...' : frase;
   }
 
   async function resumirComBase(sock, dados, msgOriginal, base) {
     const tituloLimpo = limparTituloResumo(base.titulo);
     const prompt = resumoVideo.montarPromptResumoVideo(
       { ...base, titulo: tituloLimpo });
-    const resumo = limparResumoVideo(
-      await llm.responder(prompt, '', { maxTokens: 600, semPersonalidade: true }));
-    const titulo = tituloLimpo ? '*' + tituloLimpo + '*\n' : '';
+    let bruto = String(await llm.responder(prompt, '',
+      { maxTokens: 600, semPersonalidade: true }) || '');
+    // Sem titulo oficial, o modelo abre com "Assunto: tema" derivado
+    // de legenda/fala/capa. Assunto nao e titulo: sai rotulado.
+    let assunto = '';
+    const mAssunto = bruto.match(/^\s*\*{0,2}assunto\s*:\*{0,2}\s*(.+?)\s*\n+/i);
+    if (mAssunto) {
+      assunto = limparTituloResumo(mAssunto[1]);
+      bruto = bruto.slice(mAssunto[0].length);
+    }
+    if (!tituloLimpo && !assunto) {
+      assunto = limparTituloResumo(base.assuntoBase) ||
+        primeiraFrase(base.transcricao) || primeiraFrase(base.descricaoCapa);
+    }
+    const resumo = limparResumoVideo(bruto);
+    const cabecalho = tituloLimpo ? '*' + tituloLimpo + '*\n'
+      : (assunto ? '*Assunto: ' + assunto + '*\n' : '');
     await enviarTextoEmPartes(sock, dados,
-      aplicarTravaSaidaUnica('🎬 ' + titulo + resumo + ' 🍿'), msgOriginal);
-    salvarTrocaCurta(dados, '[resumo de video] ' + (base.titulo || 'video'));
+      aplicarTravaSaidaUnica('🎬 ' + cabecalho + resumo + ' 🍿'), msgOriginal);
+    salvarTrocaCurta(dados, '[resumo de video] ' +
+      (tituloLimpo || assunto || 'video'));
   }
 
   function pegarLinkRecente(dados) {
@@ -310,6 +369,7 @@ function criarFluxoResumoVideo(deps) {
     }
     try {
       let titulo = '';
+      let assuntoBase = '';
       let buffer = null;
       let capa = alvo ? alvo.capa : null;
       let pastaDownload = '';
@@ -323,7 +383,8 @@ function criarFluxoResumoVideo(deps) {
             await concluirAmpulheta();
             return true;
           }
-          titulo = alvo.legenda.replace(/https?:\/\/\S+/g, '').trim().slice(0, 120);
+          titulo = String(alvo.tituloMetadado || '').trim().slice(0, 160);
+          assuntoBase = assuntoDoAlvo(alvo);
           buffer = await baixarBufferDocumento(sock, alvo.msg);
         } else {
           // Link: baixa so pra ouvir (nunca manda o arquivo de
@@ -353,9 +414,9 @@ function criarFluxoResumoVideo(deps) {
         }
         if (buffer.length > resumoVideo.LIMITE_BYTES_VIDEO) {
           const descricaoCapa = await descreverCapa(capa);
-          if (titulo || descricaoCapa) {
+          if (titulo || assuntoBase || descricaoCapa) {
             await resumirComBase(sock, dados, msgOriginal,
-              { titulo, transcricao: '', descricaoCapa, semFala: true });
+              { titulo, assuntoBase, transcricao: '', descricaoCapa, semFala: true });
           } else {
             await responder(sock, dados,
               'Esse video e grande demais pra eu ouvir (passa de 25 MB). Manda um trecho menor. 🙄',
@@ -375,7 +436,7 @@ function criarFluxoResumoVideo(deps) {
         buffer = null; // bruto morre aqui
         const semFala = !resumoVideo.temFala(transcricao);
         const descricaoCapa = await descreverCapa(capa); // fala + capa na base
-        if (semFala && !titulo && !descricaoCapa) {
+        if (semFala && !titulo && !assuntoBase && !descricaoCapa) {
           await responder(sock, dados,
             'Esse video nao tem fala que eu consiga ouvir e nao achei capa/titulo pra me apoiar, entao nao vou inventar do que se trata. 🙄',
             msgOriginal);
@@ -383,7 +444,7 @@ function criarFluxoResumoVideo(deps) {
           return true;
         }
         await resumirComBase(sock, dados, msgOriginal, {
-          titulo, transcricao: semFala ? '' : transcricao, descricaoCapa, semFala
+          titulo, assuntoBase, transcricao: semFala ? '' : transcricao, descricaoCapa, semFala
         });
       } finally {
         buffer = null;
