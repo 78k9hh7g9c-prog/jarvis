@@ -397,28 +397,37 @@ async function finalizarResposta(ctx) {
     // Validador deterministico contra o quadro: entidade de fundo ou
     // campo tipado trocado nao sai; cai no fato deterministico da
     // base da obra ou na recusa honesta. Log so metadados seguros.
+    // Resposta deterministica validada pula a revisao LLM; resposta
+    // revisada pelo LLM e validada de novo depois da revisao.
+    let deterministicaValidada = false;
+    const fatoDeterministico = contextoInvariantes && contextoInvariantes.baseObra
+      ? obraMod.respostaFatoObra(dados.texto, contextoInvariantes.baseObra, dados.quadro)
+      : null;
+    const validarQuadroAtual = (texto) => dados.quadro
+      ? intencao.validarSaidaQuadro(texto, dados.quadro, {
+          evidencia: contextoInvariantes && contextoInvariantes.evidencia
+        })
+      : { veredito: 'ok', motivos: [] };
     if (textoResposta && dados.quadro) {
-      const validacaoQuadro = intencao.validarSaidaQuadro(textoResposta, dados.quadro, {
-        evidencia: contextoInvariantes && contextoInvariantes.evidencia
-      });
+      const validacaoQuadro = validarQuadroAtual(textoResposta);
       console.log(intencao.formatarLogDecisao(dados.quadro, {
         fonte: (contextoInvariantes && contextoInvariantes.baseObra && contextoInvariantes.baseObra.fonte) || '-',
         campo: dados.quadro.atributoPedido || '-',
         veredito: validacaoQuadro.veredito
       }));
       if (validacaoQuadro.veredito === 'invalida') {
-        const fatoDeterministico = contextoInvariantes && contextoInvariantes.baseObra
-          ? obraMod.respostaFatoObra(dados.texto, contextoInvariantes.baseObra, dados.quadro)
-          : null;
         textoResposta = fatoDeterministico || RECUSA_FONTE;
         if (!fatoDeterministico) { dados.semBase = true; dados.comBase = false; }
       }
+      deterministicaValidada = Boolean(fatoDeterministico &&
+        textoResposta === fatoDeterministico &&
+        validarQuadroAtual(textoResposta).veredito === 'ok');
     }
     // Revisao enxuta antes do pipeline: so factual com fonte e
     // conceito que afirma fato novo (core/revisao.js decide). Falha
     // da revisao mantem a original; recusa pronta nao revisa.
     if (textoResposta && textoResposta !== RECUSA_FONTE &&
-        !contratoAtual.respostaPronta) {
+        !deterministicaValidada && !contratoAtual.respostaPronta) {
       const revisao = await revisarResposta({
         tipo: (contextoInvariantes && contextoInvariantes.pista === 'factual' &&
           contextoInvariantes.base) ? 'factual' : contratoAtual.tipo,
@@ -430,6 +439,20 @@ async function finalizarResposta(ctx) {
       textoResposta = revisao.texto;
       if (revisao.veredito === 'recusou') {
         dados.semBase = true; dados.comBase = false;
+      }
+      // Validador tambem depois da revisao LLM: revisao nao pode
+      // reintroduzir entidade de fundo/campo tipado trocado.
+      if (textoResposta && dados.quadro) {
+        const validacaoPosRevisao = validarQuadroAtual(textoResposta);
+        console.log(intencao.formatarLogDecisao(dados.quadro, {
+          fonte: (contextoInvariantes && contextoInvariantes.baseObra && contextoInvariantes.baseObra.fonte) || '-',
+          campo: dados.quadro.atributoPedido || '-',
+          veredito: validacaoPosRevisao.veredito
+        }));
+        if (validacaoPosRevisao.veredito === 'invalida') {
+          textoResposta = fatoDeterministico || RECUSA_FONTE;
+          if (!fatoDeterministico) { dados.semBase = true; dados.comBase = false; }
+        }
       }
     }
     // Pipeline unico de saida do contrato, nesta ordem e so nesta:

@@ -76,7 +76,9 @@ function extrairEntidadeAtual(texto) {
     /\bo que\s+(?:e|sao|significa|foi)\s+(?:o\s+|a\s+|um\s+|uma\s+)?(.+)$/,
     /\bsobre\s+(.+)$/,
     /\berrou\s+(.+)$/,
-    /\b(?:capital|historia|origem)\s+de\s+(.+)$/
+    /\b(?:capital|historia|origem)\s+de\s+(.+)$/,
+    /^(.+?)\s+e de quando$/,
+    /^(?:me\s+)?(?:fala|fale|conta|conte)\s+(?:de|sobre)\s+(.+)$/
   ];
   for (const re of padroes) {
     const m = t.match(re);
@@ -114,7 +116,8 @@ function detectarAtributo(t) {
   if (/\beditora\b/.test(t)) return 'editora';
   if (/\b(paginas|quantas paginas)\b/.test(t)) return 'paginasEdicao';
   if (/\b(elenco|ator|atriz|atores|personagens?)\b/.test(t)) return 'elenco';
-  if (/\b(sinopse|resenha|trama|enredo|historia)\b/.test(t)) return 'sinopse';
+  if (/\b(sinopse|resenha|trama|enredo)\b/.test(t) ||
+      /\bhistoria\s+(de|do|da|desse|dessa)\b/.test(t)) return 'sinopse';
   if (/\b(manda a letra|traduz a letra|letra (de|da|do|dessa|desse))\b/.test(t)) return 'letra';
   if (/\b(versao|atualizou|atualizacao)\b/.test(t)) return 'versao';
   if (/\b(preco|cotacao|quanto custa|quanto vale|quanto esta)\b/.test(t)) return 'preco';
@@ -244,7 +247,7 @@ function montarQuadroIntencao(texto, opcoes = {}) {
 
   let ato = 'pergunta';
   let alvo = entidadeExplicita ? 'assunto' : 'assunto';
-  let modulo = detectarModulo(t, atributoPedido, entidadeExplicita || entidadeCtx, opcoes);
+  let modulo = detectarModulo(t, atributoPedido, entidadeExplicita, opcoes);
   let relacaoContexto = 'nova';
   let motivo = 'pergunta-atual';
   let rota = modulo || 'factual';
@@ -331,8 +334,13 @@ function montarQuadroIntencao(texto, opcoes = {}) {
     alvo = modulo === 'letra' || modulo === 'download' ? 'musica'
       : modulo === 'obra' ? 'obra' : 'assunto';
     rota = modulo || 'comando';
-    const continuaContexto = Boolean((opcoes.musicaAtiva || opcoes.ultimaObra || citada) &&
-      (referencial || !entidadeExplicita));
+    // Comando generico sem referencial nao herda obra/musica/citada:
+    // so continua com referencial, entidade compativel, atributo sem
+    // assunto novo da obra citada ou modulo proprio do contexto ativo
+    // (letra/download da musica ativa).
+    const continuaContexto = Boolean(!entidadeNova &&
+      (referencial || entidadeCompativel || atributoSemAssuntoNovo ||
+       ((modulo === 'letra' || modulo === 'download') && opcoes.musicaAtiva)));
     relacaoContexto = continuaContexto ? 'continuacao'
       : citada && entidadeNova ? 'citada-fundo' : 'nova';
     motivo = continuaContexto ? 'comando-continuacao-contexto' : 'comando-explicito-atual';

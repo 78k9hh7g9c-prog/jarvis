@@ -180,25 +180,24 @@ function escolherLivroExato(pedido, candidatos, contexto = '') {
       .filter(Boolean).sort();
     const valoresPrimeira = consolidada.campos.primeiraPublicacao
       ? consolidada.campos.primeiraPublicacao.valores.map(Number).filter(Boolean) : [];
-    const divergenciaProxima = valoresPrimeira.length > 1 &&
-      (Math.max(...valoresPrimeira) - Math.min(...valoresPrimeira)) <= 5;
+    const menorPrimeira = valoresPrimeira.length
+      ? String(Math.min(...valoresPrimeira)) : '';
     const divergencias = consolidada.divergencias.map((d) => ({
-      ...d, regra: divergenciaProxima
-        ? 'divergencia-sem-escolha' : 'menor-ano-mesma-obra-autor'
+      ...d, regra: 'divergencia-mencionada-menor-ano-mesma-obra-autor'
     }));
     if (!divergencias.length && anosEdicao.length <= 1) return escolhido;
     return blocoObra({
       fonte: escolhido.fonte, titulo: escolhido.titulo,
       tipoEncontrado: escolhido.tipoEncontrado,
       titulosAlternativos: escolhido.titulosAlternativos,
-      anos: divergenciaProxima ? '' : escolhido.evidencia.primeiraPublicacao,
+      anos: menorPrimeira || escolhido.evidencia.primeiraPublicacao,
       generos: escolhido.generos, sinopse: escolhido.sinopse,
       elenco: escolhido.elenco, link: escolhido.linksPermitidos[0] || '',
       autor: escolhido.autor, editora: escolhido.editora,
       paginas: escolhido.paginas,
       evidencia: {
         ...escolhido.evidencia,
-        primeiraPublicacao: divergenciaProxima ? '' : escolhido.evidencia.primeiraPublicacao,
+        primeiraPublicacao: menorPrimeira || escolhido.evidencia.primeiraPublicacao,
         anoEdicao: anosEdicao.length ? anosEdicao[anosEdicao.length - 1] : '',
         divergencias
       }

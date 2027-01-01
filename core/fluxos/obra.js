@@ -224,7 +224,8 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
   const contextoFotoFala = obraMod.montarContextoFotoFala({
     descricaoFoto,
     texto,
-    textoCitado: dados.textoCitado,
+    // Citada-fundo (entidade atual nova) nao entra no prompt da obra.
+    textoCitado: quadroObra && !quadroObra.contextoAutorizado ? '' : dados.textoCitado,
     contextoConversa: montarContextoMemoria(dados, { tipo: 'factual' }).contexto
   });
   const prompt = obraMod.montarPromptObra({

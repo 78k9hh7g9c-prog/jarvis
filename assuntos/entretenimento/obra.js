@@ -283,10 +283,13 @@ function respostaFatoObra(texto, base, quadro = null) {
   const atributo = (quadro && quadro.atributoPedido) || '';
   const divergenciaPrimeira = (ev.divergencias || [])
     .find((d) => d.campo === 'primeiraPublicacao');
-  if (divergenciaPrimeira && !ev.primeiraPublicacao &&
+  if (divergenciaPrimeira &&
       (atributo === 'primeiraPublicacao' || !atributo ||
       /\b(ano|quando|publicado|publicada|publicacao|lancamento)\b/.test(t))) {
-    return aplicarEmojiObra(`As fontes divergem sobre a primeira publicação de ${titulo}: ${(divergenciaPrimeira.valores || []).join(' x ')}. Não vou escolher um ano em silêncio nem chamar o outro de edição.`);
+    const valores = (divergenciaPrimeira.valores || []).join(' x ');
+    return aplicarEmojiObra(ev.primeiraPublicacao
+      ? `${titulo} foi publicado originalmente em ${ev.primeiraPublicacao} (primeira publicação) segundo a fonte (${fonte}); as fontes divergem nesse campo (${valores}), então registro a divergência em vez de escolher em silêncio ou chamar o outro ano de edição.`
+      : `As fontes divergem sobre a primeira publicação de ${titulo}: ${valores}. Não vou escolher um ano em silêncio nem chamar o outro de edição.`);
   }
   if (atributo === 'elenco' || /\b(elenco|ator|atriz|atores|quem faz|quem interpreta|personagem|personagens)\b/.test(t)) {
     return (base.elenco && base.elenco.length)

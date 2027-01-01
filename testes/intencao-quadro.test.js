@@ -402,7 +402,7 @@ test('sonda 5: divergencia 1965x1966 nao vira edicao nem some; homonimo sem auto
   const obra = await ent.buscarObra({ titulo: 'Duna', tipo: 'livro' },
     { fetchImpl: fetchDivergente, log: () => {} });
   assert.notStrictEqual(obra.evidencia.anoEdicao, '1966');
-  assert.strictEqual(obra.evidencia.primeiraPublicacao, '');
+  assert.strictEqual(obra.evidencia.primeiraPublicacao, '1965');
   const resposta = ent.respostaFatoObra('Quando foi publicado o livro Duna?', obra);
   assert.match(resposta, /diverg/i);
   assert.match(resposta, /1965/);
@@ -504,4 +504,76 @@ test('residual item1: atributo sem entidade nova + citada/ultimaObra continua ob
     assert.strictEqual(q.contextoAutorizado, false, frase);
     assert.notStrictEqual(q.entidadeAtual, 'duna', frase);
   }
+});
+
+test('revisao: comando generico nao herda obra; comando referencial continua', () => {
+  for (const frase of ['manda um poema', 'cria uma historia', 'faz um resumo', 'explica fotossintese']) {
+    const q = intencao.montarQuadroIntencao(frase, contextoDuna);
+    assert.strictEqual(q.ato, 'comando', frase + ' ' + JSON.stringify(q));
+    assert.strictEqual(q.contextoAutorizado, false, frase);
+    assert.notStrictEqual(q.entidadeAtual, 'duna', frase);
+    assert.notStrictEqual(q.modulo, 'obra', frase);
+  }
+  const letra = intencao.montarQuadroIntencao('manda a letra', {
+    musicaAtiva: { titulo: 'Amor Traumatizado' }
+  });
+  assert.strictEqual(letra.modulo, 'letra');
+  assert.strictEqual(letra.contextoAutorizado, true);
+  const explica = intencao.montarQuadroIntencao('explica isso', contextoDuna);
+  assert.strictEqual(explica.contextoAutorizado, true);
+  assert.strictEqual(explica.entidadeAtual, 'duna');
+});
+
+test('revisao: variantes Harry Potter serie/filme/livro/autor resetam citada', () => {
+  const casos = [
+    ['quando foi publicada a serie harry potter?', 'primeiraPublicacao', 'livro'],
+    ['quando estreou o filme harry potter?', 'estreia', 'filme'],
+    ['quem escreveu o livro harry potter?', 'autor', 'livro'],
+    ['qual o autor de harry potter?', 'autor', 'livro'],
+    ['quantas temporadas tem a serie harry potter?', 'periodoSerie', 'serie'],
+    ['sinopse do filme harry potter', 'sinopse', 'filme'],
+    ['harry potter e de quando?', 'data', null],
+    ['me fala de harry potter', '', null]
+  ];
+  for (const [frase, atributo, tipo] of casos) {
+    const q = intencao.montarQuadroIntencao(frase, contextoDuna);
+    assert.strictEqual(q.entidadeAtual, 'harry potter', frase + ' ' + JSON.stringify(q));
+    assert.strictEqual(q.relacaoContexto, 'citada-fundo', frase);
+    assert.strictEqual(q.contextoAutorizado, false, frase);
+    if (atributo) assert.strictEqual(q.atributoPedido, atributo, frase);
+    const obra = ent.montarConsultaObra({
+      texto: frase, textoCitado: citadaDuna,
+      tituloContexto: 'Duna', tipoContexto: 'livro', quadro: q
+    });
+    assert.strictEqual(obra.titulo, 'harry potter', frase);
+    if (tipo) assert.strictEqual(obra.tipo, tipo, frase);
+    assert.doesNotMatch(obra.consulta, /duna/i, frase);
+  }
+});
+
+test('revisao: citada-fundo nao entra no prompt da obra', () => {
+  const fluxoObra = fs.readFileSync(path.join(__dirname, '..', 'core', 'fluxos', 'obra.js'), 'utf8');
+  assert.match(fluxoObra, /textoCitado:\s*quadroObra && !quadroObra\.contextoAutorizado \? '' : dados\.textoCitado/);
+});
+
+test('revisao: validador apos revisao LLM e deterministica validada pula revisao', () => {
+  const conversa = fs.readFileSync(path.join(__dirname, '..', 'core', 'fluxos', 'conversa.js'), 'utf8');
+  const iRevisao = conversa.indexOf('await revisarResposta');
+  const iValidadorDepois = conversa.indexOf('validarQuadroAtual(textoResposta)', iRevisao);
+  assert.ok(iRevisao > 0 && iValidadorDepois > iRevisao, 'validador depois da revisao');
+  assert.match(conversa, /deterministicaValidada/);
+  assert.match(conversa, /!deterministicaValidada/);
+});
+
+test('revisao: divergencia distante nao e escolha silenciosa', async () => {
+  const fetchMock = async () => resp({ docs: [
+    { title: 'DUNA', alternative_title: ['Duna'], first_publish_year: 2015, publish_year: [2015], author_name: ['Frank Herbert'] },
+    { title: 'Dune', alternative_title: ['Duna'], first_publish_year: 1965, publish_year: [1965, 2010], author_name: ['Frank Herbert'] }
+  ] });
+  const obra = await ent.buscarObra({ titulo: 'Duna', tipo: 'livro' },
+    { fetchImpl: fetchMock, log: () => {} });
+  const resposta = ent.respostaFatoObra('Quando foi publicado o livro Duna?', obra);
+  assert.match(resposta, /1965/);
+  assert.match(resposta, /diverg/i, resposta);
+  assert.match(resposta, /2015/, resposta);
 });

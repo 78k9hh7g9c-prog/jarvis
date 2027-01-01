@@ -100,7 +100,8 @@ test('livro: primeira publicacao vence edicao/traducao posterior do mesmo autor'
   const obra = await ent.buscarObra({ titulo: 'Duna', tipo: 'livro' }, { fetchImpl: fetchMock, log: () => {} });
   assert.strictEqual(String(obra.anos), '1965');
   assert.match(ent.respostaFatoObra('Quando foi publicado o livro Duna?', obra), /primeira publicação.*1965|1965/);
-  assert.doesNotMatch(ent.respostaFatoObra('Quando foi publicado o livro Duna?', obra), /2015/);
+  assert.match(ent.respostaFatoObra('Quando foi publicado o livro Duna?', obra), /diverg/i);
+  assert.match(ent.respostaFatoObra('Quando foi publicado o livro Duna?', obra), /2015/);
 });
 
 test('serie de livros ambigua: responde primeiro livro e esclarece', async () => {
