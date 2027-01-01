@@ -24,6 +24,11 @@ function enriquecerConsultaComContexto(textoAtual, dados, historicoCurto) {
   const atual = String(textoAtual || '').trim(); // Texto atual da pergunta
   if (!atual) return ''; // Sem consulta
 
+  // Quadro unico: contexto antigo so enriquece em continuacao/
+  // citada-alvo/meta-citada. Entidade explicita atual (citada-fundo
+  // ou nova) busca so a pergunta atual, sem herdar entidade/autor/ano.
+  const quadro = dados && dados.quadro;
+  if (quadro && !quadro.contextoAutorizado) return atual;
   const citado = String((dados && dados.textoCitado) || '').trim(); // Texto citado na mensagem atual
   const contextoAnterior = extrairTextoRecenteCurta(historicoCurto); // Contexto recente da memoria curta
   const apoio = citado || contextoAnterior; // Prioriza texto citado e usa memoria curta como apoio
@@ -40,7 +45,9 @@ function enriquecerConsultaComContexto(textoAtual, dados, historicoCurto) {
   // do fio ("praias") + estilo atual, senao busca so o estilo.
   const continuacaoRecomendacao = Boolean(dados && dados.contrato &&
     dados.contrato.recomendacao && dados.contrato.continuacao);
-  const pareceSeguimento = continuacaoRecomendacao || palavras.length <= 4
+  const pareceSeguimento = continuacaoRecomendacao ||
+    (quadro && quadro.contextoAutorizado && quadro.ato === 'continuacao') ||
+    palavras.length <= 4
     || /\b(e por que|por que|porque|e o que|e como|e onde|e quando|qual o motivo|disso|isso|ele|ela|eles|elas|esse|essa)\b/i.test(atual); // Identifica pergunta curta ou referencial
   if (!pareceSeguimento) return atual; // Mantem consulta direta quando ja e autossuficiente
 

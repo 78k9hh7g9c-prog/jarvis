@@ -23,7 +23,7 @@ test('ironia/provocacao atual: deboche curto, sem tarefa explicita', () => {
 
 test('orquestrador: provocacao vence pendente de musica e audio citado', () => {
   const orq = fs.readFileSync(path.join(__dirname, '..', 'core', 'orquestrador.js'), 'utf8');
-  const iProv = orq.indexOf('ehProvocacaoIronica(dados.texto)');
+  const iProv = orq.indexOf("quadro.ato === 'provocacao'");
   assert.ok(iProv > 0);
   assert.ok(iProv < orq.indexOf('tratarPendentesDownload(ctx)'));
   assert.ok(iProv < orq.indexOf('dados.temAudioCitado'));

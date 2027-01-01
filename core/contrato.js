@@ -33,6 +33,7 @@
 //   proprio; o contrato so reconhece e nao deixa outro contexto roubar.
 
 const pistas = require('./pistas');
+const intencao = require('./intencao'); // Quadro unico anterior aos modulos
 const assuntos = require('../assuntos'); // Pastas de assuntos: fonte oficial/precisao por tema
 
 const { semVocativo } = pistas;
@@ -160,6 +161,7 @@ function montarContrato(tipo, extras = {}) {
     conta: extras.conta || null,
     respostaPronta: extras.respostaPronta || '',
     motivo: extras.motivo || tipo,
+    quadro: extras.quadro || null,
     orcamento
   };
 }
@@ -171,16 +173,29 @@ function montarContrato(tipo, extras = {}) {
 // oficial mesmo em conceito/continuacao (citada antiga so diz o
 // assunto, nao e verdade; pacote/termo desatualizado se corrige).
 function classificarContrato(texto, opcoes = {}) {
-  const contrato = classificarContratoInterno(texto, opcoes);
+  // Quadro unico: quem chama (orquestrador) ja montou com todo o
+  // estado; sem ele, monta aqui com o contexto recebido. Contrato
+  // consome o quadro, nao reinterpreta provocacao/meta/entidade.
+  const quadro = opcoes.quadro || intencao.montarQuadroIntencao(texto, opcoes);
+  const opcoesQuadro = { ...opcoes, quadro };
+  const contrato = classificarContratoInterno(texto, opcoesQuadro);
+  contrato.quadro = quadro;
   const fio = opcoes.fioPV || null;
   // Roteamento por codigo na entrada: mensagem atual + citada + fio
   // PV (continuacao herda a pasta do fio) + foto/contexto decidem a
   // pasta antes de busca generica/modelo. Sem pasta: factual geral.
+  const contextoAutorizado = quadro.contextoAutorizado;
   const fonteOficial = assuntos.detectarAssunto(texto, {
-    citada: [opcoes.textoCitado || (fio && fio.citada) || '',
-      opcoes.contextoFoto || ''].filter(Boolean).join('\n'),
-    assunto: (fio && fio.assunto) ||
-      (opcoes.assuntoAtivo && opcoes.assuntoAtivo.assunto) || ''
+    citada: contextoAutorizado
+      ? [opcoes.textoCitado || (fio && fio.citada) || '',
+        opcoes.contextoFoto || ''].filter(Boolean).join('\n')
+      : (opcoes.contextoFoto || ''),
+    assunto: contextoAutorizado
+      ? ((fio && fio.assunto) ||
+        (opcoes.assuntoAtivo && opcoes.assuntoAtivo.assunto) || '')
+      : '',
+    fotoAtual: opcoes.contextoFoto || '',
+    quadro
   });
   // Generico/matematica/modulo com dono proprio nao consultam pasta.
   // Hipotese conceitual tambem nao: raciocinio sem busca, sem fonte
@@ -206,6 +221,32 @@ function classificarContratoInterno(texto, opcoes = {}) {
   const contextoForte = Boolean((opcoes.assuntoAtivo && opcoes.assuntoAtivo.assunto) ||
     String(opcoes.textoCitado || '').trim());
   const temContexto = contextoForte || janela.length > 0;
+  const quadro = opcoes.quadro || null;
+  // Provocacao/meta do quadro vencem modulo/contexto: leve curto,
+  // sem fonte e sem herdar citada/musica/obra.
+  if (quadro && quadro.ato === 'provocacao') {
+    const c = montarContrato('leve', {
+      explicito: true, detalhado: false, motivo: 'provocacao-dirigida', quadro,
+      respostaPronta: pistas.respostaProvocacaoIronica(bruto, { ehGrupo: opcoes.ehGrupo, quadro })
+    });
+    c.orcamento = quadro.orcamento;
+    c.exigeFonte = false;
+    return c;
+  }
+  if (quadro && quadro.ato === 'meta') {
+    const c = montarContrato(quadro.motivo === 'meta-memoria' ? 'memoria' : 'leve', {
+      explicito: true, detalhado: false,
+      motivo: quadro.motivo === 'meta-comentario-citado' ? 'meta-conversa' : quadro.motivo, quadro
+    });
+    c.orcamento = quadro.orcamento;
+    c.exigeFonte = false;
+    return c;
+  }
+  if (quadro && quadro.ato === 'correcao' && quadro.exigeFonte) {
+    return montarContrato('factual', {
+      explicito: true, detalhado, motivo: quadro.motivo, quadro
+    });
+  }
 
   // 1) Matematica deterministica (motor local, sem eval): zero token,
   // vence qualquer contexto. Integral polinomial, equacao simples,
@@ -304,6 +345,22 @@ function classificarContratoInterno(texto, opcoes = {}) {
   if (RE_ASSUNTO_NOMEADO.test(t) && !RE_ATUAL.test(t)) {
     return montarContrato('conceito', {
       explicito: true, detalhado, formato: 'texto', motivo: 'assunto-nomeado'
+    });
+  }
+  // 5b3) Quadro: continuacao autorizada de obra e factual com fonte;
+  // comando de modulo conhecido nao e roubado por contexto ativo.
+  if (quadro && quadro.ato === 'continuacao' && quadro.modulo === 'obra') {
+    return montarContrato('factual', {
+      explicito: false, detalhado, continuacao: true, incerto: false,
+      motivo: quadro.motivo, quadro
+    });
+  }
+  if (quadro && quadro.ato === 'comando' &&
+      ['financeiro', 'obra', 'download', 'letra', 'resumo', 'audio', 'video'].includes(quadro.modulo)) {
+    return montarContrato('modulo', {
+      explicito: true, detalhado, modulo: quadro.modulo,
+      continuacao: quadro.relacaoContexto === 'continuacao',
+      motivo: quadro.motivo, quadro
     });
   }
   // 5c) Continuacao referencial com contexto forte herda o assunto

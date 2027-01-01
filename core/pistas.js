@@ -14,6 +14,7 @@
 const { normalizarFrase, semVocativo, NOME_BOT_COM_DIGITOS, palavrasChave, ehPerguntaClassificacao } = require('./texto'); // Familia normalizar + nome do bot moram em core/texto.js
 const { ehIdentidadePropria } = require('./regras/identidade'); // Predicado de identidade mora em regras/identidade.js
 const { DEBOCHE, EMOJI_PV, RECUSA_FONTE } = require('./conversa/mensagens'); // Mensagens prontas num lugar so
+const intencao = require('./intencao'); // Quadro unico: pistas consomem, nao reinterpretam
 
 const GENERICO = [
   /^(oi|ola|opa|eai|e ai|hey|alo|salve|fala ai|fala)( tudo bem| blz| beleza| de boa)?$/,
@@ -83,6 +84,26 @@ function classificarPista(texto, opcoes = {}) {
   const t = semVocativo(bruto);
   const detalhado = ehDetalhado(bruto, opcoes);
   const citadaNorm = normalizarFrase(opcoes.textoCitado || '');
+  // Quadro unico manda: provocacao/meta nao herdam citada/assunto;
+  // entidade atual nova e factual; continuacao autorizada herda.
+  const quadro = opcoes.quadro || null;
+  if (quadro) {
+    if (quadro.ato === 'provocacao') {
+      return { pista: 'leve', incerto: false, detalhado: false, motivo: 'provocacao-dirigida' };
+    }
+    if (quadro.ato === 'meta') {
+      return { pista: 'leve', incerto: false, detalhado: false, motivo: quadro.motivo || 'meta' };
+    }
+    if (quadro.ato === 'correcao') {
+      return { pista: quadro.exigeFonte ? 'factual' : 'leve', incerto: false, detalhado, motivo: quadro.motivo || 'correcao' };
+    }
+    if (quadro.relacaoContexto === 'citada-fundo' || quadro.relacaoContexto === 'nova') {
+      if (quadro.exigeFonte) return { pista: 'factual', incerto: false, detalhado, motivo: quadro.motivo || 'entidade-atual' };
+    }
+    if (quadro.ato === 'continuacao' && quadro.exigeFonte) {
+      return { pista: 'factual', incerto: false, detalhado, motivo: 'continuacao-autorizada' };
+    }
+  }
   if (citadaNorm && t.split(/\s+/).filter(Boolean).length <= 4 &&
       FACTUAL.some((re) => re.test(citadaNorm))) {
     return { pista: 'factual', incerto: false, detalhado, motivo: 'citada-factual' };
@@ -147,24 +168,20 @@ const RESPOSTAS_GENERICAS = {
 // resposta curta de deboche, zero token, sem textao e sem prefixo de
 // audio falho. Tarefa explicita na mesma frase nao e provocacao.
 const RE_TAREFA_EXPLICITA = /\b(resume|resumir|traduz|traduzir|transcreve|transcrever|baixa|baixar|download|letra|explica|explicar|pesquisa|pesquisar|busca|buscar|quando|qual|quais|quem|onde|quant[oa]s?|agenda|agendar|gera|gerar|manda|envia|leia|ler)\b/;
-const RE_PROVOCACAO = [
-  /^(aham|uhum|sei|claro|obvio|logico)(,?\s+(sei|claro|g[êe]nio|ne|né))?[.!…]*$/,
-  /\b(que|muito|tao|tão)\s+(inteligente|esperto|genio|gênio|sabio|sábio)\b[^?]*\b(voce|vc|tu|ne|né|mesmo)\b/,
-  /\b(voce|vc|tu)\s+(e|é)\s+(muito\s+)?(inteligente|esperto|genio|gênio|burro|idiota|otario|otário)\b/,
-  /\bsabe\s+(muito|tudo|demais)\b/,
-  /^grande coisa[.!…]*$/,
-  /\bparabens\b[^?]*\b(acertou uma|finalmente|ate que enfim|conseguiu uma)\b/,
-  /^(fdp|filho da puta|vai se foder|cala a boca|seu burro|idiota|otario|otário|imbecil|palhaco|palhaço)[.!…]*$/,
-  /\b(genio|gênio)\b[^?]*\b(kkk+|haha+|ne|né)\b/
-];
-function ehProvocacaoIronica(texto) {
+function ehProvocacaoIronica(texto, opcoes = {}) {
+  if (opcoes.quadro) return opcoes.quadro.ato === 'provocacao';
   const t = semVocativo(texto);
-  if (!t || t.split(/\s+/).length > 10 || RE_TAREFA_EXPLICITA.test(t)) return false;
-  return RE_PROVOCACAO.some((re) => re.test(t));
+  if (!t || t.split(/\s+/).length > 12) return false;
+  if (RE_TAREFA_EXPLICITA.test(t)) return false;
+  // Fonte unica: intencao.ehProvocacaoDirigida (direcao real, sem
+  // tautologia de terceira pessoa, confirmacao pendente nao e ironia).
+  return intencao.ehProvocacaoDirigida(texto, opcoes);
 }
 function respostaProvocacaoIronica(texto, opcoes = {}) {
   const t = semVocativo(texto);
   const base = /parabens/.test(t) ? 'Obrigado, foi difícil.'
+    : /lento|devagar|demorando/.test(t) ? 'Lento eu? Tá, essa doeu.'
+    : /por que.*burro/.test(t) ? 'Porque hoje eu acordei inspirado.'
     : /fdp|filho da puta|vai se foder|cala a boca|burro|idiota|otario|imbecil|palhaco/.test(t)
       ? 'Calma, respira.'
       : /grande coisa/.test(t) ? 'Pois é, enorme.'

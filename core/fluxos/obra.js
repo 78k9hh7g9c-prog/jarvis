@@ -4,13 +4,16 @@
 function criarFluxoObra(deps) {
   const { obraMod, llm, textoUtil, financeiro, chavePendente, EXPIRACAO_DOWNLOAD_MS, prepararBaseFactual, montarContextoMemoria, curta, memoriaSegura } = deps;
   const ultimasConsultasFinanceiras = new Map(); // Fonte/data da ultima consulta por chat+remetente (RAM, 5h)
-  return { registrarUltimaObra, pegarUltimaObra, registrarConsultaFinanceira, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, responderDatasFontesCitada, responderSinopseObra, ehPedidoPesquisaDeNovo, recuperarPerguntaOriginal, perguntaOriginalDaJanela };
+  return { registrarUltimaObra, pegarUltimaObra, limparUltimaObra, registrarConsultaFinanceira, ehPerguntaDatasFontes, extrairDatasFontesDaCitada, responderDatasFontesCitada, responderMetaCitada, responderSinopseObra, ehPedidoPesquisaDeNovo, recuperarPerguntaOriginal, perguntaOriginalDaJanela };
 
 function registrarUltimaObra(dados, obra) {
   if (dados) obraMod.registrarUltimaObra(chavePendente(dados), obra);
 }
 function pegarUltimaObra(dados) {
   return dados ? obraMod.pegarUltimaObra(chavePendente(dados)) : null;
+}
+function limparUltimaObra(dados) {
+  if (dados && obraMod.limparUltimaObra) obraMod.limparUltimaObra(chavePendente(dados));
 }
 
 function registrarConsultaFinanceira(dados, consulta) {
@@ -98,7 +101,7 @@ function extrairDatasFontesDaCitada(textoCitado) {
     ...(texto.match(/\b(?:hoje|ontem)\s*(?:as|às)\s*\d{1,2}h\d{2}/gi) || []),
     ...(texto.match(/\b\d{1,2}\s+de\s+(?:janeiro|fevereiro|marco|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+\d{4})?/gi) || [])
   ])];
-  const fontes = ['AwesomeAPI', 'Banco Central', 'BCB', 'PTAX', 'brapi', 'Twelve Data', 'CoinGecko', 'TVMaze', 'AniList', 'TMDB', 'Wikipedia']
+  const fontes = ['AwesomeAPI', 'Banco Central', 'BCB', 'PTAX', 'brapi', 'Twelve Data', 'CoinGecko', 'TVMaze', 'AniList', 'TMDB', 'Open Library', 'Google Books', 'Wikipedia']
     .filter((f) => texto.toLowerCase().includes(f.toLowerCase()));
   return { datas, fontes };
 }
@@ -131,14 +134,33 @@ async function responderDatasFontesCitada(dados) {
     'Se quiser, consulto o assunto dela de novo agora e te passo com fonte e data/hora. 📈';
 }
 
+// Meta sobre a resposta citada (fontes/datas da pesquisa): responde
+// pela proveniencia da citada/consulta guardada, sem nova busca e
+// sem herdar entidade da citada como pergunta nova.
+async function responderMetaCitada(dados) {
+  const citada = String(dados.textoCitado || '');
+  const ehFinanceira = /AwesomeAPI|Banco Central|PTAX|brapi|Twelve Data|CoinGecko|dólar|dolar|💰/i.test(citada);
+  if (ehFinanceira) return responderDatasFontesCitada(dados);
+  const { datas, fontes } = extrairDatasFontesDaCitada(citada);
+  if (fontes.length || datas.length) {
+    return 'Na mensagem citada, ' +
+      (fontes.length ? 'a fonte é ' + fontes.join(', ') : 'não aparece a fonte') +
+      (datas.length ? ' e a data que aparece é ' + datas.join('; ') + '.' : '; não aparece data/hora da consulta.') +
+      ' 🙄';
+  }
+  return 'Na mensagem citada não veio fonte nem data da pesquisa, então não vou inventar uma. 🙄';
+}
+
 // Sinopse com base: busca factual antes de responder; sem base, honesto.
-async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContexto, tipoContexto, baseGuardada, continuacao, instrucaoLinguagem }) {
+async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContexto, tipoContexto, baseGuardada, continuacao, instrucaoLinguagem, quadro = null }) {
+  const quadroObra = quadro || dados.quadro || null;
   const { titulo, tipo, consulta } = obraMod.montarConsultaObra({
     texto,
     descricaoFoto,
     textoCitado: dados.textoCitado,
-    tituloContexto,
-    tipoContexto
+    tituloContexto: quadroObra && !quadroObra.contextoAutorizado ? '' : tituloContexto,
+    tipoContexto: quadroObra && !quadroObra.contextoAutorizado ? '' : tipoContexto,
+    quadro: quadroObra
   });
   if (!consulta) {
     return { textoResposta: obraMod.respostaSemBaseObra('', tipo), contextoInvariantes: { semBase: false, contradicoes: [], linksPermitidos: [], obra: true } };
@@ -148,7 +170,9 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
   // busca factual anti-invencao (Wikipedia na cadeia).
   let baseFactual = await obraMod.buscarObra({
     titulo, tipo,
-    contexto: [descricaoFoto, dados.textoCitado, texto].filter(Boolean).join('\n')
+    contexto: [descricaoFoto,
+      quadroObra && !quadroObra.contextoAutorizado ? '' : dados.textoCitado,
+      texto].filter(Boolean).join('\n')
   });
   if (!obraMod.temBaseObra(baseFactual)) {
     // Fallback generico so com trecho da obra do titulo exato: busca que
@@ -185,13 +209,15 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
   });
   // Fato direto (elenco/anos/temporadas/nota/plataforma) sai da base,
   // deterministicamente, sem LLM completar.
-  const fato = obraMod.respostaFatoObra(texto, baseFactual);
+  const fato = obraMod.respostaFatoObra(texto, baseFactual, quadroObra);
   if (fato) {
     return {
       textoResposta: fato,
       contextoInvariantes: {
         semBase: false, contradicoes: baseFactual.contradicoes,
-        linksPermitidos: baseFactual.linksPermitidos, obra: true, base: baseFactual.blocoRefinado || ''
+        linksPermitidos: baseFactual.linksPermitidos, obra: true,
+        base: baseFactual.blocoRefinado || '', evidencia: baseFactual.evidencia || null,
+        baseObra: baseFactual
       }
     };
   }
@@ -215,7 +241,9 @@ async function responderSinopseObra({ dados, texto, descricaoFoto, tituloContext
       contradicoes: baseFactual.contradicoes,
       linksPermitidos: baseFactual.linksPermitidos,
       obra: true,
-      base: baseFactual.blocoRefinado || ''
+      base: baseFactual.blocoRefinado || '',
+      evidencia: baseFactual.evidencia || null,
+      baseObra: baseFactual
     }
   };
 }

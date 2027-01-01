@@ -148,10 +148,17 @@ const PALAVRAS_PEDIDO = new Set([
 
 // Consulta factual da obra: titulo da foto vence a palavra do pedido
 // ("feliz" citando o poster de Happy! busca Happy!, nao uma obra "Feliz").
-function montarConsultaObra({ texto = '', descricaoFoto = '', textoCitado = '', tituloContexto = '', tipoContexto = '' } = {}) {
+function montarConsultaObra({ texto = '', descricaoFoto = '', textoCitado = '', tituloContexto = '', tipoContexto = '', quadro = null } = {}) {
   const tituloFoto = extrairTituloDaFoto(descricaoFoto);
-  const explicito = tituloExplicitoFato(texto);
-  const contexto = String(tituloContexto || '').trim();
+  const explicito = (quadro && quadro.entidadeAtual &&
+      !quadro.contextoAutorizado)
+    ? limparPedido(quadro.entidadeAtual)
+    : tituloExplicitoFato(texto);
+  // Quadro sem autorizacao: citada/ultima obra sao fundo e nao
+  // fornecem titulo, tipo nem consulta.
+  const contexto = quadro && !quadro.contextoAutorizado
+    ? ''
+    : String(tituloContexto || (quadro && quadro.entidadeAtual) || '').trim();
   const mesmoContexto = explicito && contexto &&
     (explicito === limparPedido(contexto) ||
      (' ' + explicito + ' ').includes(' ' + limparPedido(contexto) + ' ') ||
@@ -163,13 +170,15 @@ function montarConsultaObra({ texto = '', descricaoFoto = '', textoCitado = '', 
     : /\banime\b/.test(limparPedido(texto)) ? 'anime'
     : /\bmanga\b/.test(limparPedido(texto)) ? 'manga'
     : /\bserie\b/.test(limparPedido(texto)) ? 'serie'
-    : (explicito && !mesmoContexto ? 'serie' : (tipoContexto || 'serie'));
+    : (explicito && !mesmoContexto ? 'serie' : ((quadro && !quadro.contextoAutorizado) ? 'serie' : (tipoContexto || 'serie')));
   if (titulo) {
     return { titulo, tipo, consulta: tipo === 'livro' ? `${titulo} livro primeira publicacao ano autor editora` : `${titulo} ${tipo} sinopse elenco anos temporadas` };
   }
   const termos = termosTituloExplicito(texto).length
     ? termosTituloExplicito(texto)
-    : limparPedido(textoCitado).split(' ').filter((p) => p && !PALAVRAS_PEDIDO.has(p));
+    : (quadro && !quadro.contextoAutorizado)
+      ? []
+      : limparPedido(textoCitado).split(' ').filter((p) => p && !PALAVRAS_PEDIDO.has(p));
   if (!termos.length) return { titulo: '', tipo, consulta: '' };
   const nome = termos.join(' ');
   return { titulo: nome, tipo, consulta: tipo === 'livro' ? `${nome} livro primeira publicacao ano autor editora` : `${nome} ${tipo} sinopse elenco anos temporadas` };
@@ -208,6 +217,7 @@ function montarPromptObra({ texto = '', titulo = '', descricaoFoto = '', context
     'Sinopse em portugues brasileiro: traduza e resuma a sinopse da fonte com suas palavras, nunca cole o texto em ingles da fonte.',
     'Nao invente elenco, personagens, trama, anos, temporadas nem onde assistir: o que nao estiver no material, diga que nao confirmou.',
     tipoPedido === 'livro' || tipoEncontrado === 'livro' ? instrucaoLivros() : '',
+    'Evidencia tipada: primeira publicacao, ano de edicao, ano de traducao, estreia, periodo da serie, primeiro volume, autor, editora e paginas da edicao sao campos diferentes. Ano de edicao (ex.: Google Books publishedDate) nunca vira primeira publicacao sem corroboracao. Divergencia no mesmo campo nao se escolhe em silencio: diga que as fontes divergem ou que nao confirmou.',
     titulo ? `\nObra identificada: ${titulo}` : '',
     contextoFotoFala ? `\nContexto foto + fala:\n${contextoFotoFala}` : (descricaoFoto ? `\nDescricao da foto citada/mandada:\n${envolverDadoExterno('descricao-foto', String(descricaoFoto).slice(0, 1200))}` : ''),
     `\nPedido: ${texto}`,
@@ -252,16 +262,35 @@ function filtrarBaseFactualPorTitulo(base, titulo) {
   };
 }
 
-// Fato direto sai deterministicamente da base, sem LLM completar:
-// elenco/anos/temporadas/nota/plataforma so se a fonte trouxe.
-function respostaFatoObra(texto, base) {
+// Fato direto sai deterministicamente da base tipada, sem LLM
+// completar: cada atributo le o seu campo da evidencia. Ano de
+// edicao nao responde primeira publicacao; estreia nao e periodo.
+function respostaFatoObra(texto, base, quadro = null) {
   if (!base) return null;
   const t = limparPedido(texto);
   const titulo = base.titulo || 'essa obra';
+  const fonte = base.fonte || 'fonte da obra';
+  const ev = base.evidencia || {
+    primeiraPublicacao: base.tipoEncontrado === 'livro' ? (base.anos || '') : '',
+    anoEdicao: '', anoTraducao: '',
+    estreia: base.tipoEncontrado !== 'livro' ? String(base.anos || '').slice(0, 4) : '',
+    periodoSerie: base.tipoEncontrado === 'serie' ? (base.anos || '') : '',
+    primeiroVolume: base.primeiroDaSerie ? titulo : '',
+    autor: base.autor || '', editora: base.editora || '',
+    paginasEdicao: base.paginas || 0, divergencias: []
+  };
   const naoConfirmado = (o) => `🎬 Não confirmei ${o} de ${titulo} na fonte agora, então não vou inventar. 🍿`;
-  if (/\b(elenco|ator|atriz|atores|quem faz|quem interpreta|personagem|personagens)\b/.test(t)) {
+  const atributo = (quadro && quadro.atributoPedido) || '';
+  const divergenciaPrimeira = (ev.divergencias || [])
+    .find((d) => d.campo === 'primeiraPublicacao');
+  if (divergenciaPrimeira && !ev.primeiraPublicacao &&
+      (atributo === 'primeiraPublicacao' || !atributo ||
+      /\b(ano|quando|publicado|publicada|publicacao|lancamento)\b/.test(t))) {
+    return aplicarEmojiObra(`As fontes divergem sobre a primeira publicação de ${titulo}: ${(divergenciaPrimeira.valores || []).join(' x ')}. Não vou escolher um ano em silêncio nem chamar o outro de edição.`);
+  }
+  if (atributo === 'elenco' || /\b(elenco|ator|atriz|atores|quem faz|quem interpreta|personagem|personagens)\b/.test(t)) {
     return (base.elenco && base.elenco.length)
-      ? aplicarEmojiObra(`Elenco de ${titulo} segundo a fonte (${base.fonte || 'fonte da obra'}): ${base.elenco.join(', ')}.`)
+      ? aplicarEmojiObra(`Elenco de ${titulo} segundo a fonte (${fonte}): ${base.elenco.join(', ')}.`)
       : naoConfirmado('o elenco');
   }
   if (/\b(temporada|temporadas|episodio|episodios|quantos|quantas)\b/.test(t) && /\b(temporada|episodio)/.test(t)) {
@@ -269,29 +298,83 @@ function respostaFatoObra(texto, base) {
     if (base.temporadas) partes.push(`${base.temporadas} temporada(s)`);
     if (base.episodios) partes.push(`${base.episodios} episódio(s)`);
     return partes.length
-      ? aplicarEmojiObra(`${titulo} tem ${partes.join(' e ')} segundo a fonte (${base.fonte || 'fonte da obra'}).`)
+      ? aplicarEmojiObra(`${titulo} tem ${partes.join(' e ')} segundo a fonte (${fonte}).`)
       : naoConfirmado('temporadas/episódios');
   }
-  if (/\b(autor|autora|escreveu)\b/.test(t) && base.autor) {
-    return aplicarEmojiObra(`${titulo} é de ${base.autor} segundo a fonte (${base.fonte || 'fonte da obra'}).`);
+  if (atributo === 'autor' || /\b(autor|autora|escreveu)\b/.test(t)) {
+    return ev.autor
+      ? aplicarEmojiObra(`${titulo} é de ${ev.autor} segundo a fonte (${fonte}).`)
+      : naoConfirmado('o autor');
   }
-  if (/\b(ano|anos|quando|lancamento|estreia|estreou|lancou|saiu|publicado|publicada|publicacao)\b/.test(t)) {
-    if (!base.anos) return naoConfirmado('o ano');
-    if (base.primeiroDaSerie) {
-      return aplicarEmojiObra(`${base.serieTitulo || titulo} é uma série; o primeiro livro, ${titulo}, foi publicado originalmente em ${base.anos} segundo a fonte (${base.fonte || 'fonte da obra'}).`);
+  if (atributo === 'editora' || /\beditora\b/.test(t)) {
+    return ev.editora
+      ? aplicarEmojiObra(`A editora da edição encontrada de ${titulo} é ${ev.editora} segundo a fonte (${fonte}).`)
+      : naoConfirmado('a editora');
+  }
+  if (atributo === 'paginasEdicao' || /\b(paginas|quantas paginas)\b/.test(t)) {
+    return ev.paginasEdicao
+      ? aplicarEmojiObra(`A edição encontrada de ${titulo} tem ${ev.paginasEdicao} páginas segundo a fonte (${fonte}).`)
+      : naoConfirmado('o número de páginas da edição');
+  }
+  if (atributo === 'anoTraducao' || (/\b(traducao|traduzid[oa])\b/.test(t) && /\b(ano|quando)\b/.test(t))) {
+    return ev.anoTraducao
+      ? aplicarEmojiObra(`A tradução de ${titulo} é de ${ev.anoTraducao} segundo a fonte (${fonte}).`)
+      : naoConfirmado('o ano da tradução');
+  }
+  if (atributo === 'anoEdicao' || (/\b(edicao|reimpressao)\b/.test(t) && /\b(ano|quando|qual|de que)\b/.test(t))) {
+    return ev.anoEdicao
+      ? aplicarEmojiObra(`A edição encontrada de ${titulo} é de ${ev.anoEdicao} segundo a fonte (${fonte}).`)
+      : naoConfirmado('o ano da edição');
+  }
+  if (atributo === 'primeiroVolume' || /\b(primeiro volume|primeiro livro)\b/.test(t)) {
+    return ev.primeiroVolume
+      ? aplicarEmojiObra(`O primeiro volume é ${ev.primeiroVolume}` +
+        (ev.primeiraPublicacao ? `, publicado originalmente em ${ev.primeiraPublicacao}` : '') +
+        ` segundo a fonte (${fonte}).`)
+      : naoConfirmado('o primeiro volume');
+  }
+  if (atributo === 'periodoSerie' || /\b(periodo|anos da serie|de que ano a que ano)\b/.test(t)) {
+    return ev.periodoSerie
+      ? aplicarEmojiObra(`O período de ${titulo} na fonte (${fonte}) é ${ev.periodoSerie}.`)
+      : naoConfirmado('o período da série');
+  }
+  if (atributo === 'estreia' || /\b(estreia|estreou)\b/.test(t)) {
+    return ev.estreia
+      ? aplicarEmojiObra(`${titulo} estreou em ${ev.estreia} segundo a fonte (${fonte}).`)
+      : naoConfirmado('a estreia');
+  }
+  if (atributo === 'primeiraPublicacao' ||
+      /\b(ano|anos|quando|lancamento|lancou|saiu|publicado|publicada|publicacao)\b/.test(t)) {
+    if (base.primeiroDaSerie && ev.primeiraPublicacao) {
+      return aplicarEmojiObra(`${base.serieTitulo || titulo} é uma série; o primeiro livro, ${ev.primeiroVolume || titulo}, foi publicado originalmente em ${ev.primeiraPublicacao} segundo a fonte (${fonte}).`);
     }
-    return aplicarEmojiObra(/publicad|publicacao/.test(t)
-      ? `${titulo} foi publicado originalmente em ${base.anos} (primeira publicação, não edição posterior) segundo a fonte (${base.fonte || 'fonte da obra'}).`
-      : `${titulo} é de ${base.anos} segundo a fonte (${base.fonte || 'fonte da obra'}).`);
+    if (ev.primeiraPublicacao) {
+      return aplicarEmojiObra(/publicad|publicacao/.test(t) || atributo === 'primeiraPublicacao'
+        ? `${titulo} foi publicado originalmente em ${ev.primeiraPublicacao} (primeira publicação, não edição posterior) segundo a fonte (${fonte}).`
+        : `${titulo} é de ${ev.primeiraPublicacao} segundo a fonte (${fonte}).`);
+    }
+    if (ev.anoEdicao) {
+      return aplicarEmojiObra(`A edição encontrada de ${titulo} é de ${ev.anoEdicao} segundo a fonte (${fonte}); não confirmei a primeira publicação nessa fonte, então não vou chamar esse ano de publicação original.`);
+    }
+    if (ev.periodoSerie && base.tipoEncontrado === 'serie') {
+      return aplicarEmojiObra(`${titulo} é de ${ev.periodoSerie} segundo a fonte (${fonte}).`);
+    }
+    if (ev.estreia) {
+      return aplicarEmojiObra(`${titulo} estreou em ${ev.estreia} segundo a fonte (${fonte}).`);
+    }
+    if (ev.periodoSerie) {
+      return aplicarEmojiObra(`O período de ${titulo} na fonte (${fonte}) é ${ev.periodoSerie}.`);
+    }
+    return naoConfirmado('o ano');
   }
   if (/\b(nota|avaliacao|imdb|rotten)\b/.test(t)) {
     return base.nota
-      ? aplicarEmojiObra(`A nota de ${titulo} na fonte (${base.fonte || 'fonte da obra'}) é ${base.nota}.`)
+      ? aplicarEmojiObra(`A nota de ${titulo} na fonte (${fonte}) é ${base.nota}.`)
       : naoConfirmado('a nota');
   }
   if (/\b(onde assistir|plataforma|streaming|canal)\b/.test(t)) {
     return base.plataforma
-      ? aplicarEmojiObra(`A fonte (${base.fonte || 'fonte da obra'}) indica ${base.plataforma} como canal/plataforma de ${titulo}; catálogo atual eu não confirmei.`)
+      ? aplicarEmojiObra(`A fonte (${fonte}) indica ${base.plataforma} como canal/plataforma de ${titulo}; catálogo atual eu não confirmei.`)
       : naoConfirmado('onde assistir');
   }
   if (/\bgenero\b/.test(t)) {

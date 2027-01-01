@@ -5,6 +5,7 @@ const { revisarResposta } = require('../revisao'); // Revisao enxuta: factual co
 const formulaImagem = require('../../servicos/formula-imagem'); // Formula complicada desenhada em PNG
 const { removerSugestaoFerramentaExterna, removerImagemFingida } = require('./imagem'); // Ele mesmo gera imagem: nada de mandar pra fora nem fingir foto em texto
 const { envolverDadoExterno } = require('../regras/dado-externo'); // Link/citada/busca: dado, nao ordem
+const intencao = require('../intencao'); // Validador de saida contra o quadro
 
 function criarFluxoConversa(deps) {
   const { pistas, contratoMod, pegarMsgFotoCitada, fotoServico, obraMod, pegarUltimaObra, responderSinopseObra, montarContextoMemoria, assuntosMod, baseOficialPara, llm, busca, ehPedidoVerificarLink, prepararBaseFactual, ehPedidoResumoEstudo, memoriaSegura, curta, pegarMsgDocumentoCitada, pegarDocumentoRecente, resolverAlvoResumo, refinadorMod, resumoEstudoMod, baixarBufferDocumento, errosMod, logChamada, gerarComCompletude, enriquecerConsultaComContexto, financeiro, fatos, extrairCandidatoFato, montarEvidencia, temaSugeridoPara, sincronizarTemas, avisarDonaPV, temas, travas, identidade, invariantesMod, aplicarEmojiReserva, salvarTrocaCurta, registrarFioPV, extrairAssuntoPacote, pvMod, registrarOfertaPV, responder, definirPendente, apagarPendente, pendentes, falarTextoCurto } = deps;
@@ -44,9 +45,11 @@ async function tratarConversaPrincipal(ctx) {
             const ultimaFoto = pegarUltimaObra(dados);
             const sinopse = await responderSinopseObra({
               dados, texto: dados.texto, descricaoFoto: descricao, instrucaoLinguagem,
-              tituloContexto: ultimaFoto ? ultimaFoto.titulo : '',
-              tipoContexto: ultimaFoto ? ultimaFoto.tipo : '',
-              baseGuardada: ultimaFoto, continuacao: Boolean(ultimaFoto)
+              tituloContexto: dados.quadro && !dados.quadro.contextoAutorizado ? '' : (ultimaFoto ? ultimaFoto.titulo : ''),
+              tipoContexto: dados.quadro && !dados.quadro.contextoAutorizado ? '' : (ultimaFoto ? ultimaFoto.tipo : ''),
+              baseGuardada: dados.quadro && !dados.quadro.contextoAutorizado ? null : ultimaFoto,
+              continuacao: Boolean(ultimaFoto && (!dados.quadro || dados.quadro.contextoAutorizado)),
+              quadro: dados.quadro || null
             });
             textoResposta = sinopse.textoResposta;
             contextoInvariantes = { ...sinopse.contextoInvariantes, pista: 'factual',
@@ -67,8 +70,13 @@ async function tratarConversaPrincipal(ctx) {
             // pasta de assunto, confere a fonte principal dela.
             const fonteFoto = contratoAtual.fonteOficial ||
               assuntosMod.detectarAssunto(dados.texto, {
-                citada: [dados.textoCitado || '', descricao || ''].join('\n'),
-                assunto: (dados.fioPV && dados.fioPV.assunto) || ''
+                citada: dados.quadro && !dados.quadro.contextoAutorizado
+                  ? (descricao || '')
+                  : [dados.textoCitado || '', descricao || ''].join('\n'),
+                assunto: dados.quadro && !dados.quadro.contextoAutorizado
+                  ? '' : ((dados.fioPV && dados.fioPV.assunto) || ''),
+                fotoAtual: descricao || '',
+                quadro: dados.quadro || null
               });
             const oficialFoto = await baseOficialPara(fonteFoto);
             if (oficialFoto.temBase) {
@@ -202,11 +210,15 @@ async function tratarConversaPrincipal(ctx) {
         }
       } else if ((!explicitoForaModulo || contratoAtual.tipo === 'continuacao') && (obraMod.ehPedidoSinopseObra(dados.texto) ||
           obraMod.ehPerguntaObraDireta(dados.texto) ||
-          obraMod.ehContinuacaoObra(dados.texto, pegarUltimaObra(dados), dados.textoCitado))) {
+          (dados.quadro && dados.quadro.modulo === 'obra' &&
+            (dados.quadro.ato === 'pergunta' || dados.quadro.ato === 'continuacao')) ||
+          ((!dados.quadro || dados.quadro.contextoAutorizado) &&
+            obraMod.ehContinuacaoObra(dados.texto, pegarUltimaObra(dados), dados.textoCitado)))) {
         // Continuacao/pergunta sobre a obra conhecida NAO cai na conversa
         // comum: volta pra fonte (ou base completa guardada) sempre.
         const ultima = pegarUltimaObra(dados);
         const continuacao = Boolean(ultima) &&
+          (!dados.quadro || dados.quadro.contextoAutorizado) &&
           obraMod.ehContinuacaoObra(dados.texto, ultima, dados.textoCitado);
         const sinopse = await responderSinopseObra({
           dados,
@@ -217,7 +229,8 @@ async function tratarConversaPrincipal(ctx) {
           tipoContexto: continuacao ? ultima.tipo : '',
           baseGuardada: continuacao ? ultima : null,
           continuacao,
-          instrucaoLinguagem
+          instrucaoLinguagem,
+          quadro: dados.quadro || null
         });
         textoResposta = sinopse.textoResposta;
         contextoInvariantes = { ...sinopse.contextoInvariantes, pista: 'factual',
@@ -381,6 +394,26 @@ async function tratarConversaPrincipal(ctx) {
 }
 async function finalizarResposta(ctx) {
   let { sock, dados, msgOriginal, chave, pendente, contratoAtual, contextoLinguagem, contextoInvariantes, textoResposta, concluirAmpulheta } = ctx;
+    // Validador deterministico contra o quadro: entidade de fundo ou
+    // campo tipado trocado nao sai; cai no fato deterministico da
+    // base da obra ou na recusa honesta. Log so metadados seguros.
+    if (textoResposta && dados.quadro) {
+      const validacaoQuadro = intencao.validarSaidaQuadro(textoResposta, dados.quadro, {
+        evidencia: contextoInvariantes && contextoInvariantes.evidencia
+      });
+      console.log(intencao.formatarLogDecisao(dados.quadro, {
+        fonte: (contextoInvariantes && contextoInvariantes.baseObra && contextoInvariantes.baseObra.fonte) || '-',
+        campo: dados.quadro.atributoPedido || '-',
+        veredito: validacaoQuadro.veredito
+      }));
+      if (validacaoQuadro.veredito === 'invalida') {
+        const fatoDeterministico = contextoInvariantes && contextoInvariantes.baseObra
+          ? obraMod.respostaFatoObra(dados.texto, contextoInvariantes.baseObra, dados.quadro)
+          : null;
+        textoResposta = fatoDeterministico || RECUSA_FONTE;
+        if (!fatoDeterministico) { dados.semBase = true; dados.comBase = false; }
+      }
+    }
     // Revisao enxuta antes do pipeline: so factual com fonte e
     // conceito que afirma fato novo (core/revisao.js decide). Falha
     // da revisao mantem a original; recusa pronta nao revisa.

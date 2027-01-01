@@ -52,6 +52,12 @@ function montarContextoMemoria(dados, contratoAtual) {
   // citada atual e, em continuacao ambigua, o minimo da ultima troca.
   // Memoria completa so factual/continuacao/disputa/identidade.
   const tipoContrato = contratoAtual && contratoAtual.tipo;
+  // Quadro manda: citada-fundo/contexto nao autorizado nao entra no
+  // prompt (nem como "e sobre ela", nem janela/trocas inteiras).
+  const quadroAtual = dados.quadro || (contratoAtual && contratoAtual.quadro) || null;
+  const contextoAutorizado = !quadroAtual || quadroAtual.contextoAutorizado;
+  const citadaFundo = Boolean(quadroAtual && quadroAtual.relacaoContexto === 'citada-fundo');
+  const temFotoAtual = Boolean(dados.temFoto || dados.temFotoCitada);
   if (['leve', 'generico', 'codigo', 'matematica', 'conceito', 'continuacao'].includes(tipoContrato)) {
     const partesLeves = [];
     const nomesLeves = [...new Set(((dados.pessoas || []).map((p) => p.nome)).filter(Boolean))];
@@ -60,7 +66,7 @@ function montarContextoMemoria(dados, contratoAtual) {
         '. Pessoas nesta conversa: ' + nomesLeves.join(', ') +
         '. Para marcar alguem, escreva @ seguido do nome, sem numero nenhum.');
     }
-    const citadaLeve = String(dados.textoCitado || '').trim();
+    const citadaLeve = citadaFundo && !temFotoAtual ? '' : String(dados.textoCitado || '').trim();
     if (citadaLeve) {
       partesLeves.push('\nMensagem citada integral (e sobre ela que a pessoa pergunta):\n' +
         envolverDadoExterno('mensagem-citada', citadaLeve.slice(0, 2000)));
@@ -114,7 +120,8 @@ function montarContextoMemoria(dados, contratoAtual) {
       '. Para marcar alguem, escreva @ seguido do nome, sem numero nenhum.');
   }
   if (dados.notaLuares) partes.push('\n' + dados.notaLuares);
-  const citadaIntegral = String(dados.textoCitado || '').trim();
+  const citadaIntegral = (contextoAutorizado || temFotoAtual)
+    ? String(dados.textoCitado || '').trim() : '';
   if (citadaIntegral) {
     // Citada integral entra no contexto antes de busca/LLM: pergunta
     // curta se resolve por ela, nunca pedindo repetir titulo/assunto.
@@ -123,12 +130,13 @@ function montarContextoMemoria(dados, contratoAtual) {
       '), e sobre ela que a pessoa pergunta:\n' + envolverDadoExterno('mensagem-citada', citadaIntegral.slice(0, 2000)) +
       '\nResolva a pergunta atual por esta citada; nunca peca pra repetir titulo, assunto ou conteudo que ja esta nela.');
   }
-  const janela = memoriaSegura('janela', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
-    .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
+  const janela = (contextoAutorizado || temFotoAtual) ? memoriaSegura('janela', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
+    .filter((m) => !dados.messageId || m.messageId !== dados.messageId) : [];
   if (janela.length) {
     partes.push('\nUltimas mensagens do chat (so para se situar no assunto):\n' + envolverDadoExterno('ultimas-mensagens', formatarTurnos(janela, 1200)));
   }
-  const trocas = memoriaSegura('curta-buscar', () => (curta ? curta.buscar(dados.chatId) : []), []);
+  const trocas = (contextoAutorizado || temFotoAtual)
+    ? memoriaSegura('curta-buscar', () => (curta ? curta.buscar(dados.chatId) : []), []) : [];
   if (trocas.length) {
     partes.push('\nConversas anteriores suas neste chat:\n' + envolverDadoExterno('conversas-anteriores', formatarTurnos(trocas.slice(-6), 1000)));
   }

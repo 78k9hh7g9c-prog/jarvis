@@ -20,7 +20,9 @@ async function tratarFinanceiro(ctx) {
         const janelaFin = memoriaSegura('janela-financeiro', () => (curta ? curta.buscarJanela(dados.chatId) : []), [])
           .filter((m) => !dados.messageId || m.messageId !== dados.messageId);
         classificacaoFinanceira = financeiro.classificar(dados.texto, {
-          contextoRecente: [dados.textoCitado || '', ...janelaFin.map((m) => m.texto)].join(' ')
+          contextoRecente: dados.quadro && !dados.quadro.contextoAutorizado
+            ? ''
+            : [dados.textoCitado || '', ...janelaFin.map((m) => m.texto)].join(' ')
         });
       } catch (e) {
         console.error('[financeiro] classificacao falhou:', e.message);
@@ -113,7 +115,7 @@ async function tratarFinanceiro(ctx) {
       }
     }
 
-    if (ehPerguntaDatasFontes(dados)) {
+    if ((!dados.quadro || dados.quadro.ato === 'meta') && ehPerguntaDatasFontes(dados)) {
       const textoDatas = await responderDatasFontesCitada(dados);
       salvarTrocaCurta(dados, textoDatas);
       await responder(sock, dados, textoDatas, msgOriginal);

@@ -12,6 +12,7 @@
 // exato em nenhuma, devolve null — nunca completa elenco/trama da cabeca.
 
 const { normalizar } = require('../../core/texto');
+const { consolidarEvidencias } = require('../../core/intencao'); // Divergencia tipada sem escolha silenciosa
 const { limparHtml } = require('../../apis/fontes/auxiliares'); // limparHtml unico (forte)
 
 const TIMEOUT_MS = 15000;
@@ -22,10 +23,40 @@ async function fetchJson(fetchImpl, url, opcoes = {}) {
   return resp.json();
 }
 
-function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], anos, generos, sinopse, elenco, link, temporadas, episodios, nota, plataforma, status, duracao, autor, editora, paginas, primeiroDaSerie = false, serieTitulo = '' }) {
+// Evidencia tipada da obra: campos diferentes nao se misturam.
+// primeiraPublicacao != anoEdicao != anoTraducao; estreia !=
+// periodoSerie; paginasEdicao e da edicao encontrada, nao da obra
+// em abstrato. `anos` fica como legado de exibicao/desempate.
+function normalizarEvidencia(evidencia = {}, legado = {}) {
+  const ev = {
+    primeiraPublicacao: '', anoEdicao: '', anoTraducao: '',
+    estreia: '', periodoSerie: '', primeiroVolume: '',
+    autor: legado.autor || '', editora: legado.editora || '',
+    paginasEdicao: legado.paginas || 0,
+    divergencias: []
+  };
+  for (const campo of Object.keys(ev)) {
+    if (evidencia[campo] !== undefined && evidencia[campo] !== null) ev[campo] = evidencia[campo];
+  }
+  ev.paginasEdicao = Number(ev.paginasEdicao) || 0;
+  if (!Array.isArray(ev.divergencias)) ev.divergencias = [];
+  return ev;
+}
+
+function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], anos, generos, sinopse, elenco, link, temporadas, episodios, nota, plataforma, status, duracao, autor, editora, paginas, primeiroDaSerie = false, serieTitulo = '', evidencia = {}, contradicoes = [] }) {
+  const ev = normalizarEvidencia(evidencia, { autor, editora, paginas });
+  if (primeiroDaSerie && !ev.primeiroVolume) ev.primeiroVolume = titulo;
   const linhas = [`Fonte: ${fonte}`, `Titulo: ${titulo}`];
   if (tipoEncontrado) linhas.push(`Tipo: ${tipoEncontrado}`);
-  if (anos) linhas.push(`Anos: ${anos}`);
+  if (ev.primeiraPublicacao) linhas.push(`Primeira publicacao: ${ev.primeiraPublicacao}`);
+  if (ev.anoEdicao) linhas.push(`Ano da edicao: ${ev.anoEdicao} (edicao encontrada, nao primeira publicacao)`);
+  if (ev.anoTraducao) linhas.push(`Ano da traducao: ${ev.anoTraducao}`);
+  if (ev.estreia) linhas.push(`Estreia: ${ev.estreia}`);
+  if (ev.periodoSerie) linhas.push(`Periodo da serie: ${ev.periodoSerie}`);
+  if (ev.primeiroVolume) linhas.push(`Primeiro volume: ${ev.primeiroVolume}`);
+  if (!ev.primeiraPublicacao && !ev.anoEdicao && !ev.estreia && !ev.periodoSerie && anos) {
+    linhas.push(`Anos: ${anos}`);
+  }
   if (generos && generos.length) linhas.push(`Generos: ${generos.join(', ')}`);
   if (elenco && elenco.length) linhas.push(`Elenco: ${elenco.join(', ')}`);
   if (temporadas) linhas.push(`Temporadas: ${temporadas}`);
@@ -34,21 +65,30 @@ function blocoObra({ fonte, titulo, tipoEncontrado, titulosAlternativos = [], an
   if (plataforma) linhas.push(`Canal/plataforma na fonte: ${plataforma}`);
   if (status) linhas.push(`Status: ${status}`);
   if (duracao) linhas.push(`Duracao: ${duracao}`);
-  if (autor) linhas.push(`Autor: ${autor}`);
-  if (editora) linhas.push(`Editora: ${editora}`);
-  if (paginas) linhas.push(`Paginas: ${paginas}`);
+  if (ev.autor) linhas.push(`Autor: ${ev.autor}`);
+  if (ev.editora) linhas.push(`Editora: ${ev.editora}`);
+  if (ev.paginasEdicao) linhas.push(`Paginas da edicao encontrada: ${ev.paginasEdicao} (desta edicao, nao da obra em abstrato)`);
+  for (const d of ev.divergencias) {
+    linhas.push(`Divergencia no campo ${d.campo}: ${(d.valores || []).join(' x ')}` +
+      (d.regra ? ` (regra deterministica: ${d.regra})` : ' (sem escolha silenciosa)'));
+  }
   if (primeiroDaSerie) linhas.push(`Primeiro livro da serie: ${serieTitulo}`);
   if (sinopse) linhas.push(`Sinopse da fonte: ${sinopse}`);
   if (link) linhas.push(`Link: ${link}`);
+  const contradicoesFinais = [...(contradicoes || []),
+    ...ev.divergencias.map((d) => `Divergencia em ${d.campo}: ${(d.valores || []).join(' x ')}`)];
   return {
-    blocoRefinado: linhas.join('\n'), semBase: false, contradicoes: [],
+    blocoRefinado: linhas.join('\n'), semBase: false,
+    contradicoes: contradicoesFinais,
     linksPermitidos: link ? [link] : [], fonte, titulo, tipoEncontrado,
     titulosAlternativos: titulosAlternativos.filter(Boolean),
-    anos: anos || '', generos: generos || [], elenco: elenco || [],
+    anos: anos || ev.primeiraPublicacao || ev.estreia || ev.periodoSerie || ev.anoEdicao || '',
+    generos: generos || [], elenco: elenco || [],
     sinopse: sinopse || '', temporadas: temporadas || 0,
     episodios: episodios || 0, nota: nota || '',
     plataforma: plataforma || '', status: status || '', duracao: duracao || '',
-    autor: autor || '', editora: editora || '', paginas: paginas || 0,
+    autor: ev.autor || '', editora: ev.editora || '', paginas: ev.paginasEdicao || 0,
+    evidencia: ev,
     primeiroDaSerie: Boolean(primeiroDaSerie), serieTitulo: serieTitulo || ''
   };
 }
@@ -108,18 +148,72 @@ function escolherExato(pedido, resultados, contexto = '') {
 // Livro: entre registros exatos/alternativos do mesmo autor, a
 // primeira publicacao vence edicao/traducao posterior (Duna 2015 nao
 // apaga Dune/Duna 1965). Homonimo de outro autor nao entra no desempate.
+// Divergencia no mesmo campo tipado fica registrada na evidencia e
+// no bloco; a regra deterministica (menor ano da mesma obra/autor)
+// nao e escolha silenciosa do LLM.
 function escolherLivroExato(pedido, candidatos, contexto = '') {
   const exatos = (candidatos || []).filter((r) => tituloExato(pedido, r));
   if (!exatos.length) return null;
   const ordenados = exatos.map((r, i) => ({ r, i, pontos: pontuarContexto(r, contexto) }))
-    .sort((a, b) => (b.pontos - a.pontos) || ((b.r.relevancia || 0) - (a.r.relevancia || 0)) || (a.i - b.i));
+    .sort((a, b) => (b.pontos - a.pontos) ||
+      // Homonimo sem autor nao vence registro com autor no empate.
+      (Boolean(b.r.autor) - Boolean(a.r.autor)) ||
+      ((b.r.relevancia || 0) - (a.r.relevancia || 0)) || (a.i - b.i));
   const melhor = ordenados[0];
   const autor = normalizarTitulo(melhor.r.autor || '');
-  const mesmoAutor = ordenados.filter(({ r }) => r.anos &&
-    (!autor || normalizarTitulo(r.autor || '') === autor));
-  if (!mesmoAutor.length) return melhor.r;
-  return mesmoAutor.sort((a, b) =>
-    (b.pontos - a.pontos) || String(a.r.anos).localeCompare(String(b.r.anos)) || (a.i - b.i))[0].r;
+  // Autor ausente nao aceita todos: so registros tambem sem autor.
+  const mesmoAutor = ordenados.filter(({ r }) =>
+    normalizarTitulo(r.autor || '') === autor);
+  const comPrimeira = mesmoAutor.filter(({ r }) => r.evidencia && r.evidencia.primeiraPublicacao);
+  if (comPrimeira.length) {
+    const escolhido = comPrimeira.slice().sort((a, b) =>
+      (b.pontos - a.pontos) ||
+      String(a.r.evidencia.primeiraPublicacao).localeCompare(String(b.r.evidencia.primeiraPublicacao)) ||
+      (a.i - b.i))[0].r;
+    const consolidada = consolidarEvidencias(comPrimeira.map(({ r }) => ({
+      fonte: r.fonte, campo: 'primeiraPublicacao', valor: r.evidencia.primeiraPublicacao
+    })));
+    // Valor divergente de primeira publicacao NUNCA vira anoEdicao:
+    // edicao so vem do campo anoEdicao tipado.
+    const anosEdicao = mesmoAutor
+      .map(({ r }) => r.evidencia && r.evidencia.anoEdicao)
+      .filter(Boolean).sort();
+    const valoresPrimeira = consolidada.campos.primeiraPublicacao
+      ? consolidada.campos.primeiraPublicacao.valores.map(Number).filter(Boolean) : [];
+    const divergenciaProxima = valoresPrimeira.length > 1 &&
+      (Math.max(...valoresPrimeira) - Math.min(...valoresPrimeira)) <= 5;
+    const divergencias = consolidada.divergencias.map((d) => ({
+      ...d, regra: divergenciaProxima
+        ? 'divergencia-sem-escolha' : 'menor-ano-mesma-obra-autor'
+    }));
+    if (!divergencias.length && anosEdicao.length <= 1) return escolhido;
+    return blocoObra({
+      fonte: escolhido.fonte, titulo: escolhido.titulo,
+      tipoEncontrado: escolhido.tipoEncontrado,
+      titulosAlternativos: escolhido.titulosAlternativos,
+      anos: divergenciaProxima ? '' : escolhido.evidencia.primeiraPublicacao,
+      generos: escolhido.generos, sinopse: escolhido.sinopse,
+      elenco: escolhido.elenco, link: escolhido.linksPermitidos[0] || '',
+      autor: escolhido.autor, editora: escolhido.editora,
+      paginas: escolhido.paginas,
+      evidencia: {
+        ...escolhido.evidencia,
+        primeiraPublicacao: divergenciaProxima ? '' : escolhido.evidencia.primeiraPublicacao,
+        anoEdicao: anosEdicao.length ? anosEdicao[anosEdicao.length - 1] : '',
+        divergencias
+      }
+    });
+  }
+  // Sem primeira publicacao tipada (ex.: so edicoes do Google Books):
+  // escolhe a edicao mais antiga como EDICAO, nunca como primeira.
+  const comEdicao = mesmoAutor.filter(({ r }) => r.evidencia && r.evidencia.anoEdicao);
+  if (comEdicao.length) {
+    return comEdicao.slice().sort((a, b) =>
+      (b.pontos - a.pontos) ||
+      String(a.r.evidencia.anoEdicao).localeCompare(String(b.r.evidencia.anoEdicao)) ||
+      (a.i - b.i))[0].r;
+  }
+  return melhor.r;
 }
 
 // Nome de serie sem livro exato ("Harry Potter"): so aceita como serie
@@ -127,7 +221,7 @@ function escolherLivroExato(pedido, candidatos, contexto = '') {
 // marcado como primeiro livro, nunca fingindo titulo exato.
 function escolherPrimeiroDaSerie(pedido, candidatos) {
   const alvo = normalizarTitulo(pedido);
-  const prefixados = (candidatos || []).filter((r) => r.anos &&
+  const prefixados = (candidatos || []).filter((r) => (r.anos || (r.evidencia && r.evidencia.primeiraPublicacao)) &&
     normalizarTitulo(r.titulo).startsWith(alvo + ' '));
   const porAutor = new Map();
   for (const r of prefixados) {
@@ -139,8 +233,17 @@ function escolherPrimeiroDaSerie(pedido, candidatos) {
     .sort((a, b) => b.length - a.length);
   if (!grupos.length) return null;
   const primeiro = grupos[0].slice().sort((a, b) =>
-    String(a.anos).localeCompare(String(b.anos)) || ((b.relevancia || 0) - (a.relevancia || 0)))[0];
-  return { ...primeiro, primeiroDaSerie: true, serieTitulo: pedido };
+    String((a.evidencia && a.evidencia.primeiraPublicacao) || a.anos).localeCompare(String((b.evidencia && b.evidencia.primeiraPublicacao) || b.anos)) || ((b.relevancia || 0) - (a.relevancia || 0)))[0];
+  return blocoObra({
+    fonte: primeiro.fonte, titulo: primeiro.titulo,
+    tipoEncontrado: primeiro.tipoEncontrado,
+    titulosAlternativos: primeiro.titulosAlternativos,
+    anos: primeiro.anos, generos: primeiro.generos, sinopse: primeiro.sinopse,
+    elenco: primeiro.elenco, link: primeiro.linksPermitidos[0] || '',
+    autor: primeiro.autor, editora: primeiro.editora, paginas: primeiro.paginas,
+    primeiroDaSerie: true, serieTitulo: pedido,
+    evidencia: { ...(primeiro.evidencia || {}), primeiroVolume: primeiro.titulo }
+  });
 }
 
 // Serie: TVMaze /search/shows devolve a lista; singlesearch (um palpite
@@ -170,7 +273,11 @@ async function buscarSerieTVMaze(titulo, fetchImpl = fetch, contexto = '') {
         nota: show.rating && show.rating.average ? String(show.rating.average) : '',
         plataforma: (show.network && show.network.name) || (show.webChannel && show.webChannel.name) || '',
         status: show.status || '',
-        duracao: show.averageRuntime || show.runtime ? `${show.averageRuntime || show.runtime} min` : ''
+        duracao: show.averageRuntime || show.runtime ? `${show.averageRuntime || show.runtime} min` : '',
+        evidencia: {
+          estreia: String(show.premiered || '').slice(0, 4),
+          periodoSerie: anos
+        }
       }),
       relevancia: Number(score) || 0,
       canal: (show.network && show.network.name) || (show.webChannel && show.webChannel.name) || '',
@@ -215,7 +322,8 @@ async function buscarSerieTVMaze(titulo, fetchImpl = fetch, contexto = '') {
         sinopse: escolhido.sinopse, elenco, temporadas, episodios,
         nota: escolhido.nota, plataforma: escolhido.plataforma,
         status: escolhido.status, duracao: escolhido.duracao,
-        link: escolhido.linksPermitidos[0] || ''
+        link: escolhido.linksPermitidos[0] || '',
+        evidencia: escolhido.evidencia
       });
     }
   }
@@ -260,7 +368,11 @@ async function buscarAniList(titulo, tipo, fetchImpl = fetch, contexto = '') {
         episodios: media.episodes || media.chapters || 0,
         nota: media.averageScore ? String(media.averageScore) + '/100' : '',
         status: media.status || '',
-        duracao: media.duration ? `${media.duration} min` : ''
+        duracao: media.duration ? `${media.duration} min` : '',
+        evidencia: {
+          estreia: media.startDate && media.startDate.year ? String(media.startDate.year) : '',
+          periodoSerie: anos
+        }
       }),
       relevancia: -i
     };
@@ -307,7 +419,10 @@ async function buscarFilmeTMDB(titulo, fetchImpl = fetch, chave = process.env.TM
     nota: base.vote_average ? String(base.vote_average) + '/10' : '',
     status: base.status || '',
     duracao: base.runtime ? `${base.runtime} min` : '',
-    link: 'https://www.themoviedb.org/movie/' + filme.id
+    link: 'https://www.themoviedb.org/movie/' + filme.id,
+    evidencia: {
+      estreia: String(base.release_date || filme.release_date || '').slice(0, 4)
+    }
   });
 }
 
@@ -319,16 +434,26 @@ async function buscarLivroOpenLibrary(titulo, fetchImpl = fetch, contexto = '') 
     '&fields=title,alternative_title,first_publish_year,publish_year,author_name,key,number_of_pages_median&limit=20';
   const dados = await fetchJson(fetchImpl, url);
   const docs = (dados && Array.isArray(dados.docs)) ? dados.docs : [];
-  const candidatos = docs.filter((d) => d && d.title).map((d, i) => ({
-    ...blocoObra({
-      fonte: 'Open Library', titulo: d.title, tipoEncontrado: 'livro',
-      titulosAlternativos: [d.title, ...(d.alternative_title || [])],
-      anos: d.first_publish_year ? String(d.first_publish_year) : '',
-      autor: (d.author_name || []).join(', '),
-      paginas: d.number_of_pages_median || 0,
-      link: d.key ? 'https://openlibrary.org' + d.key : ''
-    }), relevancia: -i
-  }));
+  const candidatos = docs.filter((d) => d && d.title).map((d, i) => {
+    const anosEdicao = (Array.isArray(d.publish_year) ? d.publish_year : [])
+      .map((a) => String(a).slice(0, 4)).filter((a) => /^\d{4}$/.test(a)).sort();
+    return {
+      ...blocoObra({
+        fonte: 'Open Library', titulo: d.title, tipoEncontrado: 'livro',
+        titulosAlternativos: [d.title, ...(d.alternative_title || [])],
+        anos: d.first_publish_year ? String(d.first_publish_year) : '',
+        autor: (d.author_name || []).join(', '),
+        paginas: d.number_of_pages_median || 0,
+        link: d.key ? 'https://openlibrary.org' + d.key : '',
+        evidencia: {
+          primeiraPublicacao: d.first_publish_year ? String(d.first_publish_year) : '',
+          anoEdicao: anosEdicao.length ? anosEdicao[anosEdicao.length - 1] : '',
+          autor: (d.author_name || []).join(', '),
+          paginasEdicao: d.number_of_pages_median || 0
+        }
+      }), relevancia: -i
+    };
+  });
   return escolherLivroExato(titulo, candidatos, contexto) ||
     escolherPrimeiroDaSerie(titulo, candidatos);
 }
@@ -347,11 +472,20 @@ async function buscarLivroGoogleBooks(titulo, fetchImpl = fetch, contexto = '') 
         anos: String(v.publishedDate || '').slice(0, 4),
         generos: v.categories || [], sinopse: limparHtml(v.description),
         autor: (v.authors || []).join(', '), editora: v.publisher || '',
-        paginas: v.pageCount || 0, link: v.infoLink || v.canonicalVolumeLink || ''
+        paginas: v.pageCount || 0, link: v.infoLink || v.canonicalVolumeLink || '',
+        evidencia: {
+          // publishedDate do Google Books e a data DESTA edicao;
+          // sem corroboracao, nunca vira primeira publicacao.
+          primeiraPublicacao: '',
+          anoEdicao: String(v.publishedDate || '').slice(0, 4),
+          autor: (v.authors || []).join(', '),
+          editora: v.publisher || '',
+          paginasEdicao: v.pageCount || 0
+        }
       }), relevancia: -i
     };
   });
-  // Google Books devolve edicoes: mesmo autor, mais antiga = original.
+  // Google Books devolve edicoes: mais antiga continua sendo edicao.
   return escolherLivroExato(titulo, candidatos, contexto) ||
     escolherPrimeiroDaSerie(titulo, candidatos);
 }

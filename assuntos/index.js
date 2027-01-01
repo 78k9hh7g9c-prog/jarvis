@@ -69,9 +69,21 @@ const ASSUNTOS_COM_DONO_PROPRIO = [
   { assunto: 'financeiro', onde: 'assuntos/financeiro/' }
 ];
 
-// Detecta a pasta do assunto no pedido + citada/fio. A citada antiga
+// Detecta a pasta do assunto pontuando a mensagem ATUAL primeiro.
+// Citada/fio/assunto ativo so entram quando o quadro autoriza
+// (continuacao/citada-alvo/meta-citada); sem quadro, mantem o
+// comportamento antigo de continuacao pela citada. A citada antiga
 // so identifica o assunto; ela nunca e a fonte da verdade.
 function detectarAssunto(texto, contexto = {}) {
+  for (const pasta of PASTAS) {
+    const info = pasta.detectar(texto, {});
+    if (info) return info;
+  }
+  const quadro = contexto.quadro || null;
+  const contextoAutorizado = !quadro || quadro.contextoAutorizado ||
+    Boolean(contexto.fotoAtual);
+  if (!contextoAutorizado) return null;
+  if (!contexto.citada && !contexto.assunto && !contexto.fotoAtual) return null;
   for (const pasta of PASTAS) {
     const info = pasta.detectar(texto, contexto);
     if (info) return info;

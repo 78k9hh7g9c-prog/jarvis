@@ -13,6 +13,10 @@ function registrarUltimaObra(chave, obra) {
   ultimasObras.set(chave, { ...obra, criadoEm: Date.now() });
 }
 
+function limparUltimaObra(chave) {
+  if (chave) ultimasObras.delete(chave);
+}
+
 function pegarUltimaObra(chave) {
   if (!chave) return null;
   const obra = ultimasObras.get(chave);
@@ -42,4 +46,4 @@ function montarContextoFotoFala({ descricaoFoto = '', texto = '', textoCitado = 
   return partes.join('\n\n');
 }
 
-module.exports = { registrarUltimaObra, pegarUltimaObra, montarContextoFotoFala, EXPIRACAO_OBRA_MS };
+module.exports = { registrarUltimaObra, pegarUltimaObra, limparUltimaObra, montarContextoFotoFala, EXPIRACAO_OBRA_MS };
