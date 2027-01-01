@@ -132,6 +132,12 @@ function pontuarContexto(resultado, contexto) {
   if (resultado.canal && ctx.includes(normalizarTitulo(resultado.canal))) pontos += 2;
   const autor = normalizarTitulo(resultado.autor || '');
   if (autor && autor.includes(' ') && ctx.includes(autor)) pontos += 4;
+  else if (autor) {
+    // Sobrenome citado sozinho ("livro do Herbert") tambem desempata
+    // homonimo; token curto/comum nao pontua.
+    const sobrenome = autor.split(' ').filter((p) => p.length >= 4).pop();
+    if (sobrenome && ctx.includes(' ' + sobrenome + ' ')) pontos += 4;
+  }
   return pontos;
 }
 
@@ -151,6 +157,13 @@ function escolherExato(pedido, resultados, contexto = '') {
 // Divergencia no mesmo campo tipado fica registrada na evidencia e
 // no bloco; a regra deterministica (menor ano da mesma obra/autor)
 // nao e escolha silenciosa do LLM.
+// "Frank Herbert" e "Herbert, Frank" sao o mesmo autor: compara o
+// conjunto de tokens, nao a ordem da fonte.
+function autorEquivalente(a, b) {
+  const tokens = (v) => normalizarTitulo(v || '').split(' ').filter(Boolean).sort().join(' ');
+  return tokens(a) === tokens(b);
+}
+
 function escolherLivroExato(pedido, candidatos, contexto = '') {
   const exatos = (candidatos || []).filter((r) => tituloExato(pedido, r));
   if (!exatos.length) return null;
@@ -163,7 +176,7 @@ function escolherLivroExato(pedido, candidatos, contexto = '') {
   const autor = normalizarTitulo(melhor.r.autor || '');
   // Autor ausente nao aceita todos: so registros tambem sem autor.
   const mesmoAutor = ordenados.filter(({ r }) =>
-    normalizarTitulo(r.autor || '') === autor);
+    autorEquivalente(r.autor || '', melhor.r.autor || ''));
   const comPrimeira = mesmoAutor.filter(({ r }) => r.evidencia && r.evidencia.primeiraPublicacao);
   if (comPrimeira.length) {
     const escolhido = comPrimeira.slice().sort((a, b) =>

@@ -1489,8 +1489,15 @@ function criarFluxoAgenda(deps = {}) {
     return timer;
   }
 
+  function temAgendaIncompletaPendente(dados) {
+    if (!dados) return false;
+    const espera = aguardandoDadosAgenda.get(dados.chatId + '|' + dados.remetente);
+    return Boolean(espera && Date.now() - espera.criadoEm <= VALIDADE_DADOS_AGENDA_MS);
+  }
+
   return {
     tratarAgenda, iniciarAgenda, verificarVencidas, carregar, registrarGrupoConhecido,
+    temAgendaIncompletaPendente,
     analisarPedidoAgenda, analisarIntencaoAgenda, analisarPedidoPostagemImediata,
     ehIntencaoAgenda, ehPedidoListaAgendas, analisarPedidoCancelar
   };

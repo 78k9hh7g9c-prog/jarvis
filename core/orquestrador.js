@@ -203,7 +203,7 @@ const { tratarConversaPrincipal, finalizarResposta } = criarFluxoConversa({
   falarTextoCurto: (...args) => falarTextoCurto(...args)
 });
 
-const { tratarAgenda, iniciarAgenda, registrarGrupoConhecido } = criarFluxoAgenda({
+const { tratarAgenda, iniciarAgenda, registrarGrupoConhecido, temAgendaIncompletaPendente } = criarFluxoAgenda({
   responder, salvarTrocaCurta, avisarDonaPV, eDona,
   prepararBaseFactual, assuntosMod, llm, errosMod, enviarTextoUnico
 });
@@ -399,6 +399,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
         .filter((m) => !dados.messageId || m.messageId !== dados.messageId),
       segurancaBarrar: Boolean(avaliacaoAutoridade.barrar),
       leituraPendente: temConfirmacaoLeituraPendente(dados),
+      agendaIncompleta: temAgendaIncompletaPendente(dados),
       disputaAtiva: Boolean(memoriaSegura('fatos-disputa-quadro',
         () => (fatos ? fatos.buscarDisputaAtiva(dados.chatId) : null), null)),
       querContinuar: Boolean(dados.querContinuar),

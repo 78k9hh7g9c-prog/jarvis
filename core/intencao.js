@@ -29,7 +29,7 @@ const PALAVRAS_PEDIDO = new Set([
   'assistir', 'nota', 'anos', 'ano', 'tem', 'ainda', 'foi', 'publicado',
   'publicada', 'publicacao', 'lancado', 'lancada', 'lancamento', 'estreia',
   'estreou', 'saiu', 'autor', 'autora', 'escreveu', 'editora', 'paginas',
-  'agente', 'participante', 'pessoa', 'primeira', 'primeiro', 'edicao',
+  'agente', 'participante', 'pessoa', 'musica', 'video', 'primeira', 'primeiro', 'edicao',
   'traducao', 'volume', 'originalmente'
 ]);
 
@@ -73,6 +73,9 @@ function extrairEntidadeAtual(texto) {
     /^(.+?)\s+(?:foi\s+)?(?:publicado|publicada|lancado|lancada|estreou)\b/,
     /\b(?:publicado|publicada|publicacao|lancado|lancada|lancamento|estreou|saiu)\s+(?:o\s+|a\s+)?(?:livro\s+|serie\s+|filme\s+|anime\s+|manga\s+|obra\s+)?(.+)$/,
     /\bquem\s+escreveu\s+(?:o\s+|a\s+)?(?:livro\s+)?(.+)$/,
+    /\bletra\s+(?:de|da|do)\s+(.+)$/,
+    /\b(?:baixa|baixar|download)\s+(?:a\s+musica\s+|o\s+video\s+)?(?:de\s+|da\s+|do\s+)?(.+)$/,
+    /\b(?:resume|resumir|resumo)\s+(?:o\s+)?(?:video|filme|serie|livro)\s+(?:de\s+|da\s+|do\s+)?(.+)$/,
     /\b(?:autor|autora|editora|sinopse|elenco|trama|enredo)\s+(?:de|do|da)\s+(?:o\s+|a\s+)?(?:livro\s+|serie\s+|filme\s+|anime\s+|manga\s+|obra\s+)?(.+)$/,
     /\b(?:livro|serie|filme|anime|manga|obra)\s+(.+)$/,
     /\bquem\s+(?:foi|e|era)\s+(.+)$/,
@@ -171,9 +174,16 @@ function ehProvocacaoDirigida(texto, opcoes = {}) {
   const t = semVocativo(bruto);
   if (!t || t.split(/\s+/).length > 12) return false;
   if (RE_CORRECAO.test(t)) return false;
+  // Nome como sujeito, sem virgula de vocativo, e terceira pessoa:
+  // "Jarves sabe muito kkk" fala DELE, nao com ele.
+  const primeiraPalavra = bruto.split(/\s+/)[0] || '';
+  const segundaPalavra = normalizar(bruto).split(' ')[1] || '';
+  if (temNomeBot(primeiraPalavra) && !/[,!:]$/.test(primeiraPalavra) &&
+      ['sabe', 'ta', 'esta', 'e', 'genio'].includes(segundaPalavra) &&
+      !bruto.includes('?')) return false;
   // Confirmacao de pendente aberta (leitura/download) nao e ironia.
   if (/^(aham|uhum|claro|sei|obvio|logico)\b/.test(t) &&
-      (opcoes.leituraPendente || opcoes.pendenteAberto ||
+      (opcoes.leituraPendente || opcoes.pendenteAberto || opcoes.agendaIncompleta ||
        opcoes.pendente || opcoes.pendenteDownload)) return false;
   // Terceira pessoa com sujeito nomeado, sem vocativo/segunda pessoa,
   // nao e provocacao dirigida (PV chamado nao basta).
@@ -197,6 +207,10 @@ function ehProvocacaoDirigida(texto, opcoes = {}) {
 function detectarModulo(t, atributo, entidade, opcoes) {
   if (/\b(manda a letra|traduz a letra|letra (de|da|do|dessa|desse)|traduz ela|traduz essa musica)\b/.test(t)) return 'letra';
   if (/\b(baixa|baixar|download)\b/.test(t)) return 'download';
+  const atributoObraPrevio = ['primeiraPublicacao', 'anoEdicao', 'anoTraducao',
+    'estreia', 'periodoSerie', 'primeiroVolume', 'autor', 'editora',
+    'paginasEdicao', 'elenco', 'sinopse'].includes(atributo);
+  if (atributoObraPrevio || /\b(sinopse|elenco|temporadas?|episodios?|onde assistir|livro|serie|filme|anime|manga|novela)\b/.test(t)) return 'obra';
   if (/\b(dolar|euro|cambio|cotacao|bitcoin|cripto|selic|ipca|cdi|ibovespa|bolsa de valores)\b/.test(t)) return 'financeiro';
   if (/\b(agenda|agendar|agende|lembrete|postagem programada)\b/.test(t)) return 'agenda';
   if (/\b(menu|funcoes)\b/.test(t) && t.split(' ').length <= 5) return 'menu';
@@ -205,16 +219,14 @@ function detectarModulo(t, atributo, entidade, opcoes) {
   if (/\b(resume|resumir|resumo)\b/.test(t) && /\b(video|reels|shorts|tiktok|youtube|instagram)\b/.test(t)) return 'video';
   if (/\b(resume|resumir|resumo|transcreve|traduz)\b/.test(t) && /\b(audio|mp3|pdf|epub|documento|link)\b/.test(t)) return 'resumo';
   if (/\bque musica e essa\b/.test(t)) return 'audio';
-  const atributoObra = ['primeiraPublicacao', 'anoEdicao', 'anoTraducao',
-    'estreia', 'periodoSerie', 'primeiroVolume', 'autor', 'editora',
-    'paginasEdicao', 'elenco', 'sinopse'].includes(atributo);
-  if (atributoObra || /\b(sinopse|elenco|temporadas?|episodios?|onde assistir|livro|serie|filme|anime|manga|novela)\b/.test(t) ||
-      (opcoes.ultimaObra && entidade && entidade === entidadeContexto(opcoes))) return 'obra';
+  if (opcoes.ultimaObra && entidade && entidade === entidadeContexto(opcoes)) return 'obra';
   return '';
 }
 
 function respostaPendente(t, pendenteDownload, pendente, opcoes = {}) {
   const palavras = t.split(/\s+/).filter(Boolean);
+  if (opcoes.agendaIncompleta &&
+      /^(claro|aham|uhum|sim|ok|beleza|pode|isso)[.! ]*$/.test(t)) return true;
   if (opcoes.leituraPendente &&
       /^(sim|ok|beleza|pode|pode mandar|manda|comeca|vai|confirmo|quero|continua|continue|isso|aham|uhum|nao|agora nao|deixa|depois|chega|para)[.! ]*$/.test(t)) return true;
   if (pendenteDownload) {
@@ -222,7 +234,7 @@ function respostaPendente(t, pendenteDownload, pendente, opcoes = {}) {
         (/^(sim|quero|manda|pode|traduz|nao|deixa)$/.test(t) || /\btraduz\b/.test(t))) return true;
     // interpretarEscolhaFormato interno: token de formato em frase curta.
     if (pendenteDownload.aguardandoFormato && palavras.length <= 6 &&
-        /\b(musica|mp3|audio|som|video|mp4|clipe|reel|reels|shorts)\b/.test(t)) return true;
+        /\b(musica|mp3|audio|som|video|mp4|clipe|reel|reels|shorts|resumo|resumir|explica|explicar)\b/.test(t)) return true;
     // escolherOpcao interno: numero/ordinal/nenhuma em ate 4 palavras.
     if (Array.isArray(pendenteDownload.opcoes) && pendenteDownload.opcoes.length &&
         palavras.length <= 4 &&
@@ -360,9 +372,11 @@ function montarQuadroIntencao(texto, opcoes = {}) {
       : citada && entidadeNova ? 'citada-fundo' : 'nova';
     motivo = continuaContexto ? 'comando-continuacao-contexto' : 'comando-explicito-atual';
     exigeFonte = modulo === 'obra' || modulo === 'financeiro';
+    pendenteAutorizado = respondePendente;
     orcamento = modulo ? { maxTokens: 0, contextoChars: 0 } : { maxTokens: 550, contextoChars: 600 };
   } else if (respondePendente) {
-    ato = 'comando'; alvo = 'pendente'; modulo = 'download'; rota = 'pendente';
+    ato = 'comando'; alvo = 'pendente';
+    modulo = opcoes.agendaIncompleta ? 'agenda' : 'download'; rota = 'pendente';
     relacaoContexto = 'continuacao'; motivo = 'resposta-pendente';
     pendenteAutorizado = true;
     orcamento = { maxTokens: 0, contextoChars: 0 };
@@ -429,7 +443,7 @@ function montarQuadroIntencao(texto, opcoes = {}) {
         : contextoAutorizado && entidadeCtx ? 'contexto-autorizado' : 'nenhuma',
       contextoIgnorado: Boolean(temContexto && !contextoAutorizado),
       citadaPresente: Boolean(citada),
-      pendentePresente: Boolean(opcoes.pendenteDownload || opcoes.pendente)
+      pendentePresente: Boolean(opcoes.pendenteDownload || opcoes.pendente || opcoes.agendaIncompleta)
     }
   };
 }

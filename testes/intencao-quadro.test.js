@@ -604,3 +604,71 @@ test('revisao: variantes naturais de entidade nao herdam Duna', () => {
     assert.strictEqual(q.relacaoContexto, 'continuacao', frase);
   }
 });
+
+test('sonda 9: agenda incompleta claro nao e provocacao', () => {
+  for (const frase of ['claro', 'aham', 'uhum']) {
+    const q = intencao.montarQuadroIntencao(frase, { agendaIncompleta: true });
+    assert.notStrictEqual(q.ato, 'provocacao', frase + ' ' + JSON.stringify(q));
+    assert.strictEqual(q.pendenteAutorizado, true, frase + ' ' + JSON.stringify(q));
+    assert.strictEqual(q.modulo, 'agenda', frase + ' ' + JSON.stringify(q));
+  }
+  const orq = fs.readFileSync(path.join(__dirname, '..', 'core', 'orquestrador.js'), 'utf8');
+  assert.match(orq, /agendaIncompleta:/);
+});
+
+test('sonda 10: entidade atual nao troca modulo nem herda obra antiga', () => {
+  for (const frase of ['manda a letra de Harry Potter', 'baixa Harry Potter']) {
+    const q = intencao.montarQuadroIntencao(frase, contextoDuna);
+    assert.strictEqual(q.entidadeAtual, 'harry potter', frase + ' ' + JSON.stringify(q));
+    assert.strictEqual(q.contextoAutorizado, false, frase + ' ' + JSON.stringify(q));
+  }
+  for (const frase of ['sinopse do dolar', 'quando foi publicado o livro do dolar?']) {
+    const q = intencao.montarQuadroIntencao(frase, contextoDuna);
+    assert.strictEqual(q.modulo, 'obra', frase + ' ' + JSON.stringify(q));
+  }
+  const cotacao = intencao.montarQuadroIntencao('qual a cotacao do dolar?', contextoDuna);
+  assert.strictEqual(cotacao.modulo, 'financeiro');
+});
+
+test('sonda 11: terceira pessoa com vocativo nao e provocacao dirigida', () => {
+  for (const frase of [
+    'Jarves, meu irmao sabe muito', 'Jarves, ele sabe muito kkk',
+    'Jarves, o professor e muito inteligente, ne',
+    'Jarves, por que ele e tao burro?',
+    'Jarves sabe muito kkk', 'Jarves ta lento hoje', 'Jarves genio kkk'
+  ]) {
+    const q = intencao.montarQuadroIntencao(frase, { ehGrupo: true, foiChamado: true });
+    assert.notStrictEqual(q.ato, 'provocacao', frase + ' ' + JSON.stringify(q));
+    assert.strictEqual(pistas.ehProvocacaoIronica(frase, { ehGrupo: true }), false, frase);
+  }
+});
+
+test('sonda 12: pendente formato recolhe resumo e comando de formato', () => {
+  const formato = { aguardandoFormato: true };
+  for (const frase of ['resumo', 'quero resumo', 'baixa a musica', 'baixa o video']) {
+    const q = intencao.montarQuadroIntencao(frase, { pendenteDownload: formato });
+    assert.strictEqual(q.pendenteAutorizado, true, frase + ' ' + JSON.stringify(q));
+  }
+  const nova = intencao.montarQuadroIntencao('quem foi Marie Curie?', { pendenteDownload: formato });
+  assert.strictEqual(nova.pendenteAutorizado, false);
+});
+
+test('sonda 13: homonimo obra autor pelo sobrenome e variante do autor', async () => {
+  const fetchSobrenome = async () => resp({ docs: [
+    { title: 'Duna', first_publish_year: 2020, author_name: ['Autor Errado'], edition_count: 99 },
+    { title: 'Duna', first_publish_year: 1965, author_name: ['Frank Herbert'], edition_count: 1 }
+  ] });
+  const porSobrenome = await ent.buscarObra(
+    { titulo: 'Duna', tipo: 'livro', contexto: 'o livro do Herbert' },
+    { fetchImpl: fetchSobrenome, log: () => {} });
+  assert.strictEqual(porSobrenome.autor, 'Frank Herbert', JSON.stringify(porSobrenome));
+  assert.strictEqual(porSobrenome.evidencia.primeiraPublicacao, '1965');
+
+  const fetchVariante = async () => resp({ docs: [
+    { title: 'Duna', first_publish_year: 2015, author_name: ['Frank Herbert'], edition_count: 99 },
+    { title: 'Dune', alternative_title: ['Duna'], first_publish_year: 1965, author_name: ['Herbert, Frank'] }
+  ] });
+  const variante = await ent.buscarObra({ titulo: 'Duna', tipo: 'livro' },
+    { fetchImpl: fetchVariante, log: () => {} });
+  assert.strictEqual(variante.evidencia.primeiraPublicacao, '1965', JSON.stringify(variante));
+});
