@@ -827,13 +827,28 @@ function criarFluxoAgenda(deps = {}) {
     await registrarGrupo(sock, dados, store);
     salvar(store);
     const visiveis = agendasVisiveis(store, dados);
-    if (!visiveis.length) {
-      await responderTexto(sock, dados, 'Nenhuma agenda ativa por aqui. Pra criar: "de dois em dois dias posta nesse grupo sobre <assunto>". 🙄', msgOriginal);
+    const lista = visiveis.map((a, i) =>
+      (i + 1) + '. ' + resumoAgenda(a) +
+      (a.nomePedidoPor ? ' (pedido de ' + a.nomePedidoPor + ')' : '')).join('\n');
+    const textoLista = visiveis.length
+      ? 'Agendas ativas: 📅\n' + lista + '\nPra apagar: "cancela a agenda <numero>".'
+      : 'Nenhuma agenda ativa por aqui. Pra criar: "de dois em dois dias posta nesse grupo sobre <assunto>". 🙄';
+    // Item 8 (Lu 2027-01-01): lista pedida no grupo nao expoe os
+    // pedidos ali; a completa vai pro PV da dona e o grupo so
+    // recebe a confirmacao do envio.
+    if (dados.ehGrupo) {
+      const completo = eDona(dados) ? textoLista
+        : 'Agendas ativas (lista completa, pedida no grupo): 📅\n' +
+          (store.agendas.filter((a) => a.ativa !== false).map((a, i) =>
+            (i + 1) + '. ' + resumoAgenda(a) +
+            (a.nomePedidoPor ? ' (pedido de ' + a.nomePedidoPor + ')' : '')).join('\n') ||
+            'Nenhuma agenda ativa.');
+      const enviou = avisarDonaPV ? await avisarDonaPV(sock, completo) : false;
+      await responderTexto(sock, dados, enviou
+        ? 'Mandei a lista completa das agendas no PV da minha dona. 📅 Aqui no grupo eu não exponho os pedidos.'
+        : 'Não consegui mandar a lista no PV da minha dona agora. 🙄 Pede de novo daqui a pouco, ou pede no PV.', msgOriginal);
     } else {
-      const lista = visiveis.map((a, i) =>
-        (i + 1) + '. ' + resumoAgenda(a) +
-        (eDona(dados) && a.nomePedidoPor ? ' (pedido de ' + a.nomePedidoPor + ')' : '')).join('\n');
-      await responderTexto(sock, dados, 'Agendas ativas: 📅\n' + lista + '\nPra apagar: "cancela a agenda <numero>".', msgOriginal);
+      await responderTexto(sock, dados, textoLista, msgOriginal);
     }
     await concluirAmpulheta();
     return true;

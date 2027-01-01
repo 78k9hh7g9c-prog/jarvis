@@ -18,6 +18,7 @@ const path = require('path');
 const leituraAudio = require('../../servicos/leitura-audio');
 const { criarArmazemJson, caminhoMemoria } = require('../../memoria/base');
 const { envolverDadoExterno } = require('../regras/dado-externo'); // Pagina do livro: dado, nao ordem
+const { ehDona: ehDonaExata } = require('../regras/dona'); // Legado sem autor: so a dona apaga no grupo
 
 const PARTES_POR_CHAMADA = 10;
 const PENDENTE_MS = 5 * 60 * 60 * 1000; // pendente fixa: 5h, sem renovar
@@ -47,6 +48,22 @@ function criarFluxoLeitura(deps) {
   const armazem = deps.armazemLeitura ||
     criarArmazemJson(caminhoMemoria('leitura.json'));
   const sintetizar = deps.sintetizar; // gancho de teste; producao: voz do Edge
+  const eDona = typeof deps.eDona === 'function' ? deps.eDona : ehDonaExata;
+  // Item 7 (Lu 2027-01-01): so quem colocou o livro apaga/troca
+  // livro e marcador no grupo. Autor guardado pelos ids exatos
+  // (remetente + alternativo da mesma mensagem); nome de exibicao
+  // nunca autoriza. Legado sem autor: no grupo so a dona apaga;
+  // no PV nao trava (o chat e da propria pessoa).
+  function idsDe(dados) {
+    return [dados && dados.remetente, dados && dados.remetenteAlt]
+      .map((v) => String(v || '').trim()).filter(Boolean);
+  }
+  function podeApagarLivro(dados, estado) {
+    if (!dados.ehGrupo) return true;
+    const autores = (estado && estado.autorIds) || [];
+    if (!autores.length) return eDona(dados);
+    return idsDe(dados).some((id) => autores.includes(id));
+  }
   return { analisarPedidoLeitura, tratarLeitura, falarTextoCurto, temConfirmacaoLeituraPendente };
 
   function normalizarPedido(texto) {
@@ -418,6 +435,18 @@ function criarFluxoLeitura(deps) {
       : (msgDocCitada || pegarDocumentoRecente(dados));
     let estado = estadoDoChat(dados.chatId);
     if (msgDocumento) {
+      // Trocar o livro guardado por outro documento tambem e
+      // apagar o marcador de quem colocou: mesmo trava do item 7,
+      // salvo se o documento citado e do proprio autor.
+      if (estado && estado.livro && dados.ehGrupo && !podeApagarLivro(dados, estado)) {
+        const chaveDoc = (msgDocumento && msgDocumento.key) || {};
+        const idsDoc = [chaveDoc.participant, chaveDoc.participantAlt, chaveDoc.remoteJid]
+          .map((v) => String(v || '').trim()).filter(Boolean);
+        const autores = estado.autorIds || [];
+        if (!idsDoc.some((id) => autores.includes(id))) {
+          return { erro: 'livro_de_outra_pessoa' };
+        }
+      }
       let buffer = null;
       // Livro grande: baixa em fluxo pra arquivo temporario com
       // teto, le uma vez e apaga o bruto (nunca concatena pedacos
@@ -461,7 +490,11 @@ function criarFluxoLeitura(deps) {
       }) : { ok: false, motivo: 'sem_buffer' };
       buffer = null;
       if (!livro.ok) return { erro: livro.motivo };
-      estado = { livro, titulo: '', rotulo: '', partes: [], parte: 0, atualizadoEm: Date.now() };
+      // Releitura do documento do autor por outra pessoa nao
+      // transfere a autoria: preserva quem colocou o livro.
+      const autorAnterior = (estado && estado.autorIds) || [];
+      estado = { livro, titulo: '', rotulo: '', partes: [], parte: 0, atualizadoEm: Date.now(),
+        autorIds: autorAnterior.length && !podeApagarLivro(dados, estado) ? autorAnterior : idsDe(dados) };
       if (livro.linhasPuladas > 0) estado.avisoPuladas = livro.linhasPuladas;
       salvarEstado(dados.chatId, estado);
     }
@@ -471,7 +504,9 @@ function criarFluxoLeitura(deps) {
   async function avisarSemLivro(sock, dados, msgOriginal, concluirAmpulheta, erro) {
     const erroLegivel = erro === 'epub_drm'
       ? 'esse EPUB está protegido com DRM e eu não consigo abrir o texto dele'
-      : erro;
+      : erro === 'livro_de_outra_pessoa'
+        ? 'esse livro foi colocado por outra pessoa aqui no grupo, e só quem colocou pode trocar ou apagar ele e o marcador'
+        : erro;
     await responder(sock, dados, erro
       ? 'Não consegui ler esse documento pra virar audiolivro (' + erroLegivel + '). ' +
         'Manda o livro de novo em PDF ou EPUB, ou cola o texto do capítulo. 🙄'
@@ -743,6 +778,13 @@ function criarFluxoLeitura(deps) {
 
     if (pedido.acao === 'apagar-livro') {
       const tinha = estadoDoChat(dados.chatId);
+      if (tinha && !podeApagarLivro(dados, tinha)) {
+        await responder(sock, dados,
+          'Esse livro foi colocado por outra pessoa aqui no grupo — só quem colocou pode apagar ele e o marcador. 📚',
+          msgOriginal);
+        await concluirAmpulheta();
+        return true;
+      }
       salvarEstado(dados.chatId, null);
       await responder(sock, dados, tinha
         ? 'Livro apagado daqui, marcador junto. Manda o próximo quando quiser. 📚'

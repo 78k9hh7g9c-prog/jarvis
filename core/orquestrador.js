@@ -206,7 +206,7 @@ const { tratarAgenda, iniciarAgenda } = criarFluxoAgenda({
 });
 
 const { analisarPedidoLeitura, tratarLeitura, falarTextoCurto, temConfirmacaoLeituraPendente } = criarFluxoLeitura({
-  textoUtil, responder, enviarTextoUnico, salvarTrocaCurta,
+  textoUtil, responder, enviarTextoUnico, salvarTrocaCurta, eDona,
   pegarMsgDocumentoCitada, pegarDocumentoRecente, baixarBufferDocumento,
   logChamada, ehCorrecao, extrairCorrecao, pessoasUtil,
   gerarAnalise: (prompt) => llm.responder(prompt, '', { maxTokens: 700 })

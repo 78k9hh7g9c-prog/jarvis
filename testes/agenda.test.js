@@ -117,10 +117,12 @@ test('cancelar: um so cancela direto; varios pergunta qual e recolhe numero', as
 });
 
 test('lista agendas e postagem vencida com fonte, recorrente reagenda', async () => {
-  const { fluxo, enviadas, ctx } = montar();
+  const { fluxo, enviadas, avisosDona, ctx } = montar();
   await fluxo.tratarAgenda(ctx({ texto: 'de dois em dois dias posta nesse grupo sobre ecologia' }));
   await fluxo.tratarAgenda(ctx({ texto: 'Jarves, agendas' }));
-  assert.match(enviadas.at(-1).texto, /Agendas ativas/);
+  // Item 8: no grupo so confirma; completa vai pro PV da dona.
+  assert.match(enviadas.at(-1).texto, /PV da minha dona/);
+  assert.match(avisosDona.at(-1), /Agendas ativas/);
   const agenda = { ...fluxo.carregar().agendas[0] };
   const postadas = await fluxo.verificarVencidas(
     { groupMetadata: async () => ({ subject: 'Grupo SD' }) },
