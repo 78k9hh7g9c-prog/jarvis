@@ -24,15 +24,17 @@ test('gatilhos do menu entram; ajuda com assunto nao', () => {
   }
 });
 
-test('menu aprovado Lu 2027-01-01: titulos negrito, palavra-chave, conversa por ultimo', () => {
+test('menu aprovado Lu 2027-01-01: negrito so nos titulos, palavra-chave, conversa por ultimo', () => {
   const linhas = MENU_FUNCOES.split('\n');
   for (const titulo of ['*Áudio e livro*','*Texto, documento e foto*','*Música e vídeo*','*Dinheiro*','*Grupo*','*Agenda*','*Conversa e pesquisa*']) assert.ok(linhas.includes(titulo), titulo);
   assert.ok(MENU_FUNCOES.indexOf('*Conversa e pesquisa*') > MENU_FUNCOES.indexOf('*Agenda*'));
-  assert.match(MENU_FUNCOES, /\*Transcrever, resumir ou traduzir áudio\*.*\*"transcreve"\*/);
-  assert.match(MENU_FUNCOES, /\*Livro em PDF e EPUB lido em áudio\*.*lê cinco páginas a partir da página 20.*\*marcador\*/);
+  const titulos = new Set(['📚 *Menu do Jarves* — o que eu faço, sem enrolação:','*Áudio e livro*','*Texto, documento e foto*','*Música e vídeo*','*Dinheiro*','*Grupo*','*Agenda*','*Conversa e pesquisa*']);
+  for (const linha of linhas) if (!titulos.has(linha)) assert.ok(!linha.includes('*'), linha);
+  assert.match(MENU_FUNCOES, /Transcrever, resumir ou traduzir áudio.*"transcreve"/);
+  assert.match(MENU_FUNCOES, /Livro em PDF e EPUB lido em áudio.*lê cinco páginas a partir da página 20.*marcador/);
   assert.match(MENU_FUNCOES, /inclusive reel.*baixa a música desse link/);
-  assert.match(MENU_FUNCOES, /\*Assuntos nas fontes próprias:\*.*medicina, psicologia.*serviços públicos, culinária.*\*sem diagnosticar ninguém\*/);
-  assert.match(MENU_FUNCOES, /rodapé \*Mensagem programada\*/);
+  assert.match(MENU_FUNCOES, /Assuntos nas fontes próprias:.*medicina, psicologia.*serviços públicos, culinária.*sem diagnosticar ninguém/);
+  assert.match(MENU_FUNCOES, /rodapé Mensagem programada/); assert.doesNotMatch(MENU_FUNCOES, /\*Mensagem programada\*/);
   assert.match(MENU_FUNCOES, /lista completa no PV da dona/);
   assert.match(MENU_FUNCOES, /só quem colocou apaga/);
   assert.doesNotMatch(MENU_FUNCOES, /_[^_\n]+_|detetive/i);
