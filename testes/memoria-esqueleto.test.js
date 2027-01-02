@@ -139,8 +139,9 @@ test('curta: limpar grupo/tudo continua limpando a janela em RAM junto', () => {
 
 test('exports publicos das tres memorias identicos aos de antes', () => {
   assert.deepStrictEqual(Object.keys(require('../memoria/curta')).sort(), [
-    'MAX_JANELA', 'adicionar', 'adicionarTroca', 'alimentarJanela', 'buscar',
-    'buscarJanela', 'carregar', 'corrigirUltima', 'criarCurta', 'limparGrupo',
+    'JANELA_TTL_MS', 'MAX_JANELA', 'adicionar', 'adicionarTroca', 'alimentarJanela',
+    'buscar', 'buscarJanela', 'carregar', 'corrigirUltima', 'criarCurta',
+    'invalidarUltimaTroca', 'limparGrupo',
     'limparTudo', 'normalizarTimestamp'
   ]);
   assert.deepStrictEqual(Object.keys(require('../memoria/fatos')).sort(), [

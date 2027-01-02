@@ -21,7 +21,7 @@ function criarFluxoAudioMusica(deps) {
   const EXPIRACAO_MUSICA_IDENTIFICADA_MS = 5 * 60 * 60 * 1000;
   const audiosRecentes = new Map(); // Ultimo audio de musica por chat (janela, so RAM)
   const EXPIRACAO_AUDIO_RECENTE_MS = 2 * 60 * 60 * 1000;
-  return { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento, pegarMsgAudioAlvo, baixarBufferDocumento, resolverNomeMusicaDaFoto, buscarOpcoesMidiaPorNome, enviarLetra, registrarMusicaIdentificada, pegarMusicaIdentificada, registrarAudioRecente, pegarAudioRecente, ehAudioMusicaSemPedido, temPossivelComandoVozPara, baixarETranscreverAudio, amostraTranscricao, enviarLetraDaIdentificada, baixarIdentificada, tratarPedidoAudio, alvoTraduzMusica, temPendenteDownloadPara, tratarIdentificarMusica, tratarLetraPorNome };
+  return { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento, pegarMsgAudioAlvo, baixarBufferDocumento, resolverNomeMusicaDaFoto, buscarOpcoesMidiaPorNome, enviarLetra, registrarMusicaIdentificada, pegarMusicaIdentificada, limparMusicaIdentificada, registrarAudioRecente, pegarAudioRecente, ehAudioMusicaSemPedido, temPossivelComandoVozPara, baixarETranscreverAudio, amostraTranscricao, enviarLetraDaIdentificada, baixarIdentificada, tratarPedidoAudio, alvoTraduzMusica, temPendenteDownloadPara, tratarIdentificarMusica, tratarLetraPorNome };
 
 // Extrai mensagem de foto citada caso o usuario tenha respondido a uma imagem
 function pegarMsgFotoCitada(msgOriginal) {
@@ -258,6 +258,10 @@ function pegarMusicaIdentificada(dados) {
     return null;
   }
   return info;
+}
+
+function limparMusicaIdentificada(dados) {
+  musicasIdentificadas.delete(chavePendente(dados));
 }
 
 // Audio de voz curto sem texto: candidato a comando/pergunta por voz.

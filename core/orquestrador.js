@@ -146,7 +146,7 @@ const { tratarFinanceiro } = criarFluxoFinanceiro({
 const { pegarMsgFotoCitada, ehDocumentoAudio, desembrulharDocumento,
   pegarMsgAudioAlvo, baixarBufferDocumento, resolverNomeMusicaDaFoto,
   buscarOpcoesMidiaPorNome, enviarLetra, registrarMusicaIdentificada,
-  pegarMusicaIdentificada, registrarAudioRecente, ehAudioMusicaSemPedido,
+  pegarMusicaIdentificada, limparMusicaIdentificada, registrarAudioRecente, ehAudioMusicaSemPedido,
   temPossivelComandoVozPara, baixarETranscreverAudio,
   amostraTranscricao, enviarLetraDaIdentificada, baixarIdentificada,
   tratarPedidoAudio, alvoTraduzMusica, temPendenteDownloadPara,
@@ -437,13 +437,24 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
         ctx.quadro = quadro;
       }
     }
-    console.log(intencao.formatarLogDecisao(quadro, { veredito: 'roteado' }));
+    // Arbitro completo: cada modulo so executa se for dono da rota
+    // (candidato explicito so vence quadro generico; perdedor de
+    // intencao composta e meta/correcao/provocacao nao sequestram).
+    const podeExecutar = (modulo, opcoes = {}) =>
+      intencao.avaliarRota(quadro, modulo, { candidato: true, ...opcoes }).autorizado;
+    ctx.podeExecutar = podeExecutar;
 
     // Correcao citando invalida o contexto antigo (assunto/obra
     // guardados nao voltam como verdade na proxima pergunta).
     if (quadro.ato === 'correcao' && quadro.invalidaContexto) {
       cacheAssunto.limpar(chave);
       limparUltimaObra(dados);
+      if (limparMusicaIdentificada) limparMusicaIdentificada(dados);
+      apagarPendente(fiosPV, dados.chatId);
+      apagarPendente(pendentes, chave);
+      memoriaSegura('curta-invalidar-correcao',
+        () => (curta && curta.invalidarUltimaTroca
+          ? curta.invalidarUltimaTroca(dados.chatId, { motivo: quadro.motivo }) : null), null);
     }
 
     // Acusacao/correcao citando fala dele: confere antes de agenda,
@@ -476,40 +487,38 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     // pendente generico/reacao: so com pendente valida (5h) e so se
     // o quadro nao for meta/correcao.
     if (quadro.ato !== 'meta' && quadro.ato !== 'correcao' &&
-        temConfirmacaoLeituraPendente(dados) && await tratarLeitura(ctx)) return;
+        temConfirmacaoLeituraPendente(dados) && podeExecutar('leitura') && await tratarLeitura(ctx)) return;
 
     // Boas-vindas/agenda/PV sao comando explicito: meta/correcao nao
     // sao sequestradas por esses modulos.
     if (quadro.ato !== 'meta' && quadro.ato !== 'correcao') {
       // Boas-vindas manual: pedido explicito com pessoa marcada/citada.
-      if (await tratarBoasVindas(sock, dados, msgOriginal, concluirAmpulheta)) return;
+      if (podeExecutar('boas-vindas') && await tratarBoasVindas(sock, dados, msgOriginal, concluirAmpulheta)) return;
 
       // Agenda de postagens: dona direto, terceiro espera OK da dona
       // no PV; lista/cancela com desambiguacao numerada.
-      if (await tratarAgenda(ctx)) return;
+      if (podeExecutar('agenda') && await tratarAgenda(ctx)) return;
 
       // Continuar no PV: aceite/recusa de oferta ou pedido direto.
-      if (await tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, concluirAmpulheta)) return;
+      if (podeExecutar('pv') && await tratarPedidoPV(sock, dados, msgOriginal, pendente, chave, concluirAmpulheta)) return;
     }
 
     // Pendentes de download/letra so continuam se a mensagem atual
     // responde a eles (escolha/formato/sim) ou e comando/continuacao;
     // pergunta nova/meta/correcao nao sao engolidas pelo pendente.
-    if ((quadro.pendenteAutorizado || quadro.ato === 'comando' ||
-        quadro.ato === 'continuacao') &&
-        await tratarPendentesDownload(ctx)) return;
+    if (quadro.pendenteAutorizado &&
+        podeExecutar('pendente-download') && await tratarPendentesDownload(ctx)) return;
     pendDl = ctx.pendDl;
 
     // Continuacao de resposta longa / parar, na mesma regra.
-    if ((quadro.pendenteAutorizado || quadro.ato === 'comando' ||
-        quadro.ato === 'continuacao') &&
-        await tratarContinuacaoPendente(ctx)) return;
+    if (quadro.pendenteAutorizado &&
+        podeExecutar('pendente') && await tratarContinuacaoPendente(ctx)) return;
 
     // Continuacao de disputa so com contexto autorizado pelo quadro.
     try {
       if ((quadro.contextoAutorizado || quadro.ato === 'continuacao' ||
           quadro.ato === 'comando') &&
-          await tratarContinuacaoDisputa(sock, dados, msgOriginal, concluirAmpulheta)) return;
+          podeExecutar('disputa') && await tratarContinuacaoDisputa(sock, dados, msgOriginal, concluirAmpulheta)) return;
     } catch (e) {
       console.error('[memoria] disputa falhou, seguindo fluxo normal:', e.message);
     }
@@ -577,7 +586,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     ctx.explicitoForaModulo = explicitoForaModulo;
 
     // Financeiro + datas/fontes citadas.
-    if (await tratarFinanceiro(ctx)) return;
+    if (podeExecutar('financeiro') && await tratarFinanceiro(ctx)) return;
     const classificacaoFinanceira = ctx.classificacaoFinanceira;
     const consultaFinanceira = ctx.consultaFinanceira;
 
@@ -593,14 +602,14 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     // carregam diretriz longa nem nota de identidade; factual/modulo sim.
     const instrucaoLinguagem = explicitoForaModulo || ['leve', 'conceito', 'codigo', 'matematica', 'continuacao'].includes(contratoAtual.tipo)
       ? '\n[Precisao]: denominacoes exatas como na pergunta; ambiguo, pergunte.' +
-        contratoMod.instrucaoContrato(contratoAtual) +
+        contratoMod.instrucaoContrato(contratoAtual) + intencao.instrucaoQuadro(quadro) +
         (dados.notaLuares ? '\n' + dados.notaLuares : '') +
         (dados.notaAutoridade ? '\n' + dados.notaAutoridade : '') +
         (contratoAtual.motivo === 'identidade-propria'
           ? '\n' + identidade.notaContextoIdentidade() : '')
       : REGRA_PRECISAO_TERMOS + ((contextoLinguagem && contextoLinguagem.instrucao)
         ? '\n[Diretriz de linguagem]: ' + contextoLinguagem.instrucao
-        : '') + contratoMod.instrucaoContrato(contratoAtual) +
+        : '') + contratoMod.instrucaoContrato(contratoAtual) + intencao.instrucaoQuadro(quadro) +
         (dados.notaLuares ? '\n' + dados.notaLuares : '') +
         (dados.notaAutoridade ? '\n' + dados.notaAutoridade : '') +
         '\n' + identidade.notaContextoIdentidade();
@@ -610,7 +619,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     // Audio citado/legenda: transcrever, resumir, traduzir; e
     // continuacao da musica identificada (letra/baixar/traduzir ela).
     try {
-      if ((!explicitoForaModulo || alvoTraduzMusica(dados, msgOriginal)) && await tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLinguagem, concluirAmpulheta)) return;
+      if (podeExecutar('audio') && (!explicitoForaModulo || alvoTraduzMusica(dados, msgOriginal)) && await tratarPedidoAudio(sock, dados, msgOriginal, chave, instrucaoLinguagem, concluirAmpulheta)) return;
     } catch (e) {
       if (errosMod && errosMod.registrarErro) errosMod.registrarErro('orquestrador-audio', e, { chatId: dados.chatId, fatal: true });
       await responder(sock, dados, ERRO_OUVIR_AUDIO, msgOriginal);
@@ -618,22 +627,22 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       return;
     }
 
-    if (await tratarIdentificarMusica(ctx)) return;
+    if (podeExecutar('identificar-musica') && await tratarIdentificarMusica(ctx)) return;
 
-    if (await tratarLetraPorNome(ctx)) return;
+    if (podeExecutar('letra') && await tratarLetraPorNome(ctx)) return;
 
     // Resumo de video antes do download: "resume esse video" ouve e
     // conta, nao baixa e manda o arquivo de volta.
-    if (await tratarResumoVideo(ctx)) return;
+    if (podeExecutar('resumo-video') && await tratarResumoVideo(ctx)) return;
 
-    if (await tratarDownload(ctx)) return;
+    if (podeExecutar('download') && await tratarDownload(ctx)) return;
 
     // Gerar imagem (Cloudflare FLUX): grupo so chamado, PV normal.
-    if (await tratarImagem(ctx)) return;
+    if (podeExecutar('imagem') && await tratarImagem(ctx)) return;
 
     // Aba MENU de funcoes: pronta deterministica, zero token.
     // Grupo so chega aqui chamado (porta unica); PV normal.
-    if (ehPedidoMenu(textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), ''))) {
+    if (podeExecutar('menu') && ehPedidoMenu(textoUtil.semNomeBot(textoUtil.normalizar(dados.texto), ''))) {
       await enviarTextoUnico(sock, dados.chatId, MENU_FUNCOES, msgOriginal, dados);
       salvarTrocaCurta(dados, '[menu de funcoes]');
       await concluirAmpulheta();
@@ -650,7 +659,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
       dados.texto = pedidoLeitura.pergunta;
       dados.responderEmAudio = true;
       ctx.dados = dados;
-    } else if (await tratarLeitura(ctx)) return;
+    } else if (podeExecutar('leitura') && await tratarLeitura(ctx)) return;
 
     // Documento sozinho no PV: pergunta a acao pronta, zero token,
     // sem modelo inventando saudacao (print Lu 2026-12-25). A
@@ -668,7 +677,7 @@ async function orquestrarInterno(sock, dados, msgOriginal) {
     // leve/conceito/codigo e factual com base.
     ctx.instrucaoLinguagem = instrucaoLinguagem;
     ctx.contextoLinguagem = contextoLinguagem;
-    await tratarConversaPrincipal(ctx);
+    if (podeExecutar('conversa')) await tratarConversaPrincipal(ctx);
     textoResposta = ctx.textoResposta;
     contextoInvariantes = ctx.contextoInvariantes;
     dados = ctx.dados;

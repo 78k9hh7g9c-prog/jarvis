@@ -12,6 +12,7 @@ const { criarEsqueletoMemoria } = require('./base');
 const MAX_JANELA = 10; // Ultimas mensagens lidas para se situar
 const MAX_MENSAGENS_GUARDADAS = 20; // 10 trocas (pergunta + resposta)
 const JANELA_MS = 24 * 60 * 60 * 1000; // Retencao das trocas guardadas
+const JANELA_TTL_MS = 5 * 60 * 60 * 1000; // Janela situacional: nao ressuscita assunto velho
 const MAX_GRUPOS = 200;
 const MAX_IDADE_GRUPO_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -45,6 +46,15 @@ function criarCurta(caminho) {
 
   // Alimenta a janela com TODA mensagem lida, tenha chamado o bot ou nao.
   // So leitura para se situar: nada disso vai para o disco.
+  function podarJanela(janela, agora) {
+    const limite = agora - JANELA_TTL_MS;
+    const antes = janela.length;
+    for (let i = janela.length - 1; i >= 0; i--) {
+      if (normalizarTimestamp(janela[i].timestamp, 0) <= limite) janela.splice(i, 1);
+    }
+    return janela.length !== antes;
+  }
+
   function alimentarJanela(dados) {
     if (!dados || !dados.chatId) return { ok: false, motivo: 'sem_chatId' };
     const texto = String(dados.texto || '').trim().slice(0, 1000);
@@ -54,6 +64,7 @@ function criarCurta(caminho) {
       janela = [];
       janelaPorChat.set(dados.chatId, janela);
     }
+    podarJanela(janela, normalizarTimestamp(dados.timestamp, Date.now()));
     if (dados.messageId && janela.some((m) => m.messageId === dados.messageId)) {
       return { ok: true, duplicada: true, total: janela.length };
     }
@@ -76,9 +87,23 @@ function criarCurta(caminho) {
     return { ok: true, total: janela.length };
   }
 
-  function buscarJanela(grupoId) {
+  function buscarJanela(grupoId, agora = Date.now()) {
     const janela = janelaPorChat.get(grupoId) || [];
+    podarJanela(janela, normalizarTimestamp(agora, Date.now()));
+    if (!janela.length) janelaPorChat.delete(grupoId);
     return janela.map((m) => ({ ...m }));
+  }
+
+  function metadadosQuadro(dados) {
+    const q = (dados && dados.quadro) || {};
+    return {
+      entidade: String(q.entidadeAtual || '').slice(0, 120),
+      atributo: String(q.atributoPedido || '').slice(0, 60),
+      ato: String(q.ato || '').slice(0, 40),
+      relacaoContexto: String(q.relacaoContexto || '').slice(0, 40),
+      modulo: String(q.modulo || '').slice(0, 60),
+      contextoAutorizado: q.contextoAutorizado === true
+    };
   }
 
   // --- Trocas guardadas (disco, so com participacao do bot) ---
@@ -106,21 +131,24 @@ function criarCurta(caminho) {
         nome: dados.nomeRemetente || 'participante',
         texto: pergunta,
         messageId: dados.messageId || '',
-        timestamp: normalizarTimestamp(dados.timestamp, agora)
+        timestamp: normalizarTimestamp(dados.timestamp, agora),
+        ...metadadosQuadro(dados)
       });
     }
     if (resposta) {
       // Marca com/sem base: resposta sem base nao vira verdade de
       // contexto na proxima pergunta (sem autorreforco de alucinacao).
       grupo.mensagens.push({ quem: 'bot', texto: resposta, messageId: '', timestamp: agora,
-        comBase: dados.comBase === true, semBase: dados.semBase === true });
+        comBase: dados.comBase === true, semBase: dados.semBase === true,
+        ...metadadosQuadro(dados) });
       // A resposta do bot tambem entra na janela situacional
       let janela = janelaPorChat.get(grupoId);
       if (!janela) {
         janela = [];
         janelaPorChat.set(grupoId, janela);
       }
-      janela.push({ quem: 'bot', nome: 'Jarves', remetente: '', texto: resposta.slice(0, 1000), foiChamado: false, messageId: '', timestamp: agora, comBase: dados.comBase === true, semBase: dados.semBase === true });
+      podarJanela(janela, agora);
+      janela.push({ quem: 'bot', nome: 'Jarves', remetente: '', texto: resposta.slice(0, 1000), foiChamado: false, messageId: '', timestamp: agora, comBase: dados.comBase === true, semBase: dados.semBase === true, ...metadadosQuadro(dados) });
       if (janela.length > MAX_JANELA) janela.splice(0, janela.length - MAX_JANELA);
     }
     if (grupo.mensagens.length > MAX_MENSAGENS_GUARDADAS) {
@@ -168,8 +196,46 @@ function criarCurta(caminho) {
     return { ok: false, motivo: 'nenhuma_resposta_do_bot_para_corrigir' };
   }
 
+  // Correcao citando: troca anterior continua no historico para
+  // auditoria, mas marcada corrigida/invalida e fora do uso como fato.
+  function invalidarUltimaTroca(grupoId, opcoes = {}) {
+    if (!grupoId) return { ok: false, motivo: 'sem_grupoId' };
+    const dadosArquivo = armazem.carregar();
+    const grupo = dadosArquivo[grupoId];
+    let marcou = false;
+    if (grupo && Array.isArray(grupo.mensagens)) {
+      limparVelhas(grupo, Date.now());
+      for (let i = grupo.mensagens.length - 1; i >= 0; i--) {
+        if (grupo.mensagens[i].quem === 'bot') {
+          grupo.mensagens[i].corrigida = true;
+          grupo.mensagens[i].invalidaComoFato = true;
+          grupo.mensagens[i].semBase = true;
+          grupo.mensagens[i].comBase = false;
+          grupo.mensagens[i].motivoInvalidacao = String(opcoes.motivo || 'correcao').slice(0, 60);
+          grupo.mensagens[i].invalidadaEm = Date.now();
+          marcou = true;
+          break;
+        }
+      }
+      if (marcou) { grupo.ultimaAtividade = Date.now(); salvar(dadosArquivo); }
+    }
+    const janela = janelaPorChat.get(grupoId) || [];
+    for (let i = janela.length - 1; i >= 0; i--) {
+      if (janela[i].quem === 'bot') {
+        janela[i].corrigida = true;
+        janela[i].invalidaComoFato = true;
+        janela[i].semBase = true;
+        janela[i].comBase = false;
+        marcou = true;
+        break;
+      }
+    }
+    return { ok: marcou, motivo: marcou ? 'invalidada' : 'sem_troca' };
+  }
+
   return {
     alimentarJanela,
+    invalidarUltimaTroca,
     buscarJanela,
     adicionarTroca,
     adicionar,
@@ -187,5 +253,6 @@ module.exports = {
   ...padrao,
   criarCurta,
   normalizarTimestamp,
-  MAX_JANELA
+  MAX_JANELA,
+  JANELA_TTL_MS
 };

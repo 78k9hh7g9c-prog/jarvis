@@ -37,7 +37,7 @@ function formatarTurnos(mensagens, limite) {
         ? ' (citando ' + (autorCitada ? autorCitada + ': ' : '') + '"' + citada + '")'
         : '';
       return (m.quem === 'bot'
-        ? 'Jarves' + (m.semBase ? ' (resposta sem base confirmada, nao tratar como fato)' : '') + trechoCitada + ': '
+        ? 'Jarves' + (m.invalidaComoFato || m.corrigida ? ' (resposta corrigida/invalidada, nao tratar como fato)' : m.semBase ? ' (resposta sem base confirmada, nao tratar como fato)' : '') + trechoCitada + ': '
         : (m.nome || 'Pessoa') + trechoCitada + ': ') + String(m.texto || '').slice(0, 300);
     })
     .join('\n')
@@ -58,6 +58,9 @@ function montarContextoMemoria(dados, contratoAtual) {
   const contextoAutorizado = !quadroAtual || quadroAtual.contextoAutorizado;
   const citadaFundo = Boolean(quadroAtual && quadroAtual.relacaoContexto === 'citada-fundo');
   const temFotoAtual = Boolean(dados.temFoto || dados.temFotoCitada);
+  const tetoQuadro = quadroAtual && quadroAtual.orcamento && quadroAtual.orcamento.contextoChars > 0
+    ? quadroAtual.orcamento.contextoChars : null;
+  const tetoContexto = (padrao) => tetoQuadro ? Math.min(padrao, tetoQuadro) : padrao;
   if (['leve', 'generico', 'codigo', 'matematica', 'conceito', 'continuacao'].includes(tipoContrato)) {
     const partesLeves = [];
     const nomesLeves = [...new Set(((dados.pessoas || []).map((p) => p.nome)).filter(Boolean))];
@@ -108,7 +111,7 @@ function montarContextoMemoria(dados, contratoAtual) {
       partesLeves.push('\n' + identidade.notaContextoIdentidade());
     }
     return {
-      contexto: partesLeves.join('\n').slice(0, contratoAtual.orcamento.contextoChars + 2000),
+      contexto: partesLeves.join('\n').slice(0, tetoContexto(contratoAtual.orcamento.contextoChars + 2000)),
       historicoCurto: []
     };
   }
@@ -140,16 +143,16 @@ function montarContextoMemoria(dados, contratoAtual) {
   if (trocas.length) {
     partes.push('\nConversas anteriores suas neste chat:\n' + envolverDadoExterno('conversas-anteriores', formatarTurnos(trocas.slice(-6), 1000)));
   }
-  const fatosRelevantes = memoriaSegura('fatos-buscar', () => (fatos ? fatos.buscarFatos(dados.chatId, dados.texto) : []), []);
+  const fatosRelevantes = contextoAutorizado ? memoriaSegura('fatos-buscar', () => (fatos ? fatos.buscarFatos(dados.chatId, dados.texto) : []), []) : [];
   if (fatosRelevantes.length) {
     partes.push('\nFatos ja aprovados deste grupo:\n' +
       envolverDadoExterno('fatos-aprovados', fatosRelevantes.map((f) => '- ' + f.texto).join('\n').slice(0, 1000)));
   }
-  const resumoTemas = memoriaSegura('temas-buscar', () => (temas ? temas.buscarResumo(dados.chatId, dados.texto) : ''), '');
+  const resumoTemas = contextoAutorizado ? memoriaSegura('temas-buscar', () => (temas ? temas.buscarResumo(dados.chatId, dados.texto) : ''), '') : '';
   if (resumoTemas) {
     partes.push('\nTemas de estudo do grupo:\n' + envolverDadoExterno('temas-grupo', resumoTemas.slice(0, 800)));
   }
-  return { contexto: partes.join('\n').slice(0, 3500), historicoCurto: [...janela, ...trocas] };
+  return { contexto: partes.join('\n').slice(0, tetoContexto(3500)), historicoCurto: [...janela, ...trocas].filter((m) => !(m.quem === 'bot' && m.invalidaComoFato)) };
 }
 
 // Salva so a troca em que o bot participou.

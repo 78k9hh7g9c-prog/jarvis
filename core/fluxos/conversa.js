@@ -281,6 +281,7 @@ async function tratarConversaPrincipal(ctx) {
             contextoInvariantes = {
               semBase: false, contradicoes: oficial.base.contradicoes,
               linksPermitidos: oficial.base.linksPermitidos,
+              fonte: oficial.base.fonte || 'fonte-oficial',
               pista: 'factual', base: oficial.base.blocoRefinado,
               pergunta: dados.texto, citada: dados.textoCitado || ''
             };
@@ -317,6 +318,7 @@ async function tratarConversaPrincipal(ctx) {
           semBase: false,
           contradicoes: baseFactual.contradicoes,
           linksPermitidos: baseFactual.linksPermitidos,
+          fonte: baseFactual.fonte || '-',
           pista: 'factual',
           base: baseFactual.blocoRefinado || '',
           pergunta: dados.texto,
@@ -410,11 +412,6 @@ async function finalizarResposta(ctx) {
       : { veredito: 'ok', motivos: [] };
     if (textoResposta && dados.quadro) {
       const validacaoQuadro = validarQuadroAtual(textoResposta);
-      console.log(intencao.formatarLogDecisao(dados.quadro, {
-        fonte: (contextoInvariantes && contextoInvariantes.baseObra && contextoInvariantes.baseObra.fonte) || '-',
-        campo: dados.quadro.atributoPedido || '-',
-        veredito: validacaoQuadro.veredito
-      }));
       if (validacaoQuadro.veredito === 'invalida') {
         textoResposta = fatoDeterministico || RECUSA_FONTE;
         if (!fatoDeterministico) { dados.semBase = true; dados.comBase = false; }
@@ -444,16 +441,23 @@ async function finalizarResposta(ctx) {
       // reintroduzir entidade de fundo/campo tipado trocado.
       if (textoResposta && dados.quadro) {
         const validacaoPosRevisao = validarQuadroAtual(textoResposta);
-        console.log(intencao.formatarLogDecisao(dados.quadro, {
-          fonte: (contextoInvariantes && contextoInvariantes.baseObra && contextoInvariantes.baseObra.fonte) || '-',
-          campo: dados.quadro.atributoPedido || '-',
-          veredito: validacaoPosRevisao.veredito
-        }));
         if (validacaoPosRevisao.veredito === 'invalida') {
           textoResposta = fatoDeterministico || RECUSA_FONTE;
           if (!fatoDeterministico) { dados.semBase = true; dados.comBase = false; }
         }
       }
+    }
+    // Log final unico da decisao: fonte/campo/veredito ja conhecidos,
+    // sem duplicar pre/post revisao.
+    if (dados.quadro) {
+      const validacaoFinal = textoResposta ? validarQuadroAtual(textoResposta)
+        : { veredito: 'sem-resposta' };
+      console.log(intencao.formatarLogDecisao(dados.quadro, {
+        fonte: (contextoInvariantes && contextoInvariantes.baseObra && contextoInvariantes.baseObra.fonte) ||
+          (contextoInvariantes && contextoInvariantes.fonte) || '-',
+        campo: dados.quadro.atributoPedido || '-',
+        veredito: validacaoFinal.veredito
+      }));
     }
     // Pipeline unico de saida do contrato, nesta ordem e so nesta:
     // normalizar cercas -> porta factual -> invariantes -> posAjuste

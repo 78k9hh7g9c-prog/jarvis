@@ -277,7 +277,30 @@ function classificarContratoInterno(texto, opcoes = {}) {
   if (RE_MATEMATICA_MODELO.test(t) || RE_MATEMATICA_MODELO.test(bruto)) {
     return montarContrato('matematica', { explicito: true, detalhado, detalhadoExtra, formato: 'latex', motivo: 'matematica-modelo' });
   }
-  // 4) Modulo com dono proprio, nomeado na mensagem atual.
+  // 4) Vencedor do quadro (arbitro de candidatos) manda no modulo:
+  // contrato consome, nao reinterpreta com regex concorrente.
+  if (quadro && quadro.vencedor && quadro.ato !== 'correcao') {
+    if (quadro.vencedor === 'obra' && quadro.ato === 'continuacao') {
+      return montarContrato('factual', {
+        explicito: false, detalhado, continuacao: true, incerto: false,
+        modulo: 'obra', motivo: quadro.motivo, quadro
+      });
+    }
+    if (quadro.vencedor === 'codigo') {
+      return montarContrato('codigo', { explicito: true, detalhado, formato: 'codigo', motivo: 'quadro-codigo', quadro });
+    }
+    if (['agenda', 'boas-vindas', 'pv', 'letra', 'download', 'imagem', 'leitura',
+      'menu', 'video', 'resumo-video', 'resumo', 'audio', 'identificar-musica',
+      'financeiro', 'obra'].includes(quadro.vencedor) &&
+      ['comando', 'pergunta', 'continuacao'].includes(quadro.ato)) {
+      return montarContrato('modulo', {
+        explicito: true, detalhado, modulo: quadro.vencedor,
+        continuacao: quadro.relacaoContexto === 'continuacao',
+        motivo: quadro.motivo, quadro
+      });
+    }
+  }
+  // 4b) Modulo com dono proprio, nomeado na mensagem atual.
   for (const [modulo, re] of RE_MODULO) {
     if (re.test(t) || re.test(bruto)) {
       return montarContrato('modulo', { explicito: true, detalhado, modulo, motivo: 'modulo-' + modulo });

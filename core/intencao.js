@@ -205,6 +205,10 @@ function ehProvocacaoDirigida(texto, opcoes = {}) {
 }
 
 function detectarModulo(t, atributo, entidade, opcoes) {
+  if (/\b(bem[- ]vind[oa]s?|boas[- ]vindas|cartinha de boas)\b/.test(t)) return 'boas-vindas';
+  if (/\b(manda|continua|continuar|segue|fala) (no|pelo) pv\b|\b(no|pelo) pv\b/.test(t)) return 'pv';
+  if (/\bque musica e essa\b|\bidentifica (essa|a) musica\b/.test(t)) return 'identificar-musica';
+  if (/\b(transcreve|resume|traduz) (esse|o) audio\b/.test(t)) return 'audio';
   if (/\b(manda a letra|traduz a letra|letra (de|da|do|dessa|desse)|traduz ela|traduz essa musica)\b/.test(t)) return 'letra';
   if (/\b(baixa|baixar|download)\b/.test(t)) return 'download';
   const atributoObraPrevio = ['primeiraPublicacao', 'anoEdicao', 'anoTraducao',
@@ -221,6 +225,73 @@ function detectarModulo(t, atributo, entidade, opcoes) {
   if (/\bque musica e essa\b/.test(t)) return 'audio';
   if (opcoes.ultimaObra && entidade && entidade === entidadeContexto(opcoes)) return 'obra';
   return '';
+}
+
+
+const PRECEDENCIA_MODULOS = {
+  seguranca: 100, 'boas-vindas': 95, menu: 94, codigo: 93, agenda: 92,
+  leitura: 90, pv: 88, letra: 86, download: 84, imagem: 82,
+  'resumo-video': 80, video: 79, resumo: 78, audio: 76,
+  'identificar-musica': 75, financeiro: 70, obra: 68
+};
+
+// Candidatos de intencao composta com precedencia unica: a ordem
+// de aparicao desempata dentro da mesma faixa (financeiro x obra),
+// modulo de estado (agenda/leitura) vence midia, codigo/menu sao
+// pedidos fechados. So o vencedor executa; perdedor nao sequestra.
+function detectarCandidatos(t, atributo, entidade, opcoes = {}) {
+  const achados = [];
+  const add = (modulo, re, motivo) => {
+    const m = t.match(re);
+    if (m) achados.push({ modulo, motivo, posicao: m.index || 0,
+      forca: PRECEDENCIA_MODULOS[modulo] || 50 });
+  };
+  add('boas-vindas', /\b(bem[- ]vind[oa]s?|boas[- ]vindas|cartinha de boas)\b/, 'boas-vindas-explicita');
+  add('menu', /\b(menu|funcoes)\b/, 'menu-explicito');
+  add('codigo', /\b(corrige|conserta|escreve|cria|explica)\b[^?]*\b(codigo|script|programa)\b|\b(codigo|funcao\s*\([^)]*\))\b[^?]*\b(erro|errado|funciona)\b/, 'codigo-explicito');
+  add('agenda', /\b(agenda|agendar|agende|lembrete|postagem programada|o que tem agendado|quais agendas)\b/, 'agenda-explicita');
+  add('leitura', /\b(leia|ler em audio|le em audio|capitulo \d+ em audio|le o capitulo|ler o capitulo)\b/, 'leitura-explicita');
+  add('pv', /\b(manda|continua|continuar|segue|fala) (no|pelo) pv\b/, 'pv-explicito');
+  add('letra', /\b(manda a letra|traduz a letra|letra (de|da|do|dessa|desse)|traduz ela|traduz essa musica)\b/, 'letra-explicita');
+  add('download', /\b(baixa|baixar|download)\b/, 'download-explicito');
+  add('imagem', /\b(desenha|gera uma imagem|cria uma imagem|refaz a foto)\b/, 'imagem-explicita');
+  add('resumo-video', /\b(resume|resumir|resumo)\b[^?]*\b(video|reels|shorts|tiktok|youtube|instagram)\b/, 'resumo-video-explicito');
+  add('resumo', /\b(resume|resumir|resumo|traduz)\b[^?]*\b(pdf|epub|documento|link)\b/, 'resumo-explicito');
+  add('identificar-musica', /\bque musica e essa\b|\bidentifica (essa|a) musica\b/, 'identificar-explicito');
+  add('audio', /\b(transcreve|transcrever|resume|resumir|traduz|traduzir)\b[^?]*\b(audio|mp3)\b/, 'audio-explicito');
+  add('financeiro', /\b(dolar|euro|cambio|cotacao|bitcoin|cripto|selic|ipca|cdi|ibovespa|bolsa de valores)\b/, 'financeiro-explicito');
+  const atributoObra = ['primeiraPublicacao', 'anoEdicao', 'anoTraducao',
+    'estreia', 'periodoSerie', 'primeiroVolume', 'autor', 'editora',
+    'paginasEdicao', 'elenco', 'sinopse'].includes(atributo);
+  if (atributoObra || /\b(sinopse|elenco|temporadas?|episodios?|onde assistir|livro|serie|filme|anime|manga|novela)\b/.test(t)) {
+    const m = t.match(/\b(sinopse|elenco|temporadas?|episodios?|onde assistir|livro|serie|filme|anime|manga|novela|publicado|publicada|autor|editora|estreia)\b/);
+    achados.push({ modulo: 'obra', motivo: 'obra-atributo', posicao: m ? m.index : 0,
+      forca: PRECEDENCIA_MODULOS.obra });
+  }
+  // Financeiro x obra: quem foi pedido primeiro vence.
+  const fin = achados.find((c) => c.modulo === 'financeiro');
+  const obra = achados.find((c) => c.modulo === 'obra');
+  if (fin && obra) {
+    if (fin.posicao < obra.posicao) fin.forca = 72; else obra.forca = 72;
+  }
+  const vistos = new Set();
+  return achados
+    .sort((a, b) => b.forca - a.forca || a.posicao - b.posicao)
+    .filter((c) => !vistos.has(c.modulo) && vistos.add(c.modulo));
+}
+
+function envelopeContexto(item, agora = Date.now(), ttlMs = 5 * 60 * 60 * 1000) {
+  if (!item || typeof item !== 'object') return { valido: false, motivo: 'sem-item', idadeMs: null };
+  if (item.invalidaComoFato || item.corrigida) {
+    return { valido: false, motivo: 'corrigido-invalidado', idadeMs: null };
+  }
+  let ts = Number(item.timestamp || item.criadoEm || 0);
+  if (ts && ts < 1000000000000) ts *= 1000;
+  if (!ts) return { valido: false, motivo: 'sem-timestamp', idadeMs: null };
+  const idadeMs = Math.max(0, agora - ts);
+  return idadeMs <= ttlMs
+    ? { valido: true, motivo: 'dentro-do-ttl', idadeMs, expiraEm: ts + ttlMs }
+    : { valido: false, motivo: 'ttl-expirado', idadeMs, expiraEm: ts + ttlMs };
 }
 
 function respostaPendente(t, pendenteDownload, pendente, opcoes = {}) {
@@ -274,7 +345,9 @@ function montarQuadroIntencao(texto, opcoes = {}) {
 
   let ato = 'pergunta';
   let alvo = entidadeExplicita ? 'assunto' : 'assunto';
-  let modulo = detectarModulo(t, atributoPedido, entidadeExplicita, opcoes);
+  const candidatos = detectarCandidatos(t, atributoPedido, entidadeExplicita, opcoes);
+  let modulo = (candidatos[0] && candidatos[0].modulo) ||
+    detectarModulo(t, atributoPedido, entidadeExplicita, opcoes);
   let relacaoContexto = 'nova';
   let motivo = 'pergunta-atual';
   let rota = modulo || 'factual';
@@ -438,14 +511,116 @@ function montarQuadroIntencao(texto, opcoes = {}) {
     pendenteAutorizado,
     invalidaContexto,
     entidadeContexto: entidadeCtx,
+    candidatos,
+    vencedor: modulo,
     proveniencia: {
       origemEntidade: entidadeExplicita ? 'mensagem-atual'
         : contextoAutorizado && entidadeCtx ? 'contexto-autorizado' : 'nenhuma',
       contextoIgnorado: Boolean(temContexto && !contextoAutorizado),
       citadaPresente: Boolean(citada),
-      pendentePresente: Boolean(opcoes.pendenteDownload || opcoes.pendente || opcoes.agendaIncompleta)
+      pendentePresente: Boolean(opcoes.pendenteDownload || opcoes.pendente || opcoes.agendaIncompleta),
+      validadeContextoMs: 5 * 60 * 60 * 1000,
+      criadoEm: Date.now(),
+      expiraEm: Date.now() + 5 * 60 * 60 * 1000,
+      contextoExpiraEm: contextoAutorizado ? Date.now() + 5 * 60 * 60 * 1000 : null
     }
   };
+}
+
+
+const MODULOS_DONOS = new Set([
+  'agenda', 'boas-vindas', 'pv', 'letra', 'download', 'imagem', 'leitura',
+  'menu', 'video', 'resumo-video', 'resumo', 'audio', 'identificar-musica',
+  'financeiro', 'obra', 'pendente-download', 'pendente', 'disputa'
+]);
+const ALIASES_ROTA = {
+  video: ['resumo-video', 'resumo'],
+  'resumo-video': ['video', 'resumo'],
+  resumo: ['resumo-video', 'video'],
+  audio: ['identificar-musica', 'letra'],
+  'identificar-musica': ['audio'],
+  letra: ['audio'],
+  pendente: ['pendente-download'],
+  'pendente-download': ['pendente']
+};
+
+// Arbitro completo: modulo candidato (regex propria) so executa se
+// for dono da rota do quadro ou se o quadro for generico e o ato
+// atual permitir comando/pergunta/continuacao. Meta/correcao/
+// provocacao/seguranca e pendente nao autorizado nunca sao roubados.
+function avaliarRota(quadro, modulo, opcoes = {}) {
+  const nome = String(modulo || '');
+  if (!quadro || !nome) return { autorizado: true, motivo: 'sem-quadro' };
+  if (nome === 'conversa') {
+    return ['seguranca', 'provocacao'].includes(quadro.ato)
+      ? { autorizado: false, motivo: 'ato-sem-conversa' }
+      : { autorizado: true, motivo: 'fallback-conversa' };
+  }
+  if (quadro.ato === 'seguranca') {
+    return { autorizado: nome === 'seguranca', motivo: 'seguranca-dona' };
+  }
+  if (quadro.ato === 'provocacao') {
+    return { autorizado: nome === 'provocacao' || nome === 'leve', motivo: 'provocacao-dona' };
+  }
+  if (quadro.ato === 'meta') {
+    return { autorizado: nome === 'meta', motivo: 'meta-dona' };
+  }
+  if (nome === 'pendente-download' || nome === 'pendente') {
+    return { autorizado: Boolean(quadro.pendenteAutorizado), motivo: 'pendente-so-se-responde' };
+  }
+  if (nome === 'disputa') {
+    return {
+      autorizado: Boolean(quadro.contextoAutorizado &&
+        ['continuacao', 'comando', 'correcao'].includes(quadro.ato)),
+      motivo: 'disputa-contexto-autorizado'
+    };
+  }
+  if (quadro.ato === 'correcao') {
+    return {
+      autorizado: nome === quadro.modulo || nome === 'correcao',
+      motivo: 'correcao-dona'
+    };
+  }
+  if (Array.isArray(quadro.candidatos) && quadro.candidatos.length > 1 &&
+      quadro.candidatos.some((c) => c.modulo === nome) && nome !== quadro.vencedor &&
+      !(ALIASES_ROTA[nome] || []).includes(quadro.vencedor)) {
+    return { autorizado: false, motivo: 'candidato-perdedor' };
+  }
+  if (nome === quadro.modulo || nome === quadro.rota ||
+      (ALIASES_ROTA[nome] || []).includes(quadro.modulo)) {
+    return { autorizado: true, motivo: 'modulo-dono' };
+  }
+  if (MODULOS_DONOS.has(quadro.modulo)) {
+    return { autorizado: false, motivo: 'outro-modulo-dono' };
+  }
+  if (opcoes.candidato && ['comando', 'pergunta', 'continuacao'].includes(quadro.ato)) {
+    return { autorizado: true, motivo: 'candidato-quadro-generico' };
+  }
+  return { autorizado: false, motivo: 'sem-candidatura' };
+}
+
+function instrucaoQuadro(quadro) {
+  if (!quadro) return '';
+  if (quadro.ato === 'provocacao') {
+    return '\n[Quadro]: Provocacao dirigida: responda em uma ou duas frases, ironia curta, sem retomar o assunto anterior.';
+  }
+  const entidade = String(quadro.entidadeAtual || '').replace(/[\[\]\n\r]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const atributo = String(quadro.atributoPedido || '').slice(0, 40);
+  if (quadro.relacaoContexto === 'continuacao' && entidade) {
+    return '\n[Quadro]: Continuacao referencial: entidade herdada e ' + entidade +
+      (atributo ? '; atributo pedido: ' + atributo : '') +
+      '. Use so o contexto autorizado.';
+  }
+  if (entidade) {
+    return '\n[Quadro]: Entidade atual: ' + entidade +
+      (atributo ? '. Atributo pedido: ' + atributo : '') +
+      (quadro.contextoAutorizado
+        ? '. Contexto autorizado so para essa entidade/atributo.'
+        : '. Contexto antigo e fundo e nao deve ser retomado.');
+  }
+  return '\n[Quadro]: Ato atual: ' + String(quadro.ato || 'pergunta') +
+    '; relacao com contexto: ' + String(quadro.relacaoContexto || 'nova') +
+    (quadro.contextoAutorizado ? '.' : '; nao retome contexto antigo.');
 }
 
 // Evidencia tipada: cada campo guarda valor ou divergencia explicita.
@@ -551,6 +726,8 @@ function formatarLogDecisao(quadro, extras = {}) {
     ' relacaoContexto=' + valorLogSeguro(q.relacaoContexto) +
     ' atributo=' + valorLogSeguro(q.atributoPedido || '-') +
     ' exigeFonte=' + (q.exigeFonte ? 'sim' : 'nao') +
+    ' contexto=' + (q.contextoAutorizado ? 'autorizado' : 'ignorado') +
+    ' pendente=' + (q.pendenteAutorizado ? 'autorizado' : 'nao') +
     ' orcamento=' + orcamento +
     ' fonte=' + fonteLogSegura(extras.fonte) +
     ' campo=' + valorLogSeguro(extras.campo || q.atributoPedido || '-') +
@@ -565,5 +742,9 @@ module.exports = {
   consolidarEvidencias,
   validarSaidaQuadro,
   formatarLogDecisao,
+  avaliarRota,
+  instrucaoQuadro,
+  detectarCandidatos,
+  envelopeContexto,
   RELACOES_AUTORIZAM_CONTEXTO
 };

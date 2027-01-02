@@ -125,7 +125,8 @@ async function prepararBaseFactual(textoConsulta, chaveCache, opcoesBusca = {}) 
     trechos: [],
     fatosRefinados: [],
     lacunas: [],
-    soFontesRepetidas: false
+    soFontesRepetidas: false,
+    fonte: '-'
   }; // Estado padrao repassado ao LLM, ao invariantes e a memoria de fatos
 
   const consulta = String(textoConsulta || '').trim(); // Texto limpo da consulta
@@ -160,7 +161,10 @@ async function prepararBaseFactual(textoConsulta, chaveCache, opcoesBusca = {}) 
     return estado; // Retorna estado limpo em caso de erro na busca
   }
 
-  const trechosRetornados = normalizarResultadosBusca(retornoBusca); // Padroniza retorno independente do nome do campo
+  const trechosRetornados = normalizarResultadosBusca(retornoBusca);
+  estado.fonte = opcoesBusca.fontePreferida ? 'fonte-oficial'
+    : trechosRetornados.some((t) => /wikipedia\.org/i.test(t.link || '')) ? 'wikipedia'
+    : trechosRetornados.length ? 'gerais' : '-'; // Padroniza retorno independente do nome do campo
   // Anti-repeticao de postagem: fonte ja postada naquele destino
   // sai antes do refinador; sobrando so repetida, quem chama avisa
   // a dona em vez de postar duplicado.
